@@ -1,4 +1,6 @@
 <?php
+
+require_once __DIR__ . '/../app/Support/Environment.php';
 /**
  * Installer mail preview uses the same transactional template engine as the dashboard.
  * This keeps SMTP/Graph tests visually identical everywhere in ZYNKO.
@@ -15,12 +17,12 @@ function testEmailHtml(string $company='ZYNKO'): string {
 }
 
 session_start();
-$root=dirname(__DIR__); $envFile=$root.'/.env'; $lock=$root.'/storage/installed.lock';
+$root=dirname(__DIR__); $envFile=zynkoEnvFile($root); $lock=$root.'/storage/installed.lock';
 if (is_file($lock) && !(isset($_SESSION['install_done']) && (int)($_GET['step']??0)===5)) { header('Location: ./'); exit; }
 if (!is_dir($root.'/storage')) @mkdir($root.'/storage',0775,true);
 function h($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 function uuidv4(){ $d=random_bytes(16); $d[6]=chr((ord($d[6])&0x0f)|0x40); $d[8]=chr((ord($d[8])&0x3f)|0x80); return vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split(bin2hex($d),4)); }
-function writeEnv($path,$data){$out=''; foreach($data as $k=>$v){$v=str_replace(["\r","\n"],'',(string)$v); $out.=$k.'="'.addcslashes($v,"\\\"")."\"\n";} return file_put_contents($path,$out,LOCK_EX)!==false;}
+function writeEnv($path,$data){$out=''; foreach($data as $k=>$v){$v=str_replace(["\r","\n"],'',(string)$v); $out.=$k.'="'.addcslashes($v,"\\\"")."\"\n";} if (is_file($path)) return false; $f=@fopen($path,'x'); if(!$f)return false; @chmod($path,0600); $ok=fwrite($f,$out)===strlen($out); fclose($f); if(!$ok)@unlink($path); return $ok;}
 function appUrl(){
   $forwardedProto=trim(explode(',',(string)($_SERVER['HTTP_X_FORWARDED_PROTO']??''))[0]);
   $https=(!empty($_SERVER['HTTPS'])&&strtolower((string)$_SERVER['HTTPS'])!=='off')||strtolower($forwardedProto)==='https'||(string)($_SERVER['SERVER_PORT']??'')==='443';
@@ -40,7 +42,7 @@ function installChecks(string $root): array {
     ['OpenSSL',extension_loaded('openssl')],
     ['cURL (requerido para Microsoft Graph)',extension_loaded('curl')],
     ['Directorio storage escribible',is_dir($root.'/storage')&&is_writable($root.'/storage')],
-    ['Carpeta del proyecto escribible para crear .env',is_writable($root)],
+    ['Carpeta privada escribible para crear .env',is_dir(dirname(zynkoEnvFile($root)))&&is_writable(dirname(zynkoEnvFile($root)))],
   ];
 }
 function pdoDb(array $d,bool $withDb=true){$dsn="mysql:host={$d['host']};port={$d['port']}".($withDb?";dbname={$d['database']}":'').";charset=utf8mb4";return new PDO($dsn,$d['username'],$d['password'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>true]);}
@@ -111,11 +113,17 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
     try{
       $d=$_SESSION['install_db']??null;if(!$d)throw new Exception('Primero configura la base de datos.');$d['database']=$d['database_full']??$d['database'];$pdo=pdoDb($d,true);
       $sql=file_get_contents($root.'/database/schema.sql');if($sql===false)throw new Exception('No se pudo leer database/schema.sql.');$sql=preg_replace('/CREATE DATABASE IF NOT EXISTS[^;]+;/i','',$sql);$sql=preg_replace('/USE\s+[^;]+;/i','',$sql);$pdo->exec($sql);
+      $upgrade=file_get_contents($root.'/database/upgrade-omnichannel.sql');
+      if($upgrade===false)throw new RuntimeException('No se pudo leer la actualización SQL oficial.');
+      $upgradeResult=$pdo->query($upgrade);
+      do { if($upgradeResult->columnCount()>0)$upgradeResult->fetchAll(); } while($upgradeResult->nextRowset());
+      $upgradeResult->closeCursor();
+
       $email=trim($_POST['email']??'');$name=trim($_POST['name']??'');$company=trim($_POST['company']??'');$pass=$_POST['password']??'';$locale=($_POST['locale']??'es')==='en'?'en':'es';
       if($company===''||$name==='')throw new Exception('Empresa y administrador son obligatorios.');if(!filter_var($email,FILTER_VALIDATE_EMAIL)||strlen($pass)<8)throw new Exception('Usa un correo válido y una contraseña de al menos 8 caracteres.');
       $pdo->beginTransaction();$st=$pdo->prepare('INSERT INTO tenants(uuid,name,slug,status,locale,bot_name) VALUES(?,?,?,?,?,?)');$slug=strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/','-',$company),'-')).'-'.substr(bin2hex(random_bytes(3)),0,6);$st->execute([uuidv4(),$company,$slug,'active',$locale,'NIVO']);$tid=(int)$pdo->lastInsertId();
       $st=$pdo->prepare('INSERT INTO users(uuid,name,email,password_hash,locale,status) VALUES(?,?,?,?,?,?)');$st->execute([uuidv4(),$name,$email,password_hash($pass,PASSWORD_DEFAULT),$locale,'active']);$uid=(int)$pdo->lastInsertId();$pdo->prepare("INSERT INTO tenant_users(tenant_id,user_id,role_code,is_owner) VALUES(?,?,'owner',1)")->execute([$tid,$uid]);$pdo->prepare("INSERT INTO bot_profiles(tenant_id,name,enabled,mode) VALUES(?,'NIVO',0,'hybrid')")->execute([$tid]);$pdo->prepare("INSERT INTO branding_settings(tenant_id,app_title,primary_color,secondary_color) VALUES(?,'ZYNKO','#13a88a','#0b1625')")->execute([$tid]);$pdo->commit();
-      $key=bin2hex(random_bytes(32));$url=trim($_POST['app_url']??'')?:appUrl();if(!writeEnv($envFile,['APP_ENV'=>'production','APP_URL'=>$url,'APP_KEY'=>$key,'DB_HOST'=>$d['host'],'DB_PORT'=>$d['port'],'DB_DATABASE'=>$d['database'],'DB_USERNAME'=>$d['username'],'DB_PASSWORD'=>$d['password'],'META_APP_ID'=>'','META_APP_SECRET'=>'','META_VERIFY_TOKEN'=>'','META_GRAPH_VERSION'=>'','WS_HOST'=>'127.0.0.1','WS_PORT'=>'8080','WS_PUBLIC_HOST'=>parse_url($url,PHP_URL_HOST)?:'localhost','WS_PUBLIC_PORT'=>'8080','WS_PUBLIC_SCHEME'=>str_starts_with(strtolower($url),'https://')?'wss':'ws','WS_PUBLIC_URL'=>'']))throw new Exception('No se pudo escribir .env. Revisa permisos.');
+      $key=bin2hex(random_bytes(32));$url=trim($_POST['app_url']??'')?:appUrl();if(!writeEnv($envFile,['APP_ENV'=>'production','APP_URL'=>$url,'APP_KEY'=>$key,'ZYNKO_TOTP_KEY'=>bin2hex(random_bytes(32)),'ZYNKO_TOTP_PREVIOUS_KEY'=>'','DB_HOST'=>$d['host'],'DB_PORT'=>$d['port'],'DB_DATABASE'=>$d['database'],'DB_USERNAME'=>$d['username'],'DB_PASSWORD'=>$d['password'],'META_APP_ID'=>'','META_APP_SECRET'=>'','META_VERIFY_TOKEN'=>'','META_GRAPH_VERSION'=>'','WS_HOST'=>'127.0.0.1','WS_PORT'=>'8080','WS_PUBLIC_HOST'=>parse_url($url,PHP_URL_HOST)?:'localhost','WS_PUBLIC_PORT'=>'8080','WS_PUBLIC_SCHEME'=>str_starts_with(strtolower($url),'https://')?'wss':'ws','WS_PUBLIC_URL'=>'']))throw new Exception('No se pudo escribir .env. Revisa permisos.');
       $_SESSION['install_tenant_id']=$tid;$_SESSION['install_owner_email']=$email;$_SESSION['install_app_key']=$key;$_SESSION['install_flash']=['type'=>'success','title'=>'Cuenta principal creada','message'=>'Tablas, empresa y administrador creados correctamente. Ahora puedes configurar el correo o dejarlo para después.'];header('Location: ?step=4');exit;
     }catch(Throwable $e){if(isset($pdo)&&$pdo->inTransaction())$pdo->rollBack();$error='Instalación detenida: '.$e->getMessage();$step=3;}
   }

@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/../app/Support/Environment.php';
+
 $root=dirname(__DIR__);require_once $root.'/app/Support/Cors.php';require_once $root.'/app/Support/Realtime.php';require_once $root.'/app/Support/AccessPolicy.php';require_once $root.'/app/Services/NivoEngine.php';require_once $root.'/app/Services/AutomationEngine.php';require_once $root.'/app/Services/ChannelProviderGateway.php';require_once $root.'/app/Support/ChannelSchema.php';
 header('Content-Type: application/json; charset=utf-8');
 header('X-Robots-Tag: noindex, nofollow, nosnippet', true);
@@ -25,7 +27,7 @@ function out(int $status,bool $ok,string $message,array $data=[],?string $errorC
     exit;
 }
 function envCfg(string $p): array { $v=@parse_ini_file($p,false,INI_SCANNER_RAW); return is_array($v)?$v:[]; }
-function db(): PDO { static $pdo; global $root; if($pdo)return $pdo;$e=envCfg($root.'/.env');$dsn='mysql:host='.($e['DB_HOST']??'127.0.0.1').';port='.($e['DB_PORT']??'3306').';dbname='.($e['DB_DATABASE']??'zynko').';charset=utf8mb4';$pdo=new PDO($dsn,$e['DB_USERNAME']??'root',$e['DB_PASSWORD']??'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);$pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");return $pdo; }
+function db(): PDO { static $pdo; global $root; if($pdo)return $pdo;$e=envCfg(zynkoEnvFile($root));$dsn='mysql:host='.($e['DB_HOST']??'127.0.0.1').';port='.($e['DB_PORT']??'3306').';dbname='.($e['DB_DATABASE']??'zynko').';charset=utf8mb4';$pdo=new PDO($dsn,$e['DB_USERNAME']??'root',$e['DB_PASSWORD']??'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);$pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");return $pdo; }
 function uuid4(): string {$d=random_bytes(16);$d[6]=chr((ord($d[6])&15)|64);$d[8]=chr((ord($d[8])&63)|128);return vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split(bin2hex($d),4));}
 function bearer(): string {
     // Apache rewrite/CGI/FastCGI may expose Authorization under different names.

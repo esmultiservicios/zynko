@@ -1,6 +1,6 @@
 <?php
 // Este archivo se incluye desde el controlador público después de preparar el esquema.
-$publicLanguageChoice=in_array($_COOKIE['zynko_public_lang']??'',['es','en'],true)?$_COOKIE['zynko_public_lang']:(str_starts_with(strtolower((string)($_SERVER['HTTP_ACCEPT_LANGUAGE']??'')),'en')?'en':'es');
+$publicLanguageChoice=zynkoLanguage();
 $lt=fn($es,$en)=>$publicLanguageChoice==='en'?$en:$es;
 $catalog = zynkoLegalLocalizedCatalog($publicLanguageChoice);
 $definition = $catalog[$legalKey] ?? null;

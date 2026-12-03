@@ -30,8 +30,8 @@ RewriteRule ^robots\.txt$ public/robots.php [L,NC]
 RewriteRule ^sitemap\.xml$ public/sitemap.php [L,NC]
 
 # Block direct web access to private project directories/files.
-RewriteRule ^(?:app|database|docs|routes|storage|websocket)(?:/|$) - [F,L,NC]
-RewriteRule ^(?:\.env|README(?:\.md)?|CORE-README(?:\.txt)?|SEO-README(?:\.txt)?|composer\.(?:json|lock))$ - [F,L,NC]
+RewriteRule ^(?:app|bin|database|docs|routes|storage|tests|vendor|websocket)(?:/|$) - [F,L,NC]
+RewriteRule ^(?:\.env(?:\.[^/]*)?|README(?:\.md)?|AGENTS\.md|CORE-README(?:\.txt)?|SEO-README(?:\.txt)?|composer\.(?:json|lock))$ - [F,L,NC]
 
 # Public files/endpoints are served from /public while keeping the clean root URL.
 RewriteCond %{DOCUMENT_ROOT}/public/$1 -f [OR]

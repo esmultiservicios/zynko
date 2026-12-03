@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/../Support/Environment.php';
+
 require_once __DIR__.'/../Support/ChannelSecurity.php';
 require_once __DIR__.'/../Support/Plan.php';
 require_once __DIR__.'/ChannelIngress.php';
@@ -9,7 +11,7 @@ final class ChannelXOAuth
 {
     private array $env;
     public const SCOPES='tweet.read users.read dm.read dm.write offline.access';
-    public function __construct(private PDO $pdo,private string $root){$this->env=@parse_ini_file($root.'/.env',false,INI_SCANNER_RAW)?:[];}
+    public function __construct(private PDO $pdo,private string $root){$this->env=@parse_ini_file(zynkoEnvFile($root),false,INI_SCANNER_RAW)?:[];}
     public static function ready(array $e): bool {return ChannelSecurity::enabled($e,'X_DM_ENABLED')&&!empty($e['X_CLIENT_ID'])&&self::redirectUri($e)!=='';}
     public static function redirectUri(array $e): string
     {

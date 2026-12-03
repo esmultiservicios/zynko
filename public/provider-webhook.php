@@ -1,11 +1,13 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/../app/Support/Environment.php';
+
 $root=dirname(__DIR__);
 require_once $root.'/app/Support/ChannelSecurity.php';
 require_once $root.'/app/Support/ChannelSchema.php';
 require_once $root.'/app/Services/ChannelIngress.php';
 function webhookOut(int $code,array $data): never {http_response_code($code);header('Content-Type: application/json; charset=utf-8');header('Cache-Control: no-store');echo json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
-$env=@parse_ini_file($root.'/.env',false,INI_SCANNER_RAW);$env=is_array($env)?$env:[];
+$env=@parse_ini_file(zynkoEnvFile($root),false,INI_SCANNER_RAW);$env=is_array($env)?$env:[];
 try{
     $pdo=new PDO('mysql:host='.($env['DB_HOST']??'127.0.0.1').';port='.($env['DB_PORT']??3306).';dbname='.($env['DB_DATABASE']??'zynko').';charset=utf8mb4',$env['DB_USERNAME']??'root',$env['DB_PASSWORD']??'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>true]);
     $uuid=(string)($_GET['channel']??'');$hint=null;

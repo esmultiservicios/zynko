@@ -8,7 +8,8 @@ LOG_FILE="$LOG_DIR/websocket.log"
 MARKER="$ROOT/storage/websocket.restart.marker"
 MANUAL_STOP_MARKER="$ROOT/storage/websocket.manual-stop"
 SERVER="$ROOT/websocket/server.php"
-ENV_FILE="$ROOT/.env"
+ENV_FILE="$(php -r 'require $argv[1]."/app/Support/Environment.php"; echo zynkoEnvFile($argv[1]);' "$ROOT")" || exit 1
+[ -r "$ENV_FILE" ] || { echo "ERROR configuración externa no disponible" >&2; exit 1; }
 ACTION="${1:-status}"
 
 mkdir -p "$LOG_DIR"

@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/../Support/Environment.php';
+
 require_once __DIR__.'/ChannelWebhookEvents.php';
 require_once __DIR__.'/ChannelProviderGateway.php';
 require_once __DIR__.'/AutomationEngine.php';
@@ -60,7 +62,7 @@ final class ChannelIngress
                 $stamp=(int)($ev['timestamp']??0);$sentAt=$stamp>0&&$stamp<=time()+300?date('Y-m-d H:i:s',$stamp):date('Y-m-d H:i:s');
                 if(!$cid){zynkoPlanRequireChatCapacity($this->pdo,$tid,$plan,$type);$this->pdo->prepare("INSERT INTO conversations(tenant_id,uuid,channel_id,contact_id,status,last_message_at,api_only) VALUES(?,?,?,?,?,?,?)")->execute([$tid,self::uuid(),$id,$contact,$historical?'resolved':'open',$sentAt,$apiOnlyTenant?1:0]);$cid=(int)$this->pdo->lastInsertId();}
                 $media=$ev['media']??[];if(in_array($type,['messenger','instagram'],true)){
-                    $env=@parse_ini_file($this->root.'/.env',false,INI_SCANNER_RAW)?:[];
+                    $env=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW)?:[];
                     foreach($media as $i=>&$f){$url=(string)($f['source_url']??'');unset($f['source_url']);if(!ChannelSecurity::metaMediaUrl($url))continue;$key=hash('sha256',$external.'|'.$i);$cipher=ChannelSecurity::encrypt($url,$env);$this->pdo->prepare('INSERT IGNORE INTO channel_media_assets(channel_id,tenant_id,asset_key,source_ciphertext) VALUES(?,?,?,?)')->execute([$id,$tid,$key,$cipher]);$f['provider_id']=$key;}unset($f);
                 }$sender=$echo?'system':'contact';$direction=$echo?'out':'in';$status=$echo?'sent':'received';$typeStored=$media?'media':(string)($ev['message_type']??'text');
                 $this->pdo->prepare('INSERT INTO messages(tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,type,body,media_json,status,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$tid,$cid,self::uuid(),ChannelSecurity::externalKey($ch,$external,$from),$direction,$sender,$typeStored,$text,$media?json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):null,$status,$sentAt]);$mid=(int)$this->pdo->lastInsertId();

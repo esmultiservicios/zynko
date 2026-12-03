@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
-$root=dirname(__DIR__);$env=@parse_ini_file($root.'/.env',false,INI_SCANNER_RAW)?:[];$pdo=new PDO('mysql:host='.($env['DB_HOST']??'127.0.0.1').';port='.($env['DB_PORT']??'3306').';dbname='.($env['DB_DATABASE']??'zynko').';charset=utf8mb4',$env['DB_USERNAME']??'root',$env['DB_PASSWORD']??'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+require_once __DIR__ . '/../app/Support/Environment.php';
+
+$root=dirname(__DIR__);$env=@parse_ini_file(zynkoEnvFile($root),false,INI_SCANNER_RAW)?:[];$pdo=new PDO('mysql:host='.($env['DB_HOST']??'127.0.0.1').';port='.($env['DB_PORT']??'3306').';dbname='.($env['DB_DATABASE']??'zynko').';charset=utf8mb4',$env['DB_USERNAME']??'root',$env['DB_PASSWORD']??'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 function callOut(int $c,array $d):never{http_response_code($c);header('Content-Type: application/json; charset=utf-8');echo json_encode($d,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
 $uuid=preg_replace('/[^a-f0-9-]/i','',(string)($_GET['channel']??''));$q=$pdo->prepare("SELECT * FROM channels WHERE uuid=? AND type='whatsapp' LIMIT 1");$q->execute([$uuid]);$channel=$q->fetch();if(!$channel)callOut(404,['ok'=>false,'message'=>'Canal no encontrado']);$settings=json_decode((string)($channel['settings_json']??''),true)?:[];
 if($_SERVER['REQUEST_METHOD']==='GET'){if(hash_equals((string)($settings['verify_token']??''),(string)($_GET['hub_verify_token']??''))){header('Content-Type:text/plain');echo (string)($_GET['hub_challenge']??'');exit;}callOut(403,['ok'=>false]);}

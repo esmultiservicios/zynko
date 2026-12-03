@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/Environment.php';
+
 
 final class ZynkoEnvManager
 {
@@ -8,8 +10,8 @@ final class ZynkoEnvManager
 
     public function __construct(string $root)
     {
-        $this->path=rtrim($root,'/').'/.env';
-        $this->backupDir=rtrim($root,'/').'/storage/env-backups';
+        $this->path=zynkoEnvFile($root);
+        $this->backupDir=dirname($this->path).'/env-backups';
     }
 
     public function exists(): bool { return is_file($this->path); }
@@ -92,7 +94,7 @@ final class ZynkoEnvManager
 
     private function saveUnlocked(array $input,bool $platformChannels=false,bool $singleKey=false): array
     {
-        if(!$this->exists())throw new RuntimeException('El archivo .env no existe en la raíz de ZYNKO.');
+        if(!$this->exists())throw new RuntimeException('El archivo .env no existe en la carpeta privada de ZYNKO.');
         if(!is_readable($this->path)||!is_writable($this->path))throw new RuntimeException('El archivo .env no tiene permisos de lectura/escritura para PHP.');
         $raw=file_get_contents($this->path);if($raw===false)throw new RuntimeException('No se pudo leer el archivo .env.');
         $current=@parse_ini_string($raw,false,INI_SCANNER_RAW);if(!is_array($current))throw new RuntimeException('El .env actual contiene sintaxis inválida. No se realizaron cambios.');$expected=$current;$changed=[];

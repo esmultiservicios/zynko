@@ -1,6 +1,8 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__ . '/../app/Support/Environment.php';
+
 
 $root = dirname(__DIR__);
 
@@ -222,7 +224,7 @@ function webchatMayReceiveEvent(PDO $pdo, array &$client, array $payload, array 
     }
 }
 
-$env = wsEnv($root . '/.env');
+$env = wsEnv(zynkoEnvFile($root));
 $host = trim((string)($env['WS_HOST'] ?? '127.0.0.1'));
 // Producción segura: localhost puede resolver a ::1 en algunos servidores y romper el proxy Apache que apunta a IPv4.
 if ($host === '' || strtolower($host) === 'localhost') {

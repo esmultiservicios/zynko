@@ -1,13 +1,25 @@
 (()=>{
   'use strict';
   const esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
+  const uiText=(es,en)=>document.documentElement.lang==='en'?en:es;
+  if(document.documentElement.lang==='es'&&window.jQuery?.fn.select2?.defaults){
+    jQuery.fn.select2.defaults.set('language',{
+      errorLoading:()=> 'No se pudieron cargar los resultados.',
+      loadingMore:()=> 'Cargando más resultados…',
+      noResults:()=> 'No se encontraron resultados.',
+      searching:()=> 'Buscando…',
+      removeAllItems:()=> 'Quitar todas las opciones',
+      removeItem:()=> 'Quitar opción',
+      search:()=> 'Buscar'
+    });
+  }
   const icons={success:'✓',error:'×',info:'i',warning:'!',danger:'!',question:'?'};
   window.showNotify=(type='info',title='',message='')=>{
     type=['success','error','info','warning','danger'].includes(type)?type:'info';
     let host=document.querySelector('.zynko-notify-host');
     if(!host){host=document.createElement('div');host.className='zynko-notify-host';host.setAttribute('aria-live','polite');document.body.appendChild(host)}
     const el=document.createElement('div');el.className=`zynko-notify ${type}`;
-    el.innerHTML=`<span class="zynko-notify-icon">${icons[type]}</span><div><b>${esc(title||({success:'Listo',error:'Error',info:'Información',warning:'Atención',danger:'Atención'}[type]))}</b><p>${esc(message)}</p></div><button type="button" aria-label="Cerrar">×</button>`;
+    el.innerHTML=`<span class="zynko-notify-icon">${icons[type]}</span><div><b>${esc(title||({success:uiText('Listo','Success'),error:uiText('Error','Error'),info:uiText('Información','Information'),warning:uiText('Atención','Warning'),danger:uiText('Atención','Warning')}[type]))}</b><p>${esc(message)}</p></div><button type="button" aria-label="${uiText('Cerrar','Close')}">×</button>`;
     host.appendChild(el); requestAnimationFrame(()=>el.classList.add('show'));
     const close=()=>{el.classList.remove('show');setTimeout(()=>el.remove(),180)}; el.querySelector('button').onclick=close; setTimeout(close,type==='error'?6500:4500); return el;
   };
@@ -38,11 +50,11 @@
     const parent=options.stack?activeDialog:null;
     if(activeDialog&&!parent)activeDialog.finish('dismiss');
     if(parent){parent.overlay.inert=true;parent.overlay.setAttribute('aria-hidden','true');}
-    const previous=document.activeElement, confirmText=options.confirmButtonText||'Aceptar', cancelText=options.cancelButtonText||'Cancelar';
+    const previous=document.activeElement, confirmText=options.confirmButtonText||uiText('Aceptar','OK'), cancelText=options.cancelButtonText||uiText('Cancelar','Cancel');
     const overlay=document.createElement('div');overlay.className='zynko-dialog-overlay';overlay.style.zIndex=String(100000+(++dialogSequence));
     const icon=options.icon&&icons[options.icon]?`<span class="zynko-dialog-icon ${esc(options.icon)}">${icons[options.icon]}</span>`:'';
     const button=(kind,title,icon)=>`<button type="button" class="zynko-dialog-${kind}"><i class="${esc(icon)}"></i><span>${esc(title)}</span></button>`;
-    overlay.innerHTML=`<div class="zynko-dialog" role="dialog" aria-modal="true" aria-labelledby="zynko-dialog-title">${icon}<h2 id="zynko-dialog-title">${esc(options.title||'Confirmación')}</h2>${options.text?`<p>${esc(options.text)}</p>`:''}<div class="zynko-dialog-content"></div><div class="zynko-dialog-validation" role="alert" hidden></div><div class="zynko-dialog-actions">${options.showCancelButton?button('cancel',cancelText,options.cancelButtonIcon||dialogActionIcon(cancelText,false)):''}${options.showDenyButton?button('deny',options.denyButtonText||'No','fa-solid fa-trash-can'):''}${options.showConfirmButton===false?'':button('confirm',confirmText,options.confirmButtonIcon||dialogActionIcon(confirmText,true,options.icon))}</div></div>`;
+    overlay.innerHTML=`<div class="zynko-dialog" role="dialog" aria-modal="true" aria-labelledby="zynko-dialog-title">${icon}<h2 id="zynko-dialog-title">${esc(options.title||uiText('Confirmación','Confirmation'))}</h2>${options.text?`<p>${esc(options.text)}</p>`:''}<div class="zynko-dialog-content"></div><div class="zynko-dialog-validation" role="alert" hidden></div><div class="zynko-dialog-actions">${options.showCancelButton?button('cancel',cancelText,options.cancelButtonIcon||dialogActionIcon(cancelText,false)):''}${options.showDenyButton?button('deny',options.denyButtonText||'No','fa-solid fa-trash-can'):''}${options.showConfirmButton===false?'':button('confirm',confirmText,options.confirmButtonIcon||dialogActionIcon(confirmText,true,options.icon))}</div></div>`;
     const popup=overlay.firstElementChild, content=overlay.querySelector('.zynko-dialog-content'),validation=overlay.querySelector('.zynko-dialog-validation');
     if(options.closeOnly)popup.classList.add('zynko-close-only');
     if(options.width){const w=typeof options.width==='number'?`${options.width}px`:String(options.width);if(CSS.supports('width',w)){popup.style.width=w;popup.style.maxWidth='calc(100vw - 32px)';}}
@@ -50,7 +62,7 @@
     if(options.workspace){
       const title=popup.querySelector('h2');
       const head=document.createElement('div');head.className='modal-head zynko-workspace-head';
-      head.innerHTML=`<div class="modal-title-with-icon"><span class="modal-title-icon"><i class="${esc(options.workspace.icon||'fa-solid fa-layer-group')}"></i></span><span class="modal-title-copy"><b id="zynko-dialog-title">${esc(options.title||'')}</b><small>${esc(options.workspace.subtitle||'')}</small></span></div><button type="button" class="modal-close zynko-workspace-close" aria-label="Cerrar"><i class="fa-solid fa-xmark"></i></button>`;
+      head.innerHTML=`<div class="modal-title-with-icon"><span class="modal-title-icon"><i class="${esc(options.workspace.icon||'fa-solid fa-layer-group')}"></i></span><span class="modal-title-copy"><b id="zynko-dialog-title">${esc(options.title||'')}</b><small>${esc(options.workspace.subtitle||'')}</small></span></div><button type="button" class="modal-close zynko-workspace-close" aria-label="${uiText('Cerrar','Close')}"><i class="fa-solid fa-xmark"></i></button>`;
       title.replaceWith(head);popup.classList.add('zynko-workspace');
     }
     const titleLabel=popup.querySelector('#zynko-dialog-title');if(titleLabel){titleLabel.id='zynko-dialog-title-'+dialogSequence;popup.setAttribute('aria-labelledby',titleLabel.id);}
@@ -71,12 +83,26 @@
     document.body.appendChild(overlay);document.body.classList.add('zynko-dialog-open');
     let settled=false,busy=false,timer=null;
     const finish=(kind,value)=>{if(settled)return;settled=true;clearTimeout(timer);document.removeEventListener('keydown',key,true);try{options.willClose?.(popup)}catch(_){}if(window.jQuery&&jQuery.fn.select2)jQuery(popup).find('select.select2-hidden-accessible').select2('destroy');if(activeDialog?.overlay===overlay){activeDialog=parent;if(parent){parent.overlay.inert=false;parent.overlay.removeAttribute('aria-hidden');}}overlay.classList.remove('open');overlay.remove();if(!document.querySelector('.zynko-dialog-overlay'))document.body.classList.remove('zynko-dialog-open');if(previous?.isConnected&&!previous.closest('[hidden]'))try{previous.focus({preventScroll:true})}catch(_){}resolve({isConfirmed:kind==='confirm',isDenied:kind==='deny',isDismissed:kind==='dismiss',value});};
-    const confirm=async()=>{if(busy||settled)return;busy=true;const btn=overlay.querySelector('.zynko-dialog-confirm');if(btn)btn.disabled=true;validation.hidden=true;try{let value=input?input.value:undefined;if(input&&!input.checkValidity()){Swal.showValidationMessage(input.validationMessage);input.focus();return;}if(options.inputValidator){const msg=await options.inputValidator(value);if(msg){Swal.showValidationMessage(msg);input?.focus();return;}}if(options.preConfirm){const v=await options.preConfirm(value);if(v===false||!validation.hidden)return;if(v!==undefined)value=v;}finish('confirm',value);}catch(e){Swal.showValidationMessage(e?.message||'No se pudo completar.');}finally{busy=false;if(btn)btn.disabled=false;}};
-    const key=e=>{if(settled||activeDialog?.overlay!==overlay)return;if(e.key==='Escape'&&options.allowEscapeKey!==false){e.preventDefault();e.stopImmediatePropagation();finish('dismiss');return;}if(e.key==='Enter'&&!e.isComposing&&e.target===input&&input?.tagName!=='TEXTAREA'){e.preventDefault();e.stopImmediatePropagation();confirm();}if(e.key==='Tab'){const list=[...popup.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]')].filter(x=>x.getClientRects().length&&!x.hidden);if(list.length){const first=list[0],last=list[list.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}}};
+    const confirm=async()=>{if(busy||settled)return;busy=true;const btn=overlay.querySelector('.zynko-dialog-confirm');if(btn)btn.disabled=true;validation.hidden=true;try{let value=input?input.value:undefined;if(input&&!input.checkValidity()){Swal.showValidationMessage(input.validationMessage);input.focus();return;}if(options.inputValidator){const msg=await options.inputValidator(value);if(msg){Swal.showValidationMessage(msg);input?.focus();return;}}if(options.preConfirm){const v=await options.preConfirm(value);if(v===false||!validation.hidden)return;if(v!==undefined)value=v;}finish('confirm',value);}catch(e){Swal.showValidationMessage(e?.message||uiText('No se pudo completar.','Unable to complete the action.'));}finally{busy=false;if(btn)btn.disabled=false;}};
+    const key=e=>{if(settled||activeDialog?.overlay!==overlay)return;if(e.key==='Escape'){
+        const selected=popup.querySelector('.select2-container--open');
+        if(selected&&window.jQuery?.fn.select2){
+          const select=selected.previousElementSibling;
+          if(select?.matches('select.select2-hidden-accessible')){
+            e.preventDefault();e.stopImmediatePropagation();jQuery(select).select2('close');
+            selected.querySelector('.select2-selection')?.focus({preventScroll:true});return;
+          }
+        }
+        if(options.allowEscapeKey!==false){e.preventDefault();e.stopImmediatePropagation();finish('dismiss');return;}
+      }if(e.key==='Enter'&&!e.isComposing&&e.target===input&&input?.tagName!=='TEXTAREA'){e.preventDefault();e.stopImmediatePropagation();confirm();}if(e.key==='Tab'){const list=[...popup.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]')].filter(x=>x.getClientRects().length&&!x.hidden);if(list.length){const first=list[0],last=list[list.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}}};
     activeDialog={overlay,input,validation,finish};
     overlay.querySelector('.zynko-workspace-close')?.addEventListener('click',()=>{if(!busy)finish('dismiss')});overlay.querySelector('.zynko-dialog-confirm')?.addEventListener('click',confirm);overlay.querySelector('.zynko-dialog-cancel')?.addEventListener('click',()=>finish('dismiss'));overlay.querySelector('.zynko-dialog-deny')?.addEventListener('click',()=>finish('deny',input?.value));
     document.addEventListener('keydown',key,true);
-    requestAnimationFrame(()=>{if(settled)return;overlay.classList.add('open');const focus=input||content.querySelector('input:not([disabled]),textarea:not([disabled]),select:not([disabled])')||(options.focusConfirm===false?overlay.querySelector('.zynko-dialog-cancel'):overlay.querySelector('.zynko-dialog-confirm'));focus?.focus({preventScroll:true});try{options.didOpen?.(popup);window.ZynkoSearchSelects?.(popup)}catch(e){Swal.showValidationMessage(e?.message||'No se pudo abrir el formulario.');}});
+    requestAnimationFrame(()=>{
+      if(settled)return;
+      overlay.classList.add('open');
+      try{options.didOpen?.(popup);window.ZynkoSearchSelects?.(popup)}catch(e){Swal.showValidationMessage(e?.message||'No se pudo abrir el formulario.');}
+    });
     if(Number(options.timer)>0)timer=setTimeout(()=>finish('dismiss'),Number(options.timer));
   });
   // API única para modales premium ZYNKO. Evita diálogos nativos y mantiene el mismo comportamiento visual.
@@ -85,9 +111,9 @@
   // sin robar el foco al buscador global/público del dashboard ni a controles ocultos.
   const zynkoFieldIsUsable=(el)=>{
     if(!el || !(el instanceof HTMLElement))return false;
-    if(el.matches('[disabled],[readonly],[hidden],[aria-hidden="true"],[tabindex="-1"]'))return false;
-    if(el.closest('[hidden],[aria-hidden="true"],.select2-container--disabled'))return false;
-    if(el.closest('header,.top-left,.global-search,#globalSearch,#searchModal,.command-overlay,.command-palette,.zynko-dialog-overlay'))return false;
+    if(el.matches(':disabled,[readonly],[hidden],[aria-hidden="true"],[tabindex="-1"]'))return false;
+    if(el.closest('[hidden],[inert],[aria-hidden="true"],[data-no-modal-focus],.select2-container--disabled'))return false;
+    if(el.closest('header,.top-left,.global-search,#globalSearch,#searchModal,.command-overlay,.command-palette'))return false;
     if(el instanceof HTMLInputElement){
       const type=(el.type||'text').toLowerCase();
       if(['hidden','button','submit','reset','checkbox','radio','file','image'].includes(type))return false;
@@ -101,8 +127,14 @@
     const root=typeof container==='string'?document.querySelector(container):container;
     if(!root)return null;
     const selector='input, textarea, select, [contenteditable="true"]';
-    const explicit=[...root.querySelectorAll('[autofocus]')].find(zynkoFieldIsUsable);
-    const first=explicit||[...root.querySelectorAll(selector)].find(zynkoFieldIsUsable);
+    const visibleControl=field=>{
+      if(field.matches('select.select2-hidden-accessible')){
+        if(field.matches(':disabled'))return null;
+        return field.nextElementSibling?.querySelector('.select2-selection')||null;
+      }
+      return field;
+    };
+    const first=[...root.querySelectorAll(selector)].map(visibleControl).find(zynkoFieldIsUsable);
     if(!first)return null;
     if(options.onlyIfIdle!==false){
       const active=document.activeElement;
@@ -130,12 +162,83 @@
   };
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',()=>setTimeout(zynkoAutoFocusPage,90));
   else setTimeout(zynkoAutoFocusPage,90);
+  const topModal=()=>[...document.querySelectorAll('.modal-shell.open,.zynko-dialog-overlay.open')].reverse()
+    .find(el=>!el.inert&&el.getAttribute('aria-hidden')!=='true');
+  const scheduled=new WeakMap();
+  const focusModal=(modal,{force=false}={})=>{
+    if(!modal)return;
+    const ticket={};
+    scheduled.set(modal,ticket);
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(scheduled.get(modal)!==ticket||topModal()!==modal)return;
+      const active=document.activeElement;
+      if(!force&&modal.contains(active)&&active.matches('input,textarea,select,[contenteditable=true],.select2-selection')&&zynkoFieldIsUsable(active))return;
+      if(window.ZynkoFocusFirst(modal,{onlyIfIdle:false,preventScroll:true}))return;
+      const safe=modal.querySelector('.modal-close,.zynko-workspace-close,.zynko-dialog-cancel,[data-security-close]');
+      if(safe&&safe.getClientRects().length){safe.focus({preventScroll:true});return;}
+      const dialog=modal.querySelector('[role=dialog],.modal-card');
+      if(dialog){
+        if(!dialog.hasAttribute('tabindex'))dialog.tabIndex=-1;
+        dialog.focus({preventScroll:true});
+      }
+    }));
+  };
+
+  const modalSelector='.modal-shell,.zynko-dialog-overlay';
+  const focusOpenModal=new MutationObserver(records=>{
+    const opened=new Set();
+    for(const record of records){
+      if(record.type==='attributes'){
+        if(record.target.matches(modalSelector)&&record.target.classList.contains('open')&&
+          !record.oldValue?.split(/\s+/).includes('open'))opened.add(record.target);
+      }else{
+        for(const node of record.addedNodes){
+          if(!(node instanceof Element))continue;
+          if(node.matches('.modal-shell.open,.zynko-dialog-overlay.open'))opened.add(node);
+          for(const modal of node.querySelectorAll('.modal-shell.open,.zynko-dialog-overlay.open'))opened.add(modal);
+        }
+      }
+    }
+    for(const modal of opened)focusModal(modal);
+  });
+  focusOpenModal.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class'],attributeOldValue:true});
+  const modalTriggers=new WeakMap();
+  const resolveModal=target=>typeof target==='string'?document.querySelector(target):target;
   window.ZynkoModal={
-    open(target){const modal=typeof target==='string'?document.querySelector(target):target;if(!modal)return false;modal.classList.add('open');modal.setAttribute('aria-hidden','false');document.body.classList.add('modal-open');requestAnimationFrame(()=>window.ZynkoFocusFirst?.(modal,{onlyIfIdle:false,preventScroll:true}));return true},
-    close(target){const modal=typeof target==='string'?document.querySelector(target):target;if(!modal)return false;modal.classList.remove('open');modal.setAttribute('aria-hidden','true');if(!document.querySelector('.modal-shell.open'))document.body.classList.remove('modal-open');return true}
+    focus(target){focusModal(resolveModal(target),{force:true})},
+    open(target){
+      const modal=resolveModal(target);
+      if(!modal)return false;
+      if(!modal.classList.contains('open'))modalTriggers.set(modal,document.activeElement);
+      modal.classList.add('open');
+      modal.setAttribute('aria-hidden','false');
+      document.body.classList.add('modal-open');
+      return true;
+    },
+    close(target){
+      const modal=resolveModal(target);
+      if(!modal)return false;
+      window.ZynkoActionMenu?.close(modal);
+      modal.classList.remove('open');
+      modal.setAttribute('aria-hidden','true');
+      if(!document.querySelector('.modal-shell.open'))document.body.classList.remove('modal-open');
+      const trigger=modalTriggers.get(modal);
+      modalTriggers.delete(modal);
+      if(trigger?.isConnected&&!trigger.closest('[inert],[aria-hidden=true],[hidden]')&&trigger.getClientRects().length){
+        trigger.focus({preventScroll:true});
+      }
+      return true;
+    }
   };
   document.addEventListener('click',e=>{const close=e.target.closest('.modal-close');if(close){const modal=close.closest('.modal-shell');if(modal)ZynkoModal.close(modal)}});
-  document.addEventListener('keydown',e=>{if(e.key==='Escape'){const modal=document.querySelector('.modal-shell.open');if(modal)ZynkoModal.close(modal)}});
+  document.addEventListener('keydown',e=>{
+    if(e.key!=='Escape'||e.defaultPrevented)return;
+    const modal=topModal();
+    if(modal?.matches('.modal-shell')&&!modal.querySelector('.select2-container--open'))ZynkoModal.close(modal);
+  });
+  document.addEventListener('change',event=>{
+    if(event.target.matches('[data-zynko-modal-page-size]'))event.target.form?.requestSubmit();
+  });
   document.addEventListener('submit',async e=>{
     const form=e.target;if(!(form instanceof HTMLFormElement)||!form.matches('[data-confirm]'))return;e.preventDefault();
     const r=await Swal.fire({title:form.dataset.confirmTitle||'¿Confirmar?',text:form.dataset.confirm||'',icon:form.dataset.confirmIcon||'warning',showCancelButton:true,confirmButtonText:form.dataset.confirmOk||'Sí, continuar',confirmButtonIcon:form.dataset.confirmOkIcon||undefined,cancelButtonText:form.dataset.confirmCancel||'Cancelar',cancelButtonIcon:form.dataset.confirmCancelIcon||undefined,allowOutsideClick:false});

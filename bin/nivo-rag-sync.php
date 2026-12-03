@@ -1,8 +1,10 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/../app/Support/Environment.php';
+
 $root=dirname(__DIR__);
 require_once $root.'/app/Services/NivoConversationIntelligence.php';
-$env=@parse_ini_file($root.'/.env',false,INI_SCANNER_RAW);$env=is_array($env)?$env:[];
+$env=@parse_ini_file(zynkoEnvFile($root),false,INI_SCANNER_RAW);$env=is_array($env)?$env:[];
 $dsn='mysql:host='.($env['DB_HOST']??'127.0.0.1').';port='.($env['DB_PORT']??'3306').';dbname='.($env['DB_DATABASE']??'zynko').';charset=utf8mb4';
 $pdo=new PDO($dsn,$env['DB_USERNAME']??'root',$env['DB_PASSWORD']??'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");

@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/../Support/Environment.php';
+
 require_once __DIR__.'/../Support/ChannelSecurity.php';
 require_once __DIR__.'/../Support/AttachmentMime.php';
 require_once __DIR__.'/../Support/Realtime.php';
@@ -17,7 +19,7 @@ final class ChannelDispatchException extends RuntimeException
 final class ChannelProviderGateway
 {
     private array $env;
-    public function __construct(private PDO $pdo,private string $root){$e=@parse_ini_file($root.'/.env',false,INI_SCANNER_RAW);$this->env=is_array($e)?$e:[];}
+    public function __construct(private PDO $pdo,private string $root){$e=@parse_ini_file(zynkoEnvFile($root),false,INI_SCANNER_RAW);$this->env=is_array($e)?$e:[];}
     public function enqueue(int $tenantId,int $conversationId,int $messageId): bool
     {
         $q=$this->pdo->prepare("INSERT IGNORE INTO channel_outbox(message_id,tenant_id,conversation_id,channel_id) SELECT m.id,m.tenant_id,c.id,c.channel_id FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE m.id=? AND m.tenant_id=? AND c.id=? AND m.direction='out' AND ch.type NOT IN ('webchat','email')");$q->execute([$messageId,$tenantId,$conversationId]);return $q->rowCount()>0;

@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/../Support/Environment.php';
+
 
 final class NivoWebsiteKnowledgeService
 {
@@ -192,7 +194,7 @@ final class NivoWebsiteKnowledgeService
 
     private function localAllowed(string $host): bool
     {
-        $env=@parse_ini_file($this->root.'/.env',false,INI_SCANNER_RAW)?:[];$mode=strtolower((string)($env['APP_ENV']??''));$current=strtolower(preg_replace('/:\d+$/','',(string)($_SERVER['HTTP_HOST']??'')));
+        $env=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW)?:[];$mode=strtolower((string)($env['APP_ENV']??''));$current=strtolower(preg_replace('/:\d+$/','',(string)($_SERVER['HTTP_HOST']??'')));
         return in_array($mode,['local','development','dev'],true)||(str_ends_with($host,'.test')&&str_ends_with($current,'.test'));
     }
 }

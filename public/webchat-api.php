@@ -1,5 +1,7 @@
 <?php
-declare(strict_types=1);$root=dirname(__DIR__);require_once $root.'/app/Support/Realtime.php';require_once $root.'/app/Support/Plan.php';require_once $root.'/app/Support/Cors.php';require_once $root.'/app/Services/NivoEngine.php';
+declare(strict_types=1);
+require_once __DIR__ . '/../app/Support/Environment.php';
+$root=dirname(__DIR__);require_once $root.'/app/Support/Realtime.php';require_once $root.'/app/Support/Plan.php';require_once $root.'/app/Support/Cors.php';require_once $root.'/app/Services/NivoEngine.php';
 require_once $root.'/app/Services/AutomationEngine.php';
 function envc($p){$v=@parse_ini_file($p,false,INI_SCANNER_RAW);return is_array($v)?$v:[];}
 function nivoWsTcpAlive(string $host,int $port,float $timeout=0.25):bool{
@@ -52,7 +54,7 @@ function db(){
     static $p;
     if($p)return $p;
     global $root;
-    $e=envc($root.'/.env');
+    $e=envc(zynkoEnvFile($root));
     $p=new PDO('mysql:host='.($e['DB_HOST']??'127.0.0.1').';port='.($e['DB_PORT']??3306).';dbname='.($e['DB_DATABASE']??'zynko').';charset=utf8mb4',$e['DB_USERNAME']??'root',$e['DB_PASSWORD']??'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
     $p->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");
     ensureMessagesUtf8mb4($p);
@@ -836,7 +838,7 @@ if ($action === 'bootstrap') {
         }
     }
 
-    $env = envc($root . '/.env');
+    $env = envc(zynkoEnvFile($root));
     $host = $env['WS_PUBLIC_HOST'] ?? ($_SERVER['HTTP_HOST'] ?? 'localhost');
     $host = preg_replace('/:\d+$/', '', $host);
     $scheme = strtolower(trim((string) ($env['WS_PUBLIC_SCHEME'] ?? '')));
@@ -1224,7 +1226,7 @@ if ($action === 'send') {
         out(false, 'Debes aceptar el aviso de privacidad para continuar.', [], 422);
     }
 
-    $securityEnv = envc($root . '/.env');
+    $securityEnv = envc(zynkoEnvFile($root));
     $securityAssessment = nivoSecurityAssessment(
         $pdo,
         $tid,

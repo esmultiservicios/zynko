@@ -1,6 +1,8 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__ . '/../Support/Environment.php';
+
 
 require_once __DIR__ . '/EmailTemplates.php';
 require_once __DIR__ . '/EmailValidator.php';
@@ -26,7 +28,7 @@ final class NotificationService
             return $value;
         }
 
-        $env = @parse_ini_file($this->root . '/.env', false, INI_SCANNER_RAW) ?: [];
+        $env = @parse_ini_file(zynkoEnvFile($this->root), false, INI_SCANNER_RAW) ?: [];
         $hex = $env['APP_KEY'] ?? '';
         if (!preg_match('/^[a-f0-9]{64}$/i', $hex)) {
             return '';
@@ -137,7 +139,7 @@ final class NotificationService
 
     private function publicBase(): string
     {
-        $env = @parse_ini_file($this->root . '/.env', false, INI_SCANNER_RAW) ?: [];
+        $env = @parse_ini_file(zynkoEnvFile($this->root), false, INI_SCANNER_RAW) ?: [];
         $base = trim((string)($env['APP_URL'] ?? ''));
 
         if ($base === '') {

@@ -1,5 +1,16 @@
 [
   {
+    "version": "2.31.165",
+    "date": "2026-12-02",
+    "title": "Seguridad de cuenta y gestión de incidencias",
+    "changes": [
+      "Añade autenticación TOTP, códigos de recuperación y controles de cuenta y sesiones.",
+      "Registra incidencias con servicios, historial y vínculos a conversaciones dentro de la empresa.",
+      "Organiza el Centro de seguridad en modales con historial filtrable y datos de dispositivo legibles.",
+      "Consolida las estructuras nuevas en el SQL oficial y usa la configuración externa compartida."
+    ]
+  },
+  {
     "version": "2.31.164",
     "date": "2026-11-26",
     "title": "Promociones de suscripción con vigencia",

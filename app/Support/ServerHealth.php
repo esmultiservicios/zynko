@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/Environment.php';
+
 
 final class ZynkoServerHealth
 {
@@ -28,7 +30,7 @@ final class ZynkoServerHealth
         $isHttps = str_starts_with(strtolower($appUrl), 'https://');
         $add($items,'app_url','APP_URL',$appUrl !== '' && $appHost !== '' ? ($isHttps?'ok':'warning') : 'error',$appUrl ?: 'No configurada',$isHttps?'URL pública HTTPS válida.':'En producción se recomienda HTTPS.','Aplicación');
 
-        $envPath = $this->root.'/.env';
+        $envPath = zynkoEnvFile($this->root);
         $envOk = is_file($envPath) && is_readable($envPath);
         $envWritable = $envOk && is_writable($envPath);
         $add($items,'env','.env',$envOk?($envWritable?'ok':'warning'):'error',$envOk?($envWritable?'Legible y escribible':'Solo lectura'):'No disponible',$envOk?'ZYNKO puede leer la configuración'.($envWritable?' y crear respaldos antes de editar.':'.'): 'No se encontró el archivo de entorno.','Aplicación');
@@ -88,7 +90,7 @@ final class ZynkoServerHealth
 
         $marker = $this->root.'/storage/websocket.restart.marker';
         $markerTime = is_file($marker) ? (int)@filemtime($marker) : 0;
-        $watched = [$this->root.'/websocket/server.php',$this->root.'/app/Support/Realtime.php',$this->root.'/.htaccess',$this->root.'/.env'];
+        $watched = [$this->root.'/websocket/server.php',$this->root.'/app/Support/Realtime.php',$this->root.'/.htaccess',zynkoEnvFile($this->root)];
         $latestChange = 0;
         foreach ($watched as $watchedFile) { if (is_file($watchedFile)) $latestChange=max($latestChange,(int)@filemtime($watchedFile)); }
         $restartRecommended = !$tcp || $markerTime===0 || $latestChange>$markerTime;

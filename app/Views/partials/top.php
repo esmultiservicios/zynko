@@ -1,6 +1,90 @@
 <?php
+
+require_once __DIR__ . '/../../Support/Environment.php';
 function zynkoUiText(string $text): string { static $dictionary = [
   'EMPRESA' => 'COMPANY',
+  'Seguimiento operativo de los productos y servicios de tu empresa.' => 'Track the status of your company’s products and services.',
+  'Nueva incidencia' => 'New incident',
+  'Severidad' => 'Severity',
+  'Producto y servicio' => 'Product and service',
+  'Responsable' => 'Owner',
+  'Desde' => 'Since',
+  'Aplicar filtros' => 'Apply filters',
+  'Limpiar filtros' => 'Clear filters',
+  'Indicadores de incidencias' => 'Incident metrics',
+  'En investigación' => 'Investigating',
+  'En recuperación' => 'Recovering',
+  'Resueltas o cerradas' => 'Resolved or closed',
+  'Estado de servicios' => 'Service status',
+  'Último estado confirmado y efectos de incidencias activas.' => 'Latest confirmed status and impact of active incidents.',
+  'Aún no hay servicios registrados.' => 'There are no registered services yet.',
+  'Registrar servicio o confirmar estado' => 'Register a service or confirm its status',
+  'Producto' => 'Product',
+  'Servicio' => 'Service',
+  'Estado confirmado' => 'Confirmed status',
+  'Guardar servicio' => 'Save service',
+  'Editar incidencia' => 'Edit incident',
+  'Solo el mensaje para clientes se usa como respuesta autorizada.' => 'Only the customer message is used as an authorized reply.',
+  'Inicio en hora de Honduras' => 'Start time in Honduras',
+  'Descripción' => 'Description',
+  'Causa' => 'Cause',
+  'Diagnóstico interno' => 'Internal diagnosis',
+  'Evidencias y observaciones' => 'Evidence and notes',
+  'Mensaje autorizado para clientes' => 'Approved customer message',
+  'Mensaje de restablecimiento' => 'Recovery message',
+  'Sin relación' => 'Unrelated',
+  'Guardar incidencia' => 'Save incident',
+  'Historial y vínculos auditados.' => 'Audited history and links.',
+  'ID de conversación' => 'Conversation ID',
+  'Vincular conversación' => 'Link conversation',
+  'Conversaciones vinculadas' => 'Linked conversations',
+  'Aún no hay conversaciones vinculadas.' => 'There are no linked conversations yet.',
+  'Estado no disponible' => 'Status unavailable',
+  'Vinculada' => 'Linked',
+  'Última interacción' => 'Last interaction',
+  'sin registro' => 'No record',
+  'Historial' => 'History',
+  'Incidencias registradas' => 'Recorded incidents',
+  'resultado(s)' => 'result(s)',
+  'No hay incidencias para estos filtros.' => 'No incidents match these filters.',
+  'clientes' => 'customers',
+  'Ver seguimiento' => 'View details',
+  'Borrador' => 'Draft',
+  'Confirmada' => 'Confirmed',
+  'En solución' => 'Fixing',
+  'En monitoreo' => 'Monitoring',
+  'Resuelta' => 'Resolved',
+  'Cerrada' => 'Closed',
+  'Informativa' => 'Informational',
+  'Media' => 'Medium',
+  'Crítica' => 'Critical',
+  'Desconocido' => 'Unknown',
+  'Operativo' => 'Operational',
+  'Degradado' => 'Degraded',
+  'Interrupción parcial' => 'Partial outage',
+  'Interrupción total' => 'Major outage',
+  'Mantenimiento' => 'Maintenance',
+  'Abierta' => 'Open',
+  'Pendiente' => 'Pending',
+  'Cambios registrados.' => 'Changes saved.',
+  'No se pudieron guardar los cambios.' => 'Could not save the changes.',
+  'Selecciona un estado válido.' => 'Select a valid status.',
+  'Selecciona estado y severidad válidos.' => 'Select a valid status and severity.',
+  'Indica una fecha de inicio válida.' => 'Enter a valid start date.',
+  'El responsable no pertenece a esta empresa.' => 'The owner does not belong to this company.',
+  'Incidencia no disponible.' => 'Incident unavailable.',
+  'La transición de estado no está permitida.' => 'This status transition is unavailable.',
+  'Una incidencia nueva debe iniciar como borrador, en investigación o confirmada.' => 'A new incident must begin as draft, investigating, or confirmed.',
+  'Impacto inválido.' => 'Invalid impact.',
+  'Servicio ajeno a la empresa.' => 'The service does not belong to this company.',
+  'La incidencia o la conversación no están disponibles.' => 'The incident or conversation is unavailable.',
+  'Completa el nombre o título con una longitud válida.' => 'Enter a name or title of the required length.',
+  'Visitar sitio público' => 'Visit the public website',
+  'Ver y administrar canales' => 'View and manage channels',
+  'Ver canales: %d conectados de %d configurados' => 'View channels: %d of %d configured channels connected',
+  'Pantalla completa · oculta la barra de tareas' => 'Full screen · hide the taskbar',
+  'navegar' => 'navigate',
+  'abrir' => 'open',
   'OMNICANAL' => 'OMNICHANNEL',
   'Bandeja' => 'Inbox',
   'Canales' => 'Channels',
@@ -249,11 +333,33 @@ function zynkoUiText(string $text): string { static $dictionary = [
   'Actividad de mensajes' => 'Message activity',
   'Últimos 7 días' => 'Last 7 days',
   'Estado real configurado' => 'Actual configured status',
-]; return (($_SESSION['lang']??$_SESSION['user']['locale']??'es')==='en') ? ($dictionary[$text]??$text) : $text; }
+  'Seguridad de la cuenta' => 'Account security',
+  'Contraseña, 2FA y sesiones' => 'Password, two-step verification and sessions',
+  'Información personal e idioma' => 'Personal information and language',
+  'Administra tu equipo de trabajo' => 'Manage your team',
+  'Finaliza tu sesión de forma segura' => 'Securely sign out of your account',
+  'Cuenta y suscripción' => 'Account and subscription',
+  'Consulta el plan y la facturación' => 'View your plan and billing',
+  'Volver a administración' => 'Return to administration',
+  'Regresa a tu cuenta de administración' => 'Return to your administration account',
+  'Propietario' => 'Owner',
+  'Administrador' => 'Administrator',
+  'Agente' => 'Agent',
+  'Accesos' => 'Shortcuts',
+  'Departamentos' => 'Departments',
+  'Empresa y marca' => 'Company and branding',
+  'Logs y diagnóstico' => 'Logs and diagnostics',
+  'Sitio público · imágenes' => 'Public website · images',
+  'Centro de incidencias' => 'Incident center',
+  'Requiere otro plan' => 'Requires a different plan',
+  'Contraer menú' => 'Collapse menu',
+  'Menú' => 'Menu',
+  'Ayuda' => 'Help',
+]; return (zynkoLanguage()==='en') ? ($dictionary[$text]??$text) : $text; }
 
-$lang=$_SESSION['lang']??($_SESSION['user']['locale']??'es'); $appVersion='2.31.155'; try{$vq=appDb()->prepare("SELECT setting_value FROM system_settings WHERE setting_key='app_version' LIMIT 1");$vq->execute();$vv=$vq->fetchColumn();if(is_string($vv)&&trim($vv)!==''&&version_compare(trim($vv),$appVersion,'>'))$appVersion=trim($vv);}catch(Throwable $e){} $brand='ZYNKO'; $bot='NIVO'; $company=$_SESSION['user']['company']??'Empresa'; $displayName=$_SESSION['user']['name']??'Usuario'; $role=$_SESSION['user']['role']??'agent'; $branding=[];$planLabel='Sin plan';$userTheme='system';$contextHelp=1;$uiPreferences=[]; try{$q=appDb()->prepare('SELECT * FROM branding_settings WHERE tenant_id=?');$q->execute([$_SESSION['user']['tenant_id']]);$branding=$q->fetch()?:[];$brand=$branding['app_title']?:'ZYNKO';$q=appDb()->prepare('SELECT sp.name,ts.status FROM tenant_subscriptions ts JOIN subscription_plans sp ON sp.id=ts.plan_id WHERE ts.tenant_id=?');$q->execute([$_SESSION['user']['tenant_id']]);if($pl=$q->fetch())$planLabel=$pl['name'].' · '.ucfirst($pl['status']);$q=appDb()->prepare('SELECT theme,context_help,ui_preferences_json FROM user_preferences WHERE user_id=?');$q->execute([$_SESSION['user']['id']]);if($pref=$q->fetch()){$userTheme=$pref['theme']?:'system';$contextHelp=(int)$pref['context_help'];$decoded=json_decode((string)($pref['ui_preferences_json']??''),true);if(is_array($decoded))$uiPreferences=$decoded;}}catch(Throwable $e){}
+$lang=zynkoLanguage(); $appVersion='2.31.155'; try{$vq=appDb()->prepare("SELECT setting_value FROM system_settings WHERE setting_key='app_version' LIMIT 1");$vq->execute();$vv=$vq->fetchColumn();if(is_string($vv)&&trim($vv)!==''&&version_compare(trim($vv),$appVersion,'>'))$appVersion=trim($vv);}catch(Throwable $e){} $brand='ZYNKO'; $bot='NIVO'; $company=$_SESSION['user']['company']??'Empresa'; $displayName=$_SESSION['user']['name']??'Usuario'; $role=$_SESSION['user']['role']??'agent'; $branding=[];$planLabel='Sin plan';$userTheme='system';$contextHelp=1;$uiPreferences=[]; try{$q=appDb()->prepare('SELECT * FROM branding_settings WHERE tenant_id=?');$q->execute([$_SESSION['user']['tenant_id']]);$branding=$q->fetch()?:[];$brand=$branding['app_title']?:'ZYNKO';$q=appDb()->prepare('SELECT sp.name,ts.status FROM tenant_subscriptions ts JOIN subscription_plans sp ON sp.id=ts.plan_id WHERE ts.tenant_id=?');$q->execute([$_SESSION['user']['tenant_id']]);if($pl=$q->fetch())$planLabel=$pl['name'].' · '.ucfirst($pl['status']);$q=appDb()->prepare('SELECT theme,context_help,ui_preferences_json FROM user_preferences WHERE user_id=?');$q->execute([$_SESSION['user']['id']]);if($pref=$q->fetch()){$userTheme=$pref['theme']?:'system';$contextHelp=(int)$pref['context_help'];$decoded=json_decode((string)($pref['ui_preferences_json']??''),true);if(is_array($decoded))$uiPreferences=$decoded;}}catch(Throwable $e){}
 $initials=''; foreach(preg_split('/\s+/',trim($displayName)) as $part){if($part!=='')$initials.=mb_strtoupper(mb_substr($part,0,1)); if(mb_strlen($initials)>=2)break;} if($initials==='')$initials='U';
-$rtEnv=envConfig($root.'/.env'); $rtPayload=['tenant_id'=>(int)($_SESSION['user']['tenant_id']??0),'user_id'=>(int)($_SESSION['user']['id']??0),'exp'=>time()+43200]; $rtJson=json_encode($rtPayload,JSON_UNESCAPED_SLASHES); $rtB64=rtrim(strtr(base64_encode($rtJson),'+/','-_'),'='); $rtKey=$rtEnv['APP_KEY']??''; $rtSig=preg_match('/^[a-f0-9]{64}$/i',$rtKey)?hash_hmac('sha256',$rtB64,hex2bin($rtKey),true):''; $rtToken=$rtB64.'.'.rtrim(strtr(base64_encode($rtSig),'+/','-_'),'='); $rtHost=$rtEnv['WS_PUBLIC_HOST']??($_SERVER['HTTP_HOST']??'127.0.0.1'); $rtHost=preg_replace('/:\d+$/','',$rtHost); $rtPort=(int)($rtEnv['WS_PUBLIC_PORT']??($rtEnv['WS_PORT']??8080)); $rtScheme=strtolower(trim((string)($rtEnv['WS_PUBLIC_SCHEME']??''))); if(!in_array($rtScheme,['ws','wss'],true))$rtScheme=(!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off')?'wss':'ws'; $rtUrl=trim((string)($rtEnv['WS_PUBLIC_URL']??'')); if($rtUrl==='')$rtUrl=$rtScheme==='wss'?'wss://'.$rtHost.'/ws':'ws://'.$rtHost.':'.$rtPort;
+$rtEnv=envConfig(zynkoEnvFile($root)); $rtPayload=['tenant_id'=>(int)($_SESSION['user']['tenant_id']??0),'user_id'=>(int)($_SESSION['user']['id']??0),'exp'=>time()+43200]; $rtJson=json_encode($rtPayload,JSON_UNESCAPED_SLASHES); $rtB64=rtrim(strtr(base64_encode($rtJson),'+/','-_'),'='); $rtKey=$rtEnv['APP_KEY']??''; $rtSig=preg_match('/^[a-f0-9]{64}$/i',$rtKey)?hash_hmac('sha256',$rtB64,hex2bin($rtKey),true):''; $rtToken=$rtB64.'.'.rtrim(strtr(base64_encode($rtSig),'+/','-_'),'='); $rtHost=$rtEnv['WS_PUBLIC_HOST']??($_SERVER['HTTP_HOST']??'127.0.0.1'); $rtHost=preg_replace('/:\d+$/','',$rtHost); $rtPort=(int)($rtEnv['WS_PUBLIC_PORT']??($rtEnv['WS_PORT']??8080)); $rtScheme=strtolower(trim((string)($rtEnv['WS_PUBLIC_SCHEME']??''))); if(!in_array($rtScheme,['ws','wss'],true))$rtScheme=(!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off')?'wss':'ws'; $rtUrl=trim((string)($rtEnv['WS_PUBLIC_URL']??'')); if($rtUrl==='')$rtUrl=$rtScheme==='wss'?'wss://'.$rtHost.'/ws':'ws://'.$rtHost.':'.$rtPort;
 $channelHealth=['total'=>0,'connected'=>0,'warning'=>0]; try{$q=appDb()->prepare("SELECT COUNT(*) total,SUM(status='connected') connected,SUM(status='warning') warning FROM channels WHERE tenant_id=?");$q->execute([$_SESSION['user']['tenant_id']]);$channelHealth=array_merge($channelHealth,$q->fetch()?:[]);}catch(Throwable $e){}
 $platformOwner=isPlatformOwner();$zynkoPlanContext=zynkoPlanContext(appDb(),(int)($_SESSION['user']['tenant_id']??0),$platformOwner);$impersonating=zynkoIsImpersonating();$platformContext=$_SESSION['zynko_platform_context']??null;
 $menus=[
@@ -268,7 +374,44 @@ $menus=[
 'email'=>['fa-solid fa-envelope','Correo y notificaciones',[['?page=email','Proveedor de correo','fa-paper-plane']]],
 'settings'=>['fa-solid fa-gear','Configuración',[['?page=settings','Empresa y marca','fa-building'],['?page=settings#experience','Experiencia','fa-sliders'],...(isMainOwnerOnly()?[['?page=public-showcase','Sitio público · imágenes','fa-images']]:[]),['?page=logs','Logs y diagnóstico','fa-list-check'],['?page=documentation','Documentación y versiones','fa-book']]],
 'onboarding'=>['fa-solid fa-compass','Inicio guiado',[]]];
-foreach($menus as &$menu){$menu[1]=zynkoUiText($menu[1]);foreach($menu[2] as &$submenu){$submenu[1]=zynkoUiText($submenu[1]);}unset($submenu);}unset($menu);$title=zynkoUiText($title);$planLabel=zynkoUiText($planLabel);
+if(zynkoCanViewIncidents())$menus['incidents']=['fa-solid fa-triangle-exclamation','Centro de incidencias',[]];
+$menuTones=['dashboard'=>'sky','inbox'=>'teal','channels'=>'teal','webchat'=>'blue',
+    'users'=>'purple','companies'=>'blue','chatbot'=>'purple','billing'=>'gold',
+    'email'=>'sky','settings'=>'slate','onboarding'=>'teal','incidents'=>'amber'];
+$shortcutTones=[
+    'fa-comments'=>'teal','fa-user-clock'=>'amber','fa-link'=>'teal','fa-plug'=>'blue','fa-signal'=>'amber',
+    'fa-sliders'=>'blue','fa-globe'=>'teal','fa-star'=>'gold','fa-address-book'=>'blue','fa-people-group'=>'purple',
+    'fa-building-user'=>'teal','fa-building'=>'blue','fa-robot'=>'purple','fa-book-open'=>'blue',
+    'fa-diagram-project'=>'purple','fa-headset'=>'teal','fa-paper-plane'=>'sky','fa-images'=>'purple',
+    'fa-list-check'=>'amber','fa-book'=>'teal',
+];
+foreach($menus as $key=>&$menu){
+  $menu[1]=zynkoUiText($menu[1]);
+  foreach($menu[2] as &$submenu){
+    $submenu[1]=zynkoUiText($submenu[1]);
+    $submenu[3]=$shortcutTones[$submenu[2]]??$menuTones[$key]??'blue';
+  }
+  unset($submenu);
+}
+unset($menu);
+$roleLabel=zynkoUiText(['owner'=>'Propietario','admin'=>'Administrador','supervisor'=>'Supervisor','agent'=>'Agente'][$role]??ucfirst($role));
+$languageLink=static function(string $locale) use($page):string{
+    $params=['action'=>'lang','lang'=>$locale,'page'=>$page??'dashboard'];
+    foreach(['id','conversation','assignment','security_panel','q','kind','outcome','from','until','advanced','size','p','history_page','history_size','history_q','mail_page','mail_size','mail_q'] as $key){
+        if(is_string($_GET[$key]??null))$params[$key]=$_GET[$key];
+    }
+    return htmlspecialchars('?'.http_build_query($params),ENT_QUOTES,'UTF-8');
+};
+$accountRow=static function(?string $href,string $id,string $icon,string $tone,string $title,string $description):void {
+    $tag=$href===null?'button':'a';
+    $attrs=$href===null?'type="button"':'href="'.htmlspecialchars($href,ENT_QUOTES,'UTF-8').'"';
+    if($id!=='')$attrs.=' id="'.$id.'"';
+    echo '<'.$tag.' '.$attrs.' class="zynko-account-option">';
+    echo '<i class="fa-solid '.$icon.' zynko-semantic-icon" data-tone="'.$tone.'" aria-hidden="true"></i>';
+    echo '<span><b>'.htmlspecialchars(zynkoUiText($title)).'</b><small>'.htmlspecialchars(zynkoUiText($description)).'</small></span>';
+    echo '<i class="fa-solid fa-chevron-right zynko-account-chevron" aria-hidden="true"></i></'.$tag.'>';
+};
+$title=zynkoUiText($title);$planLabel=zynkoUiText($planLabel);
 if(!$platformOwner&&($zynkoPlanContext['plan_code']??'')==='api_only'){foreach(array_keys($menus) as $moduleCode)if(!zynkoPlanAllowsPage($zynkoPlanContext,$moduleCode))unset($menus[$moduleCode]);}
 $sidebarParentMap=['surveys'=>'webchat','logs'=>'settings','automations'=>'chatbot','integrations'=>'channels','documentation'=>'settings','public-showcase'=>'settings'];
 $sidebarActiveMenu=$sidebarParentMap[$page]??$page
@@ -322,6 +465,16 @@ $sidebarActiveMenu=$sidebarParentMap[$page]??$page
   window.ZynkoInboxInitial=initial;
 })();
 </script>
-<?php endif?><div class="app"><aside id="sidebar"><div class="brand"><?php if(!empty($branding['logo_path'])):?><img src="<?=htmlspecialchars($branding['logo_path'])?>" class="brand-logo" alt=""><?php else:?><span class="brandmark">ZY</span><?php endif?><div><b><?=$brand?></b><small>Omnichannel SaaS</small></div><button class="side-collapse" id="sideCollapse" title="Contraer"><i class="fa-solid fa-angles-left"></i></button></div><nav><?php foreach($menus as $p=>$n): if($p==='companies'&&!$platformOwner)continue; if(!$platformOwner&&($zynkoPlanContext['plan_code']??'')==='api_only'&&!zynkoPlanAllowsPage($zynkoPlanContext,$p))continue; $planLocked=!$platformOwner&&!zynkoPlanAllowsPage($zynkoPlanContext,$p); ?><a class="<?=$sidebarActiveMenu===$p?'active ':''?><?=$planLocked?'plan-locked':''?>" href="?page=<?=$p?>" data-menu="<?=$p?>" <?=$planLocked?'data-plan-locked="1"':''?>><span><i class="<?=$n[0]?>"></i></span><b><?=$n[1]?></b><?php if($planLocked):?><i class="fa-solid fa-lock plan-menu-lock" title="Requiere otro plan"></i><?php elseif($n[2]):?><i class="fa-solid fa-chevron-right"></i><?php else:?><i></i><?php endif?></a><?php endforeach;?></nav><div class="aside-company"><small><?=zynkoUiText('EMPRESA')?></small><b><?=htmlspecialchars($company)?></b><span><?=htmlspecialchars($planLabel)?></span><small class="app-version"><i class="fa-solid fa-code-branch"></i> ZYNKO v<?=htmlspecialchars($appVersion)?></small></div></aside>
-<div class="flyout" id="flyout"></div><div class="main"><header><div class="top-left"><button id="menu" aria-label="Menú"><i class="fa-solid fa-bars"></i></button><?php if(($zynkoPlanContext['plan_code']??'')!=='api_only'):?><button class="global-search" id="globalSearch"><i class="fa-solid fa-magnifying-glass"></i><span><?=zynkoUiText('Buscar conversaciones, contactos, usuarios, ajustes…')?></span><kbd>Ctrl K</kbd></button><?php endif?></div><div class="header-actions"><a class="header-public-site" href="?page=home" target="_blank" rel="noopener" title="Visitar sitio público"><i class="fa-solid fa-arrow-up-right-from-square"></i><span><?=zynkoUiText('Visitar sitio')?></span></a><a class="realtime-pill realtime-pill-link" id="realtimePill" href="?page=channels" data-total="<?= (int)$channelHealth['total'] ?>" data-connected="<?= (int)$channelHealth['connected'] ?>" data-warning="<?= (int)$channelHealth['warning'] ?>" title="Ver y administrar canales" aria-label="Ver canales: <?= (int)$channelHealth['connected'] ?> conectados de <?= (int)$channelHealth['total'] ?> configurados"><i class="fa-solid fa-circle"></i><span>Canales <?= (int)$channelHealth['connected'] ?>/<?= (int)$channelHealth['total'] ?> · Auto</span></a><button id="fullscreenBtn" title="Pantalla completa · oculta la barra de tareas" aria-pressed="false"><i class="fa-solid fa-expand"></i></button><button id="theme" title="<?=zynkoUiText('Tema')?>"><i class="fa-solid fa-circle-half-stroke"></i></button><details class="header-language lang-menu"><summary aria-label="Idioma / Language"><i class="fa-solid fa-globe" aria-hidden="true"></i><span><?=strtoupper($lang)?></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary><div class="lang-options"><a href="?action=lang&amp;lang=es&amp;page=<?=urlencode($page??'dashboard')?>" lang="es" aria-current="<?=$lang==='es'?'true':'false'?>">Español <?php if($lang==='es'):?><i class="fa-solid fa-check"></i><?php endif?></a><a href="?action=lang&amp;lang=en&amp;page=<?=urlencode($page??'dashboard')?>" lang="en" aria-current="<?=$lang==='en'?'true':'false'?>">English <?php if($lang==='en'):?><i class="fa-solid fa-check"></i><?php endif?></a></div></details><button class="help" id="helpBtn" title="Ayuda"><i class="fa-solid fa-circle-question"></i></button><div class="user-menu-wrap"><button class="user-chip" id="userMenuBtn"><?php if(!empty($_SESSION['user']['avatar_path'])):?><img class="avatar-img top-avatar" src="<?=htmlspecialchars($_SESSION['user']['avatar_path'])?>" alt=""><?php else:?><span class="avatar"><?=htmlspecialchars($initials)?></span><?php endif?><span class="user-copy"><b><?=htmlspecialchars($displayName)?></b><small><?=htmlspecialchars(ucfirst($role))?></small></span><i class="fa-solid fa-chevron-down"></i></button><div class="user-dropdown" id="userDropdown"><div class="user-dropdown-head"><span class="avatar big"><?=htmlspecialchars($initials)?></span><div><b><?=htmlspecialchars($displayName)?></b><small><?=htmlspecialchars($_SESSION['user']['email']??'')?></small></div></div><?php if(($zynkoPlanContext['plan_code']??'')!=='api_only'):?><a href="?page=settings"><i class="fa-solid fa-user-gear"></i> <?=zynkoUiText('Perfil y preferencias')?></a><a href="?page=users"><i class="fa-solid fa-users-gear"></i> <?=zynkoUiText('Usuarios y equipo')?></a><?php else:?><a href="?page=billing"><i class="fa-solid fa-credit-card"></i> Cuenta y suscripción</a><?php endif?><?php if($impersonating):?><a class="return-platform-link" href="?action=return_platform"><i class="fa-solid fa-arrow-left"></i> Volver a administración</a><?php endif?><button type="button" id="logoutBtn"><i class="fa-solid fa-right-from-bracket"></i> <?=zynkoUiText('Cerrar sesión')?></button></div></div></div></header><?php if($impersonating):?><div class="platform-assist-banner"><span><i class="fa-solid fa-user-secret"></i></span><div><b>Modo asistencia</b><small>Estás viendo ZYNKO como <?=htmlspecialchars($displayName)?> · <?=htmlspecialchars($company)?>. Tus acciones se ejecutan dentro de esta empresa.</small></div><a href="?action=return_platform"><i class="fa-solid fa-arrow-left"></i> Volver a mi administración</a></div><?php endif?><main>
+<?php endif?><div class="app"><aside id="sidebar"><div class="brand"><?php if(!empty($branding['logo_path'])):?><img src="<?=htmlspecialchars($branding['logo_path'])?>" class="brand-logo" alt=""><?php else:?><span class="brandmark">ZY</span><?php endif?><div><b><?=$brand?></b><small>Omnichannel SaaS</small></div><button class="side-collapse" id="sideCollapse" title="<?=zynkoUiText('Contraer menú')?>"><i class="fa-solid fa-angles-left"></i></button></div><nav><?php foreach($menus as $p=>$n): if($p==='companies'&&!$platformOwner)continue; if(!$platformOwner&&($zynkoPlanContext['plan_code']??'')==='api_only'&&!zynkoPlanAllowsPage($zynkoPlanContext,$p))continue; $planLocked=$p!=='incidents'&&!$platformOwner&&!zynkoPlanAllowsPage($zynkoPlanContext,$p); ?><a class="<?=$sidebarActiveMenu===$p?'active ':''?><?=$planLocked?'plan-locked':''?>" href="?page=<?=$p?>" data-menu="<?=$p?>" data-tone="<?=$menuTones[$p]??'blue'?>" <?=$planLocked?'data-plan-locked="1"':''?>><span><i class="<?=$n[0]?>"></i></span><b><?=$n[1]?></b><?php if($planLocked):?><i class="fa-solid fa-lock plan-menu-lock" title="<?=zynkoUiText('Requiere otro plan')?>"></i><?php elseif($n[2]):?><i class="fa-solid fa-chevron-right"></i><?php else:?><i></i><?php endif?></a><?php endforeach;?></nav><div class="aside-company"><small><?=zynkoUiText('EMPRESA')?></small><b><?=htmlspecialchars($company)?></b><span><?=htmlspecialchars($planLabel)?></span><small class="app-version"><i class="fa-solid fa-code-branch"></i> ZYNKO v<?=htmlspecialchars($appVersion)?></small></div></aside>
+<div class="flyout" id="flyout" data-section-label="<?=htmlspecialchars(zynkoUiText('Accesos'),ENT_QUOTES,'UTF-8')?>"></div><div class="main"><header><div class="top-left"><button id="menu" aria-label="<?=zynkoUiText('Menú')?>"><i class="fa-solid fa-bars"></i></button><?php if(($zynkoPlanContext['plan_code']??'')!=='api_only'):?><button class="global-search" id="globalSearch"><i class="fa-solid fa-magnifying-glass"></i><span><?=zynkoUiText('Buscar conversaciones, contactos, usuarios, ajustes…')?></span><kbd>Ctrl K</kbd></button><?php endif?></div><div class="header-actions"><a class="header-public-site" href="?page=home" target="_blank" rel="noopener" title="<?=zynkoUiText('Visitar sitio público')?>"><i class="fa-solid fa-arrow-up-right-from-square"></i><span><?=zynkoUiText('Visitar sitio')?></span></a><a class="realtime-pill realtime-pill-link" id="realtimePill" href="?page=channels" data-total="<?= (int)$channelHealth['total'] ?>" data-connected="<?= (int)$channelHealth['connected'] ?>" data-warning="<?= (int)$channelHealth['warning'] ?>" title="<?=zynkoUiText('Ver y administrar canales')?>" aria-label="<?=htmlspecialchars(sprintf(zynkoUiText('Ver canales: %d conectados de %d configurados'),(int)$channelHealth['connected'],(int)$channelHealth['total']))?>"><i class="fa-solid fa-circle"></i><span>Canales <?= (int)$channelHealth['connected'] ?>/<?= (int)$channelHealth['total'] ?> · Auto</span></a><button id="fullscreenBtn" title="<?=zynkoUiText('Pantalla completa · oculta la barra de tareas')?>" aria-pressed="false"><i class="fa-solid fa-expand"></i></button><button id="theme" title="<?=zynkoUiText('Tema')?>"><i class="fa-solid fa-circle-half-stroke"></i></button><details class="header-language lang-menu"><summary aria-label="Idioma / Language"><i class="fa-solid fa-globe" aria-hidden="true"></i><span><?=strtoupper($lang)?></span><i class="fa-solid fa-chevron-down" aria-hidden="true"></i></summary><div class="lang-options"><a href="<?=$languageLink('es')?>" lang="es" aria-current="<?=$lang==='es'?'true':'false'?>">Español <?php if($lang==='es'):?><i class="fa-solid fa-check"></i><?php endif?></a><a href="<?=$languageLink('en')?>" lang="en" aria-current="<?=$lang==='en'?'true':'false'?>">English <?php if($lang==='en'):?><i class="fa-solid fa-check"></i><?php endif?></a></div></details><button class="help" id="helpBtn" title="<?=zynkoUiText('Ayuda')?>"><i class="fa-solid fa-circle-question"></i></button><div class="user-menu-wrap"><button class="user-chip" id="userMenuBtn" aria-controls="userDropdown" aria-expanded="false"><?php if(!empty($_SESSION['user']['avatar_path'])):?><img class="avatar-img top-avatar" src="<?=htmlspecialchars($_SESSION['user']['avatar_path'])?>" alt=""><?php else:?><span class="avatar"><?=htmlspecialchars($initials)?></span><?php endif?><span class="user-copy"><b><?=htmlspecialchars($displayName)?></b><small><?=htmlspecialchars($roleLabel)?></small></span><i class="fa-solid fa-chevron-down"></i></button><div class="user-dropdown" id="userDropdown"><div class="user-dropdown-head"><span class="avatar big"><?=htmlspecialchars($initials)?></span><div><b><?=htmlspecialchars($displayName)?></b><small><?=htmlspecialchars($_SESSION['user']['email']??'')?></small></div></div><?php
+$accountRow('?page=security','','fa-shield-halved','teal','Seguridad de la cuenta','Contraseña, 2FA y sesiones');
+if(($zynkoPlanContext['plan_code']??'')!=='api_only'){
+    if($platformOwner||zynkoPlanAllowsPage($zynkoPlanContext,'settings'))$accountRow('?page=settings','','fa-user-gear','blue','Perfil y preferencias','Información personal e idioma');
+    if($platformOwner||zynkoPlanAllowsPage($zynkoPlanContext,'users'))$accountRow('?page=users','','fa-users-gear','purple','Usuarios y equipo','Administra tu equipo de trabajo');
+}else{
+    $accountRow('?page=billing','','fa-credit-card','gold','Cuenta y suscripción','Consulta el plan y la facturación');
+}
+if($impersonating)$accountRow('?action=return_platform','','fa-arrow-left','amber','Volver a administración','Regresa a tu cuenta de administración');
+$accountRow(null,'logoutBtn','fa-right-from-bracket','red','Cerrar sesión','Finaliza tu sesión de forma segura');
+?></div></div></div></header><?php if($impersonating):?><div class="platform-assist-banner"><span><i class="fa-solid fa-user-secret"></i></span><div><b>Modo asistencia</b><small>Estás viendo ZYNKO como <?=htmlspecialchars($displayName)?> · <?=htmlspecialchars($company)?>. Tus acciones se ejecutan dentro de esta empresa.</small></div><a href="?action=return_platform"><i class="fa-solid fa-arrow-left"></i> Volver a mi administración</a></div><?php endif?><main>
 <script>window.ZYNKO_MENUS=<?=json_encode(array_map(fn($x)=>$x[2],$menus),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)?>;</script>

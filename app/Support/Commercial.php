@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/Language.php';
 
 function zynkoCommercialText(): string {
  return <<<'LEGAL'
@@ -130,10 +131,7 @@ function zynkoActivationSteps(): array {return [
  ['tests','Solicitar pruebas','Request tests','Comprueba envío, recepción y plantillas con el equipo de ZYNKO. Marcar este paso no activa el canal.','Check sending, receiving and templates with ZYNKO. Checking this step does not activate the channel.','']
  ];}
 function zynkoCommercialEscape(mixed $v): string {return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
-function zynkoCommercialLanguage(): string {
- $candidate=$_SESSION['lang']??$_SESSION['user']['locale']??$_COOKIE['zynko_public_lang']??null;
- return $candidate==='en'||($candidate===null&&str_starts_with(strtolower((string)($_SERVER['HTTP_ACCEPT_LANGUAGE']??'')),'en'))?'en':'es';
-}
+function zynkoCommercialLanguage(): string {return zynkoLanguage();}
 function zynkoCommercialPlanCopies(PDO $pdo): array {$out=[];foreach($pdo->query('SELECT * FROM commercial_plan_copy')->fetchAll() as $row)$out[(int)$row['plan_id']]=$row;return $out;}
 function zynkoCommercialFeatureText(string $text,string $lang,array $copy=[]): string {
  if($lang!=='en')return $text;

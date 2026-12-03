@@ -2,9 +2,11 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__ . '/../app/Support/Environment.php';
+
 
 $root = dirname(__DIR__);
-$env = @parse_ini_file($root . '/.env', false, INI_SCANNER_RAW) ?: [];
+$env = @parse_ini_file(zynkoEnvFile($root), false, INI_SCANNER_RAW) ?: [];
 if (!is_file($root . '/storage/installed.lock')) { fwrite(STDERR, "ZYNKO no está instalado.\n"); exit(2); }
 $dsn = 'mysql:host=' . ($env['DB_HOST'] ?? '127.0.0.1') . ';port=' . ($env['DB_PORT'] ?? 3306) . ';dbname=' . ($env['DB_DATABASE'] ?? 'zynko') . ';charset=utf8mb4';
 try {

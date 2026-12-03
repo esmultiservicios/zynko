@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/../Support/Environment.php';
+
 
 final class OpenAIProviderService
 {
@@ -72,7 +74,7 @@ final class OpenAIProviderService
         $pdo->exec("INSERT IGNORE INTO ai_provider_settings(id,provider,enabled,model,fallback_only) VALUES(1,'openai',0,'gpt-6-luna',1)");
     }
 
-    private function env(): array { $v=@parse_ini_file($this->root.'/.env',false,INI_SCANNER_RAW);return is_array($v)?$v:[]; }
+    private function env(): array { $v=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW);return is_array($v)?$v:[]; }
     private function encrypt(string $plain): string
     {
         $hex=(string)($this->env()['APP_KEY']??'');if(!preg_match('/^[a-f0-9]{64}$/i',$hex))throw new RuntimeException('APP_KEY inválida para proteger la credencial de OpenAI.');

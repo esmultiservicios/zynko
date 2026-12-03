@@ -441,6 +441,19 @@ final class NivoEngine
                 return self::finish($pdo,$tenantId,$conversationId,$policy,$result,$reply,'handoff','high',true,$displayName,$english);
             }
 
+            if($conversationId>0&&preg_match('/\b(error|falla|fallo|problema|caido|caida|interrupcion|outage|down|issue|no funciona|no puedo)\b/u',$norm)){
+                try{
+                    require_once __DIR__.'/IncidentCenter.php';
+                    $incident=(new IncidentCenter($pdo,$tenantId))->customerReply($conversationId,$message);
+                    if($incident!==null){
+                        return array_replace($result,['reply'=>$incident['message'],'source'=>'incident:'.$incident['id'],'confidence'=>'high','reason'=>'known_incident']);
+                    }
+                }catch(Throwable $error){
+                    // The ordinary response flow continues if incident storage is unavailable.
+                    error_log('ZYNKO: no se pudo consultar el estado de incidencias para NIVO.');
+                }
+            }
+
             $mentionsWebChat=str_contains($effectiveNorm,'nivo web chat')||str_contains($effectiveNorm,'web chat');
             $mentionsNivoAi=str_contains($effectiveNorm,'nivo ia')||str_contains($effectiveNorm,'nivo ai');
             if($mentionsWebChat&&$mentionsNivoAi){

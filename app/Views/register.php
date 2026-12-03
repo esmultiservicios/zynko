@@ -1,4 +1,4 @@
-<?php $authLang=in_array($_COOKIE['zynko_public_lang']??'', ['es','en'],true)?$_COOKIE['zynko_public_lang']:(str_starts_with(strtolower((string)($_SERVER['HTTP_ACCEPT_LANGUAGE']??'')),'en')?'en':'es');$at=fn($es,$en)=>$authLang==='en'?$en:$es;$publicLanguageChoice=$authLang;$publicLanguageReturn='register'; ?>
+<?php $authLang=zynkoLanguage();$at=fn($es,$en)=>$authLang==='en'?$en:$es;$publicLanguageChoice=$authLang;$publicLanguageReturn='register'; ?>
 <?php
 $csrf=authCsrfToken();$posted=$_POST??[];
 $commercialLang=$authLang;$commercialT=fn($es,$en)=>$commercialLang==='en'?$en:$es;

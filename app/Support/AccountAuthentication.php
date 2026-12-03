@@ -1,0 +1,492 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/Environment.php';
+
+require_once __DIR__.'/../Services/AccountSecurity.php';
+
+function zynkoAccountSecurity(): AccountSecurity
+{
+    static $security;
+    global $root;
+    $env = envConfig(zynkoEnvFile($root));
+    return $security ??= new AccountSecurity(appDb(), (string)($env['ZYNKO_TOTP_KEY'] ?? ''), (string)($env['ZYNKO_TOTP_PREVIOUS_KEY'] ?? ''));
+}
+
+function zynkoSecurityLibraries(): void
+{
+    $file = dirname(__DIR__, 2).'/vendor/autoload.php';
+    if (!is_file($file)) throw new RuntimeException('La verificación en dos pasos no está disponible. Contacta al administrador.');
+    require_once $file;
+}
+
+function zynkoSecurityEvent(?int $user, ?int $tenant, string $event, string $outcome): void
+{
+    try {
+        appDb()->prepare('INSERT INTO account_security_events(user_id,tenant_id,event,outcome,ip_address,user_agent) VALUES(?,?,?,?,?,?)')
+            ->execute([$user, $tenant, $event, $outcome, mb_substr((string)($_SERVER['REMOTE_ADDR']??''),0,45), mb_substr((string)($_SERVER['HTTP_USER_AGENT']??''),0,255)]);
+    } catch (Throwable $e) {
+        error_log('ZYNKO: no se pudo registrar un evento de seguridad.');
+    }
+}
+
+function zynkoLoginUser(string $email): array|false
+{
+    $query = appDb()->prepare("SELECT u.id,u.name,u.email,u.avatar_path,u.password_hash,u.locale,tu.tenant_id,tu.role_code,t.name company,t.status tenant_status FROM users u JOIN tenant_users tu ON tu.user_id=u.id JOIN tenants t ON t.id=tu.tenant_id WHERE u.email=? AND u.status='active' ORDER BY tu.is_owner DESC,tu.tenant_id LIMIT 1");
+    $query->execute([$email]);
+    return $query->fetch();
+}
+
+function zynkoSecurityPending(array $user, string $kind, bool $remember, string $redirect, int $sessionId = 0): void
+{
+    session_regenerate_id(true);
+    unset($_SESSION['user'], $_SESSION['zynko_session_row_id'], $_SESSION['auth_csrf'], $_SESSION['zynko_factor_user'], $_SESSION['zynko_security_recent'], $_SESSION['zynko_platform_context']);
+    $_SESSION['zynko_pending_login'] = [
+        'user_id'=>(int)$user['id'], 'tenant_id'=>(int)$user['tenant_id'], 'email'=>$user['email'],
+        'password_revision'=>isset($user['password_hash'])?hash('sha256',$user['password_hash']):null, 'kind'=>$kind, 'remember'=>$remember, 'redirect'=>$redirect, 'session_id'=>$sessionId,
+        'expires'=>time()+300, 'attempts'=>0
+    ];
+    if ($kind === 'enroll') {
+        zynkoSecurityLibraries();
+        $_SESSION['zynko_pending_login']['envelope'] = zynkoAccountSecurity()->encrypt(AccountSecurity::authenticator()->getSecret(), (int)$user['id']);
+    }
+}
+
+function zynkoFinishAccountLogin(array $user, bool $remember, string $redirect, bool $verified, int $restoredId = 0, bool $navigate = true): void
+{
+    $db=appDb();
+    $userId=(int)$user['id'];
+    $tenantId=(int)$user['tenant_id'];
+    $token=bin2hex(random_bytes(32));
+    $hash=hash('sha256',$token);
+    $cookie=['path'=>'/','secure'=>!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off','httponly'=>true,'samesite'=>'Lax'];
+    if ($restoredId) {
+        $raw=(string)($_COOKIE['zynko_remember']??'');
+        [$id,$oldToken]=array_pad(explode('.',$raw,2),2,'');
+        if ((string)$restoredId!==$id || $oldToken==='') throw new RuntimeException('La sesión recordada ya no está disponible.');
+        $query=$db->prepare('UPDATE user_sessions SET token_hash=? WHERE id=? AND user_id=? AND token_hash=? AND revoked_at IS NULL AND expires_at>NOW() AND remember_me=1');
+        $query->execute([$hash,$restoredId,$userId,hash('sha256',$oldToken)]);
+        if ($query->rowCount()!==1) throw new RuntimeException('La sesión recordada ya no está disponible.');
+        $query=$db->prepare('SELECT UNIX_TIMESTAMP(created_at) AS started,UNIX_TIMESTAMP(expires_at) AS expires FROM user_sessions WHERE id=? AND user_id=?');
+        $query->execute([$restoredId,$userId]);
+        $session=$query->fetch(PDO::FETCH_ASSOC);
+        if (!$session) throw new RuntimeException('La sesión recordada ya no está disponible.');
+        $sid=$restoredId;
+        $started=(int)$session['started'];
+        $expires=(int)$session['expires'];
+    } else {
+        $started=time();
+        $expires=$started+43200;
+        $query=$db->prepare('INSERT INTO user_sessions(user_id,token_hash,remember_me,ip_address,user_agent,expires_at) VALUES(?,?,?,?,?,FROM_UNIXTIME(?))');
+        $query->execute([$userId,$hash,(int)$remember,substr((string)($_SERVER['REMOTE_ADDR']??''),0,45),mb_substr((string)($_SERVER['HTTP_USER_AGENT']??''),0,500),$expires]);
+        $sid=(int)$db->lastInsertId();
+        $db->prepare('UPDATE users SET last_login_at=NOW() WHERE id=?')->execute([$userId]);
+    }
+    session_regenerate_id(true);
+    unset($_SESSION['auth_csrf'],$_SESSION['zynko_pending_login'],$_SESSION['zynko_platform_context'],$_SESSION['zynko_security_recent'],$_SESSION['install_owner_email'],$_SESSION['registration_login_email'],$_SESSION['zynko_factor_user']);
+    $_SESSION['user']=['id'=>$userId,'name'=>$user['name'],'email'=>$user['email'],'avatar_path'=>$user['avatar_path']??null,'tenant_id'=>$tenantId,'company'=>$user['company'],'role'=>$user['role_code'],'locale'=>$user['locale']];
+    $_SESSION['zynko_session_row_id']=$sid;
+    $_SESSION['zynko_login_at']=$started;
+    $_SESSION['zynko_last_activity']=time();
+    zynkoRecordSessionActivity($db,$sid,$userId);
+    if ($verified) $_SESSION['zynko_factor_user']=$userId;
+    setcookie('zynko_remember',$remember?$sid.'.'.$token:'',$cookie+['expires'=>$remember?$expires:time()-3600]);
+    setcookie('zynko_login_email',$remember?$user['email']:'',$cookie+['expires'=>$remember?time()+31536000:time()-3600]);
+    zynkoSecurityEvent($userId,$tenantId,$restoredId?'remember_login':'login','success');
+    if (!$restoredId) zynkoNotifyLogin($user,$sid);
+    if (!$navigate) return;
+    $allowed=['dashboard','inbox','channels','webchat','users','chatbot','integrations','billing','email','settings','security','incidents'];
+    header('Location: ?page='.(in_array($redirect,$allowed,true)?$redirect:'dashboard'));
+    exit;
+}
+
+function zynkoHandleAccountLogin(): void
+{
+    global $root,$loginError;
+    $action=$_POST['action']??'';
+    if (($_SERVER['REQUEST_METHOD']??'GET')==='POST' && in_array($action,['login','security_challenge','security_cancel_challenge'],true)) {
+        try {
+            assertAuthCsrf();
+            $security=zynkoAccountSecurity();
+            if ($action==='security_cancel_challenge') {
+                zynkoClearAuthentication(false);
+                header('Location: ?page=login');
+                exit;
+            }
+            if ($action==='login') {
+                $email=mb_strtolower(trim((string)($_POST['email']??'')));
+                $password=(string)($_POST['password']??'');
+                $ip=(string)($_SERVER['REMOTE_ADDR']??'');
+                if (!$security->allowAttempt('login-account',$email,12) || !$security->allowAttempt('login-ip',$ip,50)) throw new RuntimeException('Demasiados intentos. Inténtalo más tarde.');
+                $user=zynkoLoginUser($email);
+                if (!$user || !password_verify($password,$user['password_hash']) || in_array($user['tenant_status'],['suspended','closed'],true)) {
+                    zynkoSecurityEvent(isset($user['id'])?(int)$user['id']:null,isset($user['tenant_id'])?(int)$user['tenant_id']:null,'login','failed');
+                    throw new RuntimeException('Correo o contraseña incorrectos.');
+                }
+                if (defined('PASSWORD_ARGON2ID') && password_needs_rehash($user['password_hash'],PASSWORD_ARGON2ID)) {
+                    $newHash=password_hash($password,PASSWORD_ARGON2ID);
+                    $rehash=appDb()->prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?');
+                    $rehash->execute([$newHash,$user['id'],$user['password_hash']]);
+                    if($rehash->rowCount()!==1)throw new RuntimeException('Vuelve a ingresar tu contraseña.');
+                    $user['password_hash']=$newHash;
+                }
+                $remember=isset($_POST['remember']);
+                $redirect=(string)($_POST['redirect']??$_GET['redirect']??'dashboard');
+                $hasFactor=$security->hasAuthenticator((int)$user['id']);
+                if ($hasFactor || $security->enrollmentPending((int)$user['id']) || $security->requiresEnrollment((int)$user['tenant_id'],$user['role_code'])) {
+                    zynkoSecurityPending($user,$hasFactor?'verify':'enroll',$remember,$redirect);
+                    header('Location: ?page=login');
+                    exit;
+                }
+                zynkoFinishAccountLogin($user,$remember,$redirect,false);
+            }
+            $pending=$_SESSION['zynko_pending_login']??null;
+            if (!$pending || $pending['expires']<time() || $pending['attempts']>=5) {
+                unset($_SESSION['zynko_pending_login']);
+                throw new RuntimeException('Vuelve a ingresar tu correo y contraseña.');
+            }
+            $_SESSION['zynko_pending_login']['attempts']++;
+            if (!$security->allowAttempt('factor',(string)$pending['user_id'],8)) throw new RuntimeException('Demasiados intentos. Inténtalo más tarde.');
+            $user=zynkoLoginUser($pending['email']);
+            if (!$user || (int)$user['id']!==$pending['user_id'] || (int)$user['tenant_id']!==$pending['tenant_id'] || in_array($user['tenant_status'],['suspended','closed'],true) || ($pending['password_revision']!==null && !hash_equals($pending['password_revision'],hash('sha256',$user['password_hash'])))) {
+                unset($_SESSION['zynko_pending_login']);
+                throw new RuntimeException('No se puede completar el acceso.');
+            }
+            zynkoSecurityLibraries();
+            $code=(string)($_POST['verification_code']??'');
+            if ($pending['kind']==='enroll') {
+                $secret=$security->decrypt($pending['envelope'],$pending['user_id']);
+                $codes=$security->enroll($pending['user_id'],$secret,$code,time());
+                $method=$codes!==null?'enrolled':null;
+                if ($codes!==null) {
+                    appDb()->prepare('UPDATE user_sessions SET revoked_at=NOW() WHERE user_id=? AND revoked_at IS NULL')->execute([$pending['user_id']]);
+                    $_SESSION['zynko_new_recovery_codes']=$codes;
+                }
+            } else {
+                $method=$security->verify($pending['user_id'],$code,time());
+            }
+            zynkoSecurityEvent($pending['user_id'],$pending['tenant_id'],$method==='recovery'?'recovery_used':'second_factor',$method===null?'failed':'success');
+            if ($method===null) throw new RuntimeException('El código es incorrecto, venció o ya fue utilizado.');
+            if($method==='enrolled'){
+                zynkoSecurityEvent($pending['user_id'],$pending['tenant_id'],'security_confirm_setup','success');
+                zynkoSecurityNotify($user,'Verificación en dos pasos activada','Se activó un autenticador para tu cuenta ZYNKO.');
+            }
+            if($method==='recovery')zynkoSecurityNotify($user,'Se utilizó un código de recuperación','Se utilizó un código de recuperación de tu cuenta ZYNKO.');
+            zynkoFinishAccountLogin($user,$pending['remember'],$method==='enrolled'?'security':$pending['redirect'],true,(int)$pending['session_id']);
+        } catch (Throwable $error) {
+            $loginError = $error instanceof RuntimeException && !$error instanceof PDOException ? $error->getMessage() : 'No fue posible iniciar sesión.';
+            if ($error instanceof PDOException || $error instanceof Error) error_log('ZYNKO: error interno en autenticación.');
+            header('Cache-Control: no-store, private');
+            require $root.'/app/Views/login.php';
+            exit;
+        }
+    }
+    if (isset($_SESSION['zynko_pending_login']) && $_SESSION['zynko_pending_login']['expires']<time()) unset($_SESSION['zynko_pending_login']);
+}
+
+function zynkoHasRecentSecurityProof(): bool
+{
+    if(zynkoIsImpersonating())return false;
+    $proof=$_SESSION['zynko_security_recent']??[];
+    return !empty($proof['until'])&&$proof['until']>=time()
+        &&$proof['user']===(int)($_SESSION['user']['id']??0)
+        &&$proof['tenant']===(int)($_SESSION['user']['tenant_id']??0)
+        &&$proof['session']===(int)($_SESSION['zynko_session_row_id']??0);
+}
+
+function zynkoSecurityQr(string $secret, string $email): string
+{
+    zynkoSecurityLibraries();
+    $totp=AccountSecurity::authenticator($secret);
+    $totp->setIssuer('ZYNKO');
+    $totp->setLabel($email);
+    $writer=new BaconQrCode\Writer(new BaconQrCode\Renderer\ImageRenderer(new BaconQrCode\Renderer\RendererStyle\RendererStyle(220),new BaconQrCode\Renderer\Image\SvgImageBackEnd()));
+    return 'data:image/svg+xml;base64,'.base64_encode($writer->writeString($totp->getProvisioningUri()));
+}
+
+function zynkoEnforceAccountFactors(): void
+{
+    $user=$_SESSION['user']??null;
+    if (!$user) return;
+    $userId=(int)$user['id'];
+    $tenantId=(int)$user['tenant_id'];
+    $query=appDb()->prepare("SELECT tu.role_code FROM tenant_users tu JOIN users u ON u.id=tu.user_id JOIN tenants t ON t.id=tu.tenant_id WHERE tu.user_id=? AND tu.tenant_id=? AND u.status='active' AND t.status NOT IN ('closed','suspended')");
+    $query->execute([$userId,$tenantId]);
+    $role=$query->fetchColumn();
+    if ($role===false) zynkoExpireAdminSession();
+    $delegation=$_SESSION['zynko_platform_context']??null;
+    $sessionUser=$delegation?(int)$delegation['user']['id']:$userId;
+    $sid=$delegation?(int)$delegation['session_row_id']:(int)($_SESSION['zynko_session_row_id']??0);
+    if($sid>0){
+        $query=appDb()->prepare('SELECT 1 FROM user_sessions WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>NOW()');
+        $query->execute([$sid,$sessionUser]);
+        if(!$query->fetchColumn())zynkoExpireAdminSession();
+    }
+    if(($user['role']??'')!==$role){
+        session_regenerate_id(true);
+        unset($_SESSION['zynko_security_recent']);
+    }
+    $_SESSION['user']['role']=$role;
+    $security=zynkoAccountSecurity();
+    $hasFactor=$security->hasAuthenticator($userId);
+    if (($hasFactor && (int)($_SESSION['zynko_factor_user']??0)!==$userId) || (!$hasFactor && ($security->enrollmentPending($userId)||$security->requiresEnrollment($tenantId,$role)))) zynkoExpireAdminSession();
+}
+
+function zynkoHandleSecuritySettings(): void
+{
+    global $root,$page;
+    $user=$_SESSION['user'];
+    $id=(int)$user['id'];
+    $tenant=(int)$user['tenant_id'];
+    $sid=(int)($_SESSION['zynko_session_row_id']??0);
+    $action=(string)($_POST['action']??'');
+    $security=zynkoAccountSecurity();
+    $db=appDb();
+    $notice='';
+    $securityError='';
+    $returnToSessions=in_array($action,['security_revoke_session','security_revoke_others'],true);
+    $json=($_SERVER['HTTP_ACCEPT']??'')==='application/json';
+    try {
+        assertAuthCsrf();
+        if (zynkoIsImpersonating()) throw new RuntimeException('La seguridad de la cuenta se administra en la sesión personal.');
+        if (!$security->allowAttempt('settings',(string)$id,10)) throw new RuntimeException('Demasiados intentos. Inténtalo más tarde.');
+        if ($action==='security_cancel_setup') {
+            unset($_SESSION['zynko_security_setup']);
+            $notice='Configuración cancelada.';
+        } elseif ($action==='security_confirm_setup') {
+            $setup=$_SESSION['zynko_security_setup']??null;
+            if (!$setup || $setup['expires']<time() || !$security->allowAttempt('factor',(string)$id,8)) {
+                unset($_SESSION['zynko_security_setup']);
+                throw new RuntimeException('La configuración venció. Iníciala nuevamente.');
+            }
+            zynkoSecurityLibraries();
+            $newSecret=$security->decrypt($setup['envelope'],$id);
+            $verification=(string)($_POST['verification_code']??'');
+            $codes=isset($setup['prior_enrollment'])
+                ? $security->replaceAuthenticator($id,$newSecret,$verification,time(),$setup['prior_enrollment'])
+                : $security->enroll($id,$newSecret,$verification,time());
+            if ($codes===null) throw new RuntimeException('El código es incorrecto o la configuración ya se completó.');
+            unset($_SESSION['zynko_security_setup']);
+            $_SESSION['zynko_new_recovery_codes']=$codes;
+            $_SESSION['zynko_factor_user']=$id;
+            zynkoRevokeOtherAccountSessions($db,$id,$sid);
+            session_regenerate_id(true);
+            unset($_SESSION['zynko_security_recent']);
+            $notice='Verificación en dos pasos activada.';
+        } else {
+            $query=$db->prepare('SELECT password_hash FROM users WHERE id=?');
+            $query->execute([$id]);
+            $hash=(string)$query->fetchColumn();
+            if (!password_verify((string)($_POST['current_password']??''),$hash)) throw new RuntimeException('La contraseña actual es incorrecta.');
+            $code=(string)($_POST['verification_code']??'');
+            switch ($action) {
+                case 'security_reauthenticate':
+                    if($security->hasAuthenticator($id)){
+                        zynkoSecurityLibraries();
+                        if($security->verify($id,$code,time())===null)throw new RuntimeException('El segundo factor es incorrecto o venció.');
+                    }
+                    session_regenerate_id(true);
+                    $_SESSION['zynko_security_recent']=['user'=>$id,'tenant'=>$tenant,'session'=>$sid,'until'=>time()+300];
+                    $notice='Identidad confirmada. Puedes completar la operación sensible durante los próximos cinco minutos.';
+                    break;
+                case 'security_begin_setup':
+                    if ($security->hasAuthenticator($id)) throw new RuntimeException('La verificación en dos pasos ya está activa.');
+                    zynkoSecurityLibraries();
+                    $secret=AccountSecurity::authenticator()->getSecret();
+                    $_SESSION['zynko_security_setup']=['envelope'=>$security->encrypt($secret,$id),'expires'=>time()+300];
+                    break;
+                case 'security_regenerate':
+                    zynkoSecurityLibraries();
+                    $codes=$security->regenerate($id,$code,time());
+                    if ($codes===null) throw new RuntimeException('El código es incorrecto, venció o ya fue utilizado.');
+                    $_SESSION['zynko_new_recovery_codes']=$codes;
+                    $notice='Códigos de recuperación regenerados.';
+                    break;
+                case 'security_begin_replace':
+                    zynkoSecurityLibraries();
+                    if($security->verify($id,$code,time())===null)throw new RuntimeException('El segundo factor es incorrecto o venció.');
+                    $query=$db->prepare('SELECT enrolled_at FROM account_authenticators WHERE user_id=?');
+                    $query->execute([$id]);
+                    $prior=$query->fetchColumn();
+                    if($prior===false)throw new RuntimeException('El autenticador anterior ya no está activo.');
+                    $_SESSION['zynko_security_setup']=['envelope'=>$security->encrypt(AccountSecurity::authenticator()->getSecret(),$id),'expires'=>time()+300,'prior_enrollment'=>$prior];
+                    break;
+                case 'security_disable':
+                    if (($_POST['confirm_disable']??'')!=='1') throw new RuntimeException('Confirma la desactivación del autenticador.');
+                    if ($security->requiresAnyEnrollment($id)) throw new RuntimeException('La política de seguridad exige la verificación en dos pasos.');
+                    zynkoSecurityLibraries();
+                    if (!$security->disable($id,$code,time())) throw new RuntimeException('El código es incorrecto, venció o ya fue utilizado.');
+                    unset($_SESSION['zynko_factor_user'],$_SESSION['zynko_new_recovery_codes']);
+                    zynkoRevokeOtherAccountSessions($db,$id,$sid);
+                    session_regenerate_id(true);
+                    unset($_SESSION['zynko_security_recent']);
+                    $notice='Verificación en dos pasos desactivada.';
+                    break;
+                case 'security_password':
+                    $new=(string)($_POST['new_password']??'');
+                    if (strlen($new)<12 || strlen($new)>200) throw new RuntimeException('La contraseña nueva debe tener entre 12 y 200 bytes en UTF-8.');
+                    if ($new!==($_POST['confirm_password']??'')) throw new RuntimeException('Las contraseñas no coinciden.');
+                    if (password_verify($new,$hash)) throw new RuntimeException('La contraseña nueva debe ser diferente.');
+                    if ($security->hasAuthenticator($id)) {
+                        zynkoSecurityLibraries();
+                        if ($security->verify($id,$code,time())===null) throw new RuntimeException('El segundo factor es incorrecto o venció.');
+                    }
+                    if (!defined('PASSWORD_ARGON2ID')) throw new RuntimeException('Argon2id no está disponible en este servidor.');
+                    $query=$db->prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?');
+                    $query->execute([password_hash($new,PASSWORD_ARGON2ID),$id,$hash]);
+                    if ($query->rowCount()!==1) throw new RuntimeException('La contraseña cambió. Inténtalo nuevamente.');
+                    zynkoRevokeOtherAccountSessions($db,$id,$sid);
+                    session_regenerate_id(true);
+                    unset($_SESSION['zynko_security_recent']);
+                    $notice='Contraseña actualizada.';
+                    break;
+                case 'security_revoke_session':
+                case 'security_revoke_others':
+                    if ($sid<=0) throw new RuntimeException('La sesión actual no está disponible.');
+                    if ($action==='security_revoke_others') zynkoRevokeOtherAccountSessions($db,$id,$sid);
+                    else {
+                        $query=$db->prepare('UPDATE user_sessions SET revoked_at=NOW() WHERE user_id=? AND id=? AND id<>? AND revoked_at IS NULL AND expires_at>NOW()');
+                        $query->execute([$id,(int)($_POST['session_id']??0),$sid]);
+                        if ($query->rowCount()!==1) throw new RuntimeException('La sesión ya no está disponible.');
+                    }
+                    $notice='Se revocaron las sesiones seleccionadas.';
+                    break;
+                case 'security_admin_recovery':
+                    if(!isMainOwnerOnly())throw new RuntimeException('No tienes permiso para recuperar esta cuenta.');
+                    $target=(int)($_POST['security_user_id']??0);
+                    $reference=trim((string)($_POST['case_reference']??''));
+                    if($target<1||$target===$id||!preg_match('/^[a-zA-Z0-9._-]{4,64}$/D',$reference)||($_POST['identity_verified']??'')!=='1')throw new RuntimeException('Indica una cuenta válida y la referencia del caso de identidad verificado.');
+                    $query=$db->prepare("SELECT u.email,u.name,tu.tenant_id FROM users u JOIN tenant_users tu ON tu.user_id=u.id WHERE u.id=? AND u.status='active' ORDER BY tu.is_owner DESC,tu.tenant_id LIMIT 1");
+                    $query->execute([$target]);
+                    $recipient=$query->fetch(PDO::FETCH_ASSOC);
+                    if(!$recipient)throw new RuntimeException('La cuenta no está disponible.');
+                    zynkoSecurityLibraries();
+                    if($security->verify($id,$code,time())===null)throw new RuntimeException('El segundo factor es incorrecto o venció.');
+                    $security->resetForEnrollment($target,(int)$recipient['tenant_id'],$id,$reference);
+                    zynkoSecurityEvent($target,(int)$recipient['tenant_id'],'recovery_required','success');
+                    zynkoSecurityNotify($recipient,'Restablecimiento administrativo de autenticador','Las sesiones se cerraron. Configura un nuevo autenticador en el próximo inicio de sesión.');
+                    $notice='Recuperación registrada. El usuario deberá configurar un nuevo autenticador.';
+                    break;
+                case 'security_policy':
+                    if (!in_array($user['role'],['owner','admin'],true)) throw new RuntimeException('No tienes permiso para cambiar la política.');
+                    if (!$security->hasAuthenticator($id)) throw new RuntimeException('Activa la verificación en dos pasos antes de cambiar la política.');
+                    zynkoSecurityLibraries();
+                    if ($security->verify($id,$code,time())===null) throw new RuntimeException('El segundo factor es incorrecto o venció.');
+                    $allowed=['owner','admin','supervisor','agent','*'];
+                    $roles=array_values(array_intersect($allowed,(array)($_POST['roles']??[])));
+                    if (in_array('*',$roles,true)) $roles=['*'];
+                    $db->prepare('INSERT INTO account_security_policies(tenant_id,required_roles) VALUES(?,?) ON DUPLICATE KEY UPDATE required_roles=VALUES(required_roles)')->execute([$tenant,json_encode($roles,JSON_THROW_ON_ERROR)]);
+                    $notice='Política de seguridad guardada.';
+                    break;
+                default:
+                    throw new RuntimeException('Operación de seguridad inválida.');
+            }
+        }
+        zynkoSecurityEvent($id,$tenant,$action,'success');
+        if(in_array($action,['security_confirm_setup','security_disable','security_regenerate','security_password'],true)){
+            zynkoSecurityNotify($user,'Actividad de seguridad en ZYNKO',$notice);
+        }
+        $location='?page=security'.($returnToSessions?'&security_panel=sesiones':'');
+        if($json&&($returnToSessions||$action==='security_cancel_setup')){
+            zynkoSecuritySettingsResponse(200,['ok'=>true,'message'=>zynkoSecuritySettingsText($notice),'location'=>$location]);
+        }
+        $_SESSION['zynko_security_notice']=$notice;
+        if($json)zynkoSecuritySettingsResponse(200,['ok'=>true,'location'=>$location]);
+        header('Location: '.$location);
+        exit;
+    } catch (Throwable $e) {
+        zynkoSecurityEvent($id,$tenant,in_array($action,['security_reauthenticate','security_cancel_setup','security_confirm_setup','security_begin_setup','security_begin_replace','security_admin_recovery','security_regenerate','security_disable','security_password','security_revoke_session','security_revoke_others','security_policy'],true)?$action:'security_invalid','failed');
+        $expected=$e instanceof RuntimeException && !$e instanceof PDOException;
+        $message=$expected?$e->getMessage():'No se pudo completar la operación.';
+        $badPassword=$message==='La contraseña actual es incorrecta.';
+        $badFactor=in_array($message,[
+            'El código es incorrecto o la configuración ya se completó.',
+            'El código es incorrecto, venció o ya fue utilizado.',
+            'El segundo factor es incorrecto o venció.'
+        ],true);
+        $securityField=match($message){
+            'Las contraseñas no coinciden.'=>'confirm_password',
+            'La contraseña nueva debe tener entre 12 y 200 bytes en UTF-8.',
+            'La contraseña nueva debe ser diferente.'=>'new_password',
+            default=>$badPassword?'current_password':($badFactor?'verification_code':''),
+        };
+        $securityTitle=$badPassword?(zynkoLanguage()==='en'?'Incorrect password':'Contraseña incorrecta'):(zynkoLanguage()==='en'?'Security center':'Centro de seguridad');
+        $securityError=zynkoSecuritySettingsText($message);
+        if(!$expected)error_log('ZYNKO: error interno en seguridad de cuenta ('.get_class($e).').');
+        if($json)zynkoSecuritySettingsResponse($expected?422:500,[
+            'ok'=>false,'message'=>$securityError,'title'=>$securityTitle,'field'=>$securityField,
+        ]);
+        http_response_code($expected?422:500);
+        header('Cache-Control: no-store, private');
+        require $root.'/app/Views/security.php';
+        exit;
+    }
+}
+
+function zynkoSecuritySettingsResponse(int $status,array $body): never
+{
+    http_response_code($status);
+    header('Cache-Control: no-store, private');
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($body,JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+    exit;
+}
+
+function zynkoSecuritySettingsText(string $message): string
+{
+    if($message==='')return '';
+    $english=zynkoLanguage()==='en';
+    if($message==='La contraseña actual es incorrecta.'){
+        return $english?'Check your current password and try again.':'Verifica tu contraseña actual e inténtalo nuevamente.';
+    }
+    if(!$english)return $message;
+    return [
+        'La sesión del formulario venció. Actualiza la página e inténtalo nuevamente.'=>'This form has expired. Reload the page and try again.',
+        'La seguridad de la cuenta se administra en la sesión personal.'=>'Manage security from your own session.',
+        'Demasiados intentos. Inténtalo más tarde.'=>'Too many attempts. Try again later.',
+        'La configuración venció. Iníciala nuevamente.'=>'Setup has expired. Start again.',
+        'El código es incorrecto o la configuración ya se completó.'=>'The code is incorrect or setup is already complete.',
+        'El código es incorrecto, venció o ya fue utilizado.'=>'The code is incorrect, expired, or already used.',
+        'El segundo factor es incorrecto o venció.'=>'The second factor is incorrect or expired.',
+        'La verificación en dos pasos ya está activa.'=>'Two-step verification is already enabled.',
+        'Configuración cancelada.'=>'Setup canceled.',
+        'Verificación en dos pasos activada.'=>'Two-step verification enabled.',
+        'Verificación en dos pasos desactivada.'=>'Two-step verification disabled.',
+        'Códigos de recuperación regenerados.'=>'Recovery codes regenerated.',
+        'Contraseña actualizada.'=>'Password updated.',
+        'Se revocaron las sesiones seleccionadas.'=>'The selected sessions were revoked.',
+        'La sesión actual no está disponible.'=>'Your current session is unavailable.',
+        'La sesión ya no está disponible.'=>'This session is no longer available.',
+        'La contraseña nueva debe ser diferente.'=>'Choose a password different from your current password.',
+        'Las contraseñas no coinciden.'=>'Passwords do not match.',
+        'La contraseña nueva debe tener entre 12 y 200 bytes en UTF-8.'=>'The new password must contain 12 to 200 UTF-8 bytes.',
+        'La contraseña cambió. Inténtalo nuevamente.'=>'The password has changed. Try again.',
+        'El autenticador anterior ya no está activo.'=>'The previous authenticator is no longer active.',
+        'Confirma la desactivación del autenticador.'=>'Confirm that you want to disable the authenticator.',
+        'La política de seguridad exige la verificación en dos pasos.'=>'Your security policy requires two-step verification.',
+        'No tienes permiso para recuperar esta cuenta.'=>'You do not have permission to recover this account.',
+        'Indica una cuenta válida y la referencia del caso de identidad verificado.'=>'Enter a valid account and the verified identity case reference.',
+        'La cuenta no está disponible.'=>'This account is unavailable.',
+        'No tienes permiso para cambiar la política.'=>'You do not have permission to change the policy.',
+        'Activa la verificación en dos pasos antes de cambiar la política.'=>'Enable two-step verification before changing the policy.',
+        'Operación de seguridad inválida.'=>'Invalid security operation.',
+        'Recuperación registrada. El usuario deberá configurar un nuevo autenticador.'=>'Recovery recorded. The user must set up a new authenticator.',
+        'Política de seguridad guardada.'=>'Security policy saved.',
+        'Identidad confirmada. Puedes completar la operación sensible durante los próximos cinco minutos.'=>'Identity confirmed. You can complete the sensitive action for five minutes.',
+    ][$message]??'The operation could not be completed.';
+}
+
+function zynkoRevokeOtherAccountSessions(PDO $db, int $userId, int $keep): void
+{
+    $db->prepare('UPDATE user_sessions SET revoked_at=NOW() WHERE user_id=? AND id<>? AND revoked_at IS NULL')->execute([$userId,$keep]);
+}
+
+function zynkoSecurityNotify(array $user, string $title, string $message): void
+{
+    global $root;
+    try {
+        require_once $root.'/app/Services/NotificationService.php';
+        (new NotificationService(appDb(),$root))->send((int)$user['tenant_id'],'login',(string)$user['email'],$title,$message);
+    } catch (Throwable $error) {
+        error_log('ZYNKO: no se pudo enviar un aviso de seguridad.');
+    }
+}

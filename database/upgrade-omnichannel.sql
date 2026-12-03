@@ -218,3 +218,131 @@ PREPARE zynko_stmt FROM @zynko_ddl;
 EXECUTE zynko_stmt;
 DEALLOCATE PREPARE zynko_stmt;
 UPDATE subscription_plans SET is_free_plan=1 WHERE is_default_free=1 AND is_free_plan=0;
+
+-- r10: persistent activity in absolute seconds. Existing unknown values remain NULL.
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='user_sessions' AND COLUMN_NAME='last_active_epoch'), 'SELECT 1', 'ALTER TABLE user_sessions ADD COLUMN last_active_epoch BIGINT UNSIGNED NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+-- ZYNKO 2.31.165: seguridad de cuenta y 2FA (migracion consolidada).
+CREATE TABLE IF NOT EXISTS account_authenticators (
+    user_id BIGINT UNSIGNED PRIMARY KEY,
+    secret_envelope VARBINARY(255) NOT NULL,
+    last_step BIGINT UNSIGNED NOT NULL,
+    enrolled_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_account_authenticator_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS account_recovery_codes (
+    user_id BIGINT UNSIGNED NOT NULL,
+    digest BINARY(32) NOT NULL,
+    consumed_at DATETIME NULL,
+    PRIMARY KEY (user_id,digest),
+    CONSTRAINT fk_account_recovery_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS account_security_events (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NULL,
+    tenant_id BIGINT UNSIGNED NULL,
+    event VARCHAR(48) NOT NULL,
+    outcome VARCHAR(16) NOT NULL,
+    ip_address VARCHAR(45) NOT NULL,
+    user_agent VARCHAR(255) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_account_security_user (user_id,id),
+    INDEX idx_account_security_tenant (tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS account_auth_attempts (
+    scope BINARY(32) PRIMARY KEY,
+    window_number BIGINT UNSIGNED NOT NULL,
+    attempts INT UNSIGNED NOT NULL,
+    INDEX idx_account_attempts_window (window_number)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS account_security_policies (
+    tenant_id BIGINT UNSIGNED PRIMARY KEY,
+    required_roles JSON NOT NULL,
+    CONSTRAINT fk_security_policy_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS account_security_recoveries (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    actor_id BIGINT UNSIGNED NOT NULL,
+    case_reference VARCHAR(255) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_security_recovery_user (user_id,created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ZYNKO 2.31.165: gestion de incidencias (migracion consolidada).
+CREATE TABLE IF NOT EXISTS incident_services (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    product VARCHAR(100) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    confirmed_state ENUM('unknown','operational','degraded','partial','outage','maintenance') NOT NULL DEFAULT 'unknown',
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_incident_service_name(tenant_id,product,name),
+    UNIQUE KEY uniq_incident_service_scope(tenant_id,id),
+    CONSTRAINT fk_incident_service_tenant FOREIGN KEY(tenant_id) REFERENCES tenants(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS service_incidents (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    title VARCHAR(160) NOT NULL,
+    description TEXT NOT NULL,
+    severity ENUM('info','low','medium','high','critical') NOT NULL,
+    state ENUM('draft','investigating','confirmed','fixing','recovering','monitoring','resolved','closed') NOT NULL DEFAULT 'draft',
+    owner_id BIGINT UNSIGNED NOT NULL,
+    customer_message TEXT NOT NULL,
+    resolution_message TEXT NOT NULL,
+    cause TEXT NOT NULL,
+    diagnosis TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    started_at DATETIME NOT NULL,
+    resolved_at DATETIME NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_incident_scope(tenant_id,id),
+    INDEX idx_incident_state(tenant_id,state,started_at),
+    CONSTRAINT fk_incident_tenant FOREIGN KEY(tenant_id) REFERENCES tenants(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS service_incident_impacts (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    incident_id BIGINT UNSIGNED NOT NULL,
+    service_id BIGINT UNSIGNED NOT NULL,
+    impact ENUM('operational','degraded','partial','outage','maintenance') NOT NULL,
+    PRIMARY KEY(tenant_id,incident_id,service_id),
+    INDEX idx_incident_impact_service(tenant_id,service_id),
+    CONSTRAINT fk_impact_incident FOREIGN KEY(tenant_id,incident_id) REFERENCES service_incidents(tenant_id,id),
+    CONSTRAINT fk_impact_service FOREIGN KEY(tenant_id,service_id) REFERENCES incident_services(tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS service_incident_conversations (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    incident_id BIGINT UNSIGNED NOT NULL,
+    conversation_id BIGINT UNSIGNED NOT NULL,
+    source ENUM('manual','nivo') NOT NULL,
+    actor_id BIGINT UNSIGNED NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(tenant_id,incident_id,conversation_id),
+    INDEX idx_incident_conversation_reverse(tenant_id,conversation_id),
+    CONSTRAINT fk_incident_conversation_incident FOREIGN KEY(tenant_id,incident_id) REFERENCES service_incidents(tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS service_incident_history (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    incident_id BIGINT UNSIGNED NOT NULL,
+    actor_id BIGINT UNSIGNED NULL,
+    event VARCHAR(48) NOT NULL,
+    details JSON NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_incident_history(tenant_id,incident_id,id),
+    CONSTRAINT fk_history_incident FOREIGN KEY(tenant_id,incident_id) REFERENCES service_incidents(tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

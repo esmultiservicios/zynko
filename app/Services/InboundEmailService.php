@@ -1,4 +1,6 @@
 <?php
+
+require_once __DIR__ . '/../Support/Environment.php';
 require_once __DIR__.'/../Support/Plan.php';
 final class InboundEmailService {
     public function __construct(private PDO $pdo, private string $root) {}
@@ -6,7 +8,7 @@ final class InboundEmailService {
     private function decrypt(?string $cipher): string {
         if(!$cipher)return '';
         if(!str_starts_with($cipher,'enc:v1:'))return $cipher;
-        $env=@parse_ini_file($this->root.'/.env',false,INI_SCANNER_RAW)?:[];
+        $env=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW)?:[];
         $hex=$env['APP_KEY']??''; if(!preg_match('/^[a-f0-9]{64}$/i',$hex))return '';
         $raw=base64_decode(substr($cipher,7),true); if($raw===false||strlen($raw)<29)return '';
         $iv=substr($raw,0,12);$tag=substr($raw,12,16);$data=substr($raw,28);
