@@ -589,3 +589,60 @@ CREATE TABLE IF NOT EXISTS nivo_flow_jobs (
     UNIQUE KEY uq_nivo_api_turn (tenant_id,message_id,node_id),
     KEY idx_nivo_api_inbox (tenant_id,api_key_id,status,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+
+-- Recuperación de cuentas por digest y vencimiento.
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL,
+ token_hash CHAR(64) NOT NULL, expires_at DATETIME NOT NULL, used_at DATETIME NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX(token_hash), INDEX(user_id,expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Conserva los identificadores y las conversaciones actuales de los visitantes.
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_visitors' AND COLUMN_NAME='token_expires_at'),
+ 'SELECT 1','ALTER TABLE webchat_visitors ADD COLUMN token_expires_at DATETIME NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_visitors' AND COLUMN_NAME='token_rotated_at'),
+ 'SELECT 1','ALTER TABLE webchat_visitors ADD COLUMN token_rotated_at DATETIME NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_visitors' AND COLUMN_NAME='token_generation'),
+ 'SELECT 1','ALTER TABLE webchat_visitors ADD COLUMN token_generation BIGINT UNSIGNED NOT NULL DEFAULT 0');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_visitors' AND COLUMN_NAME='previous_token_digest'),
+ 'SELECT 1','ALTER TABLE webchat_visitors ADD COLUMN previous_token_digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_visitors' AND COLUMN_NAME='previous_token_until'),
+ 'SELECT 1','ALTER TABLE webchat_visitors ADD COLUMN previous_token_until DATETIME NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_visitors' AND INDEX_NAME='idx_webchat_previous_digest'),
+ 'SELECT 1','ALTER TABLE webchat_visitors ADD INDEX idx_webchat_previous_digest(previous_token_digest)');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+UPDATE webchat_visitors SET visitor_token=SHA2(visitor_token,256),token_expires_at=UTC_TIMESTAMP()+INTERVAL 30 DAY
+WHERE token_expires_at IS NULL;
+
+-- Los valores cifrados pueden ocupar más que sus valores originales.
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='system_settings' AND COLUMN_NAME='setting_value' AND DATA_TYPE='varchar'),
+ 'ALTER TABLE system_settings MODIFY setting_value TEXT NOT NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+-- Garantiza los perfiles y eventos para instalaciones que no inicializaron Llamadas.
+CREATE TABLE IF NOT EXISTS whatsapp_ai_call_profiles (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, name VARCHAR(160) NOT NULL, channel_id BIGINT UNSIGNED NULL, enabled TINYINT(1) NOT NULL DEFAULT 0, provider VARCHAR(80) NOT NULL DEFAULT 'meta', voice_name VARCHAR(120) NULL, system_prompt TEXT NULL, handoff_enabled TINYINT(1) NOT NULL DEFAULT 1, settings_json JSON NULL, created_by BIGINT UNSIGNED NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX idx_ai_calls_tenant(tenant_id,enabled)
+);
+CREATE TABLE IF NOT EXISTS whatsapp_ai_calls (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, profile_id BIGINT UNSIGNED NOT NULL, channel_id BIGINT UNSIGNED NOT NULL, external_call_id VARCHAR(190) NULL, caller VARCHAR(190) NULL, status ENUM('ringing','answered','completed','failed','rejected') NOT NULL DEFAULT 'ringing', event_json JSON NULL, started_at DATETIME NULL, answered_at DATETIME NULL, ended_at DATETIME NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uq_ai_call_external(tenant_id,external_call_id), INDEX idx_ai_call_status(tenant_id,status,updated_at)
+);

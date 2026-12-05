@@ -33,6 +33,17 @@ WS_PUBLIC_URL=wss://zynkocloud.app/ws
 
 Esto evita exponer directamente el puerto 8080 a Internet cuando el hosting permite proxy WebSocket.
 
+Los navegadores negocian el subprotocolo `zynko.v2` con un ticket firmado de cinco minutos. El ticket viaja en `Sec-WebSocket-Protocol`. El proxy debe enviar esa cabecera y excluirla de los registros. El daemon comprueba periódicamente la sesión administrativa o la instalación y la generación del visitante. Si pierde autorización, cierra la conexión y la aplicación conserva la reconciliación por HTTP.
+
+En una ventana de mantenimiento, aplicar `database/upgrade-omnichannel.sql` antes de actualizar el proceso PHP y reiniciar el daemon. Verificar el acceso HTTPS, el handshake, la recuperación HTTP y la revocación desde una sesión de prueba. Mantener el puerto interno en loopback. Configurar `ZYNKO_TRUSTED_HTTPS_PROXIES` solo si el proxy de confianza termina TLS y reemplaza `X-Forwarded-Proto`. Usar sus IP exactas y limitarle el acceso al backend. Con TLS directo, PHP reconoce `HTTPS=on`. Conservar un respaldo coordinado de base y código para la reversión, ya que el código anterior usa el formato previo de credenciales y tokens de visitantes.
+
+## Seguridad criptográfica y compatibilidad
+
+- `APP_URL` debe indicar la dirección HTTPS pública de recuperación. Los enlaces nuevos vencen tras 30 minutos y el navegador envía el token al confirmar el formulario. El SMTP del remitente de seguridad y el IMAP deben presentar certificados válidos para los nombres configurados. Revisar el envío y la recepción con el proveedor real desde el candidato aislado.
+- Preservar `APP_KEY`, la clave de 2FA y los secretos del proveedor. Tras aplicar el SQL, el primer acceso del propietario de plataforma cifra las credenciales heredadas en una transacción. Comprobar que existe el marcador `crypto_credentials_v2` en `system_settings` y verificar los canales sin mostrar credenciales. Si la migración no termina, el registro de PHP identifica el fallo sin incluir valores y los datos se conservan. Proteger también los respaldos históricos que pueden contener valores en claro.
+- Los nuevos sobres `enc:v2` usan AES-256-GCM con claves derivadas por propósito mediante HKDF-SHA-256. La clave de tickets usa su propio contexto. `ZYNKO_CREDENTIALS_KEY` y `ZYNKO_REALTIME_KEY` permiten raíces separadas para instalaciones nuevas. Incorporar o cambiar la primera en una instalación existente requiere planificar el recifrado. Los tickets vencen en cinco minutos, los visitantes cuentan con una caducidad inicial de 30 días y las claves API nuevas usan 90 días por defecto. Las claves API existentes conservan el vencimiento almacenado.
+- El intercambio TLS híbrido X25519MLKEM768 se negocia en WEB01. La política `DEFAULT:SHA1:PQ` y los certificados se administran en la infraestructura. La aplicación utiliza las primitivas de PHP/OpenSSL; el SHA-1 del handshake WebSocket y el HMAC de TOTP se conservan por compatibilidad de protocolo. En un candidato con OpenSSL 3.5, comprobar el runtime de PHP y cURL, cadena de confianza, API, WSS y correo. Registrar por separado la negociación híbrida de TLS y el algoritmo de firma del certificado.
+
 ## 3. Diagnóstico en el servidor
 
 Desde Terminal/SSH:

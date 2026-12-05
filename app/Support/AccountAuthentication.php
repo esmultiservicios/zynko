@@ -36,6 +36,14 @@ function zynkoLoginUser(string $email): array|false
     return $query->fetch();
 }
 
+function zynkoUpdateLegacyPassword(array $user, ?string $newHash): void
+{
+    if ($newHash === null) return;
+    $rehash=appDb()->prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?');
+    $rehash->execute([$newHash,$user['id'],$user['password_hash']]);
+    if ($rehash->rowCount()!==1) throw new RuntimeException('Vuelve a ingresar tu contraseña.');
+}
+
 function zynkoSecurityPending(array $user, string $kind, bool $remember, string $redirect, int $sessionId = 0): void
 {
     session_regenerate_id(true);
@@ -71,7 +79,7 @@ function zynkoRecognizedBrowser(PDO $db,int $userId,bool $touch=false):bool
 function zynkoSetRecognizedBrowser(PDO $db,int $userId,bool $remember):void
 {
     global $root;
-    $https=!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off';
+    $https=!empty($GLOBALS['secureSessionTransport']);
     $local=(envConfig(zynkoEnvFile($root))['APP_ENV']??'')==='local'
         &&in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true);
     if(!$https&&!$local)throw new RuntimeException('Usa HTTPS para administrar dispositivos reconocidos.');
@@ -104,7 +112,7 @@ function zynkoFinishAccountLogin(array $user, bool $remember, string $redirect, 
     $tenantId=(int)$user['tenant_id'];
     $token=bin2hex(random_bytes(32));
     $hash=hash('sha256',$token);
-    $cookie=['path'=>'/','secure'=>!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off','httponly'=>true,'samesite'=>'Lax'];
+    $cookie=['path'=>'/','secure'=>!empty($GLOBALS['secureSessionTransport']),'httponly'=>true,'samesite'=>'Lax'];
     if ($restoredId) {
         $raw=(string)($_COOKIE['zynko_remember']??'');
         [$id,$oldToken]=array_pad(explode('.',$raw,2),2,'');
@@ -169,21 +177,17 @@ function zynkoHandleAccountLogin(): void
                     zynkoSecurityEvent(isset($user['id'])?(int)$user['id']:null,isset($user['tenant_id'])?(int)$user['tenant_id']:null,'login','failed');
                     throw new RuntimeException('Correo o contraseña incorrectos.');
                 }
-                if (defined('PASSWORD_ARGON2ID') && password_needs_rehash($user['password_hash'],PASSWORD_ARGON2ID)) {
-                    $newHash=password_hash($password,PASSWORD_ARGON2ID);
-                    $rehash=appDb()->prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?');
-                    $rehash->execute([$newHash,$user['id'],$user['password_hash']]);
-                    if($rehash->rowCount()!==1)throw new RuntimeException('Vuelve a ingresar tu contraseña.');
-                    $user['password_hash']=$newHash;
-                }
+                $newHash=ZynkoPasswords::upgrade($password,$user['password_hash']);
                 $remember=isset($_POST['remember']);
                 $redirect=(string)($_POST['redirect']??$_GET['redirect']??'dashboard');
                 $hasFactor=$security->hasAuthenticator((int)$user['id']);
                 if ($hasFactor || $security->enrollmentPending((int)$user['id']) || $security->requiresEnrollment((int)$user['tenant_id'],$user['role_code'])) {
                     zynkoSecurityPending($user,$hasFactor?'verify':'enroll',$remember,$redirect);
+                    $_SESSION['zynko_pending_login']['password_rehash']=$newHash;
                     header('Location: ?page=login');
                     exit;
                 }
+                zynkoUpdateLegacyPassword($user,$newHash);
                 zynkoFinishAccountLogin($user,$remember,$redirect,false);
             }
             $pending=$_SESSION['zynko_pending_login']??null;
@@ -218,6 +222,7 @@ function zynkoHandleAccountLogin(): void
                 zynkoSecurityNotify($user,'Verificación en dos pasos activada','Se activó un autenticador para tu cuenta ZYNKO.');
             }
             if($method==='recovery')zynkoSecurityNotify($user,'Se utilizó un código de recuperación','Se utilizó un código de recuperación de tu cuenta ZYNKO.');
+            zynkoUpdateLegacyPassword($user,$pending['password_rehash']??null);
             zynkoFinishAccountLogin($user,$pending['remember'],$method==='enrolled'?'security':$pending['redirect'],true,(int)$pending['session_id']);
         } catch (Throwable $error) {
             $loginError = $error instanceof RuntimeException && !$error instanceof PDOException ? $error->getMessage() : 'No fue posible iniciar sesión.';
@@ -387,20 +392,21 @@ function zynkoHandleSecuritySettings(): void
                     break;
                 case 'security_password':
                     $new=(string)($_POST['new_password']??'');
-                    if (strlen($new)<12 || strlen($new)>200) throw new RuntimeException('La contraseña nueva debe tener entre 12 y 200 bytes en UTF-8.');
+                    ZynkoPasswords::validate($new);
                     if ($new!==($_POST['confirm_password']??'')) throw new RuntimeException('Las contraseñas no coinciden.');
                     if (password_verify($new,$hash)) throw new RuntimeException('La contraseña nueva debe ser diferente.');
                     if ($security->hasAuthenticator($id)) {
                         zynkoSecurityLibraries();
                         if ($security->verify($id,$code,time())===null) throw new RuntimeException('El segundo factor es incorrecto o venció.');
                     }
-                    if (!defined('PASSWORD_ARGON2ID')) throw new RuntimeException('Argon2id no está disponible en este servidor.');
+                    $newHash=ZynkoPasswords::hash($new);
                     $db->beginTransaction();
                     try{
                         $query=$db->prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?');
-                        $query->execute([password_hash($new,PASSWORD_ARGON2ID),$id,$hash]);
+                        $query->execute([$newHash,$id,$hash]);
                         if($query->rowCount()!==1)throw new RuntimeException('La contraseña cambió. Inténtalo nuevamente.');
                         zynkoRevokeOtherAccountSessions($db,$id,$sid);
+                        $db->prepare('UPDATE password_reset_tokens SET used_at=NOW() WHERE user_id=? AND used_at IS NULL')->execute([$id]);
                         $security->forgetRecognizedDevices($id);
                         $db->commit();
                     }catch(Throwable $error){$db->rollBack();throw $error;}

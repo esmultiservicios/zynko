@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../app/Support/ZynkoTransport.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 
 $root=dirname(__DIR__);require_once $root.'/app/Support/Cors.php';require_once $root.'/app/Support/Realtime.php';require_once $root.'/app/Support/AccessPolicy.php';require_once $root.'/app/Services/NivoEngine.php';require_once $root.'/app/Services/AutomationEngine.php';require_once $root.'/app/Services/ChannelProviderGateway.php';require_once $root.'/app/Support/ChannelSchema.php';
@@ -100,9 +101,27 @@ function monthlyChatLimit(int $tid): ?int {try{$q=db()->prepare('SELECT sp.max_m
 function enforceMonthlyChatLimit(int $tid): void {$limit=monthlyChatLimit($tid);if($limit===null)return;try{$q=db()->prepare("SELECT COUNT(*) FROM conversations WHERE tenant_id=? AND api_only=0 AND created_at>=DATE_FORMAT(CURDATE(),'%Y-%m-01') AND created_at<DATE_ADD(LAST_DAY(CURDATE()),INTERVAL 1 DAY)");$q->execute([$tid]);$used=(int)$q->fetchColumn();if($used>=$limit)out(429,false,'La empresa alcanzó el límite de '.number_format($limit).' chats nuevos de este mes.',['limit'=>$limit,'used'=>$used,'period'=>'month']);}catch(Throwable $e){}}
 function logReq(int $tid,int $keyId,string $endpoint,string $idem,int $status,array $payload): void {try{db()->prepare('INSERT INTO api_request_logs(tenant_id,api_key_id,endpoint,idempotency_key,http_status,payload_hash,created_at) VALUES(?,?,?,?,?,?,NOW())')->execute([$tid,$keyId,$endpoint,$idem?:null,$status,hash('sha256',json_encode($payload))]);}catch(Throwable $e){}}
 try{
+ if(!ZynkoTransport::isHttps($_SERVER,envCfg(zynkoEnvFile($root))))out(403,false,'La API exige transporte HTTPS.');
  $key=auth();$tid=(int)$key['tenant_id'];$keyChannel=(int)($key['channel_id']??0);$apiOnly=(string)($key['delivery_mode']??'inbox')==='independent'||(zynkoPlanContext(db(),$tid,false)['plan_code']??'')==='api_only';$method=$_SERVER['REQUEST_METHOD']??'GET';$path=trim($_GET['r']??($_SERVER['PATH_INFO']??''),'/');
  if($method==='GET'&&($path===''||$path==='v1/health'))out(200,true,'ZYNKO API disponible.',['version'=>'v1','tenant_id'=>$tid]);
  requireApiPlan($tid);if($method==='POST')ChannelSchema::ensure(db());
+ if($method==='GET'&&$path==='v1/whatsapp/calls/config'){
+  header('Cache-Control: no-store');
+  hasScope($key,'whatsapp:calls:config');
+  if($keyChannel<1||empty($key['expires_at']))out(403,false,'La consulta requiere una clave con canal y vencimiento.');
+  $q=db()->prepare("SELECT c.id,c.uuid,c.type,c.settings_json,c.external_phone_id FROM channels c
+      JOIN tenants t ON t.id=c.tenant_id WHERE c.id=? AND c.tenant_id=? AND c.type='whatsapp'
+      AND c.status IN ('connected','warning') AND t.status NOT IN ('closed','suspended')");
+  $q->execute([$keyChannel,$tid]);$channel=$q->fetch();
+  if(!$channel||ChannelSecurity::mode($channel)==='qr_bridge'||ChannelSecurity::asset($channel)===''
+      ||(isset($_GET['channel'])&&$_GET['channel']!==$channel['uuid']))out(404,false,'Canal de llamadas no disponible.');
+  $profile=ChannelSecurity::callProfile(db(),$tid,$keyChannel);
+  if(!$profile)out(404,false,'No hay un perfil activo para el canal de llamadas.');
+  out(200,true,'Configuración de llamadas disponible.',[
+      'channel'=>$channel['uuid'],
+      'nivo'=>['profile_id'=>(int)$profile['id'],'voice'=>(string)($profile['voice_name']??''),'handoff_enabled'=>(bool)$profile['handoff_enabled']]
+  ]);
+ }
  if($method==='GET'&&$path==='v1/channels'){
   hasAnyScope($key,['channels:read','messages:send','messages:bulk','messages:receive']);$q=db()->prepare('SELECT id,uuid,type,name,display_address,status,created_at FROM channels WHERE tenant_id=?'.($keyChannel>0?' AND id=?':'').' ORDER BY name,id');$q->execute($keyChannel>0?[$tid,$keyChannel]:[$tid]);out(200,true,'Canales disponibles.',['channels'=>$q->fetchAll()]);
  }

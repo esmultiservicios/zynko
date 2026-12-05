@@ -22,6 +22,13 @@ final class ZynkoRuntimeRequirements
         $add('argon','Argon2id',$argon?'Disponible':'No disponible',$argon,'Instala un PHP construido con Argon2id. Es obligatorio para cambiar credenciales.');
         $aes=function_exists('openssl_get_cipher_methods')&&in_array('aes-256-gcm',openssl_get_cipher_methods(),true);
         $add('aes','AES-256-GCM',$aes?'Disponible':'No disponible',$aes,'Habilita OpenSSL con AES-256-GCM. Sin este cifrado los secretos 2FA no se pueden administrar.');
+        $support=['ZynkoCredentialMigration','ZynkoPasswords','ZynkoRealtimeTicket','ZynkoSecrets','ZynkoTransport','ZynkoVisitorTokens'];
+        $missingSupport=array_filter($support,static fn(string $class):bool=>!is_readable($root.'/app/Support/'.$class.'.php'));
+        $add('security_support','Archivos de seguridad',!$missingSupport?'6 archivos presentes':implode(', ',$missingSupport),
+            !$missingSupport,'Incluye los seis archivos de app/Support en el candidato antes de activarlo.');
+        $crawlerTransport=defined('CURLOPT_CONNECT_TO')&&function_exists('proc_open');
+        $add('nivo_crawler_transport','Transporte del rastreador NIVO',$crawlerTransport?'Conexión fijada y resolvedor CLI disponibles':'Falta cURL CONNECT_TO o proc_open',
+            $crawlerTransport,'Habilita cURL con CURLOPT_CONNECT_TO y proc_open para el resolvedor fijo de NIVO.');
         $autoload=$root.'/vendor/autoload.php';
         $lockFile=$root.'/composer.lock';
         $lock=is_file($lockFile)?json_decode((string)file_get_contents($lockFile),true):null;
@@ -81,6 +88,10 @@ final class ZynkoRuntimeRequirements
             if($schema){
                 $expected=['account_authenticators'=>['secret_envelope','last_step'],'account_recovery_codes'=>['consumed_at'],
                     'account_recognized_devices'=>['token_hash','expires_at'],'channel_webhook_health'=>['last_received_at','last_reason'],
+                    'password_reset_tokens'=>['token_hash','expires_at','used_at'],
+                    'webchat_visitors'=>['token_expires_at','token_rotated_at','token_generation','previous_token_digest','previous_token_until'],
+                    'whatsapp_ai_call_profiles'=>['tenant_id','channel_id','voice_name','handoff_enabled'],
+                    'whatsapp_ai_calls'=>['tenant_id','channel_id','external_call_id','status'],
                     'service_incidents'=>['started_at','tenant_id'],'user_sessions'=>['last_active_epoch'],
                     'realtime_events'=>['tenant_id'],'infrastructure_monitors'=>['next_check_at','target_config','notify_up','incident_alerts'],'infrastructure_monitor_catalog'=>['kind','archived_at','description','enabled','recipient_user_ids'],'infrastructure_monitor_mail'=>['state','next_attempt_at'],'infrastructure_monitor_results'=>['checked_at'],'infrastructure_agent_status'=>['reported_epoch','metrics_json']];
                 $q=$db->prepare('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');

@@ -7,6 +7,7 @@ if (PHP_SAPI !== 'cli') {
 }
 require_once __DIR__ . '/../app/Support/Environment.php';
 require_once __DIR__.'/../app/Support/WebSocketProbe.php';
+require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 
 
 $root = dirname(__DIR__);
@@ -15,43 +16,6 @@ function wsEnv(string $path): array
 {
     $values = @parse_ini_file($path, false, INI_SCANNER_RAW);
     return is_array($values) ? $values : [];
-}
-
-function b64urlDecode(string $value): string|false
-{
-    $value = strtr($value, '-_', '+/');
-    $value .= str_repeat('=', (4 - strlen($value) % 4) % 4);
-    return base64_decode($value, true);
-}
-
-function verifyToken(string $token, string $hexKey): ?array
-{
-    if (!preg_match('/^[a-f0-9]{64}$/i', $hexKey) || !str_contains($token, '.')) {
-        return null;
-    }
-
-    [$payload, $signature] = explode('.', $token, 2);
-    $raw = b64urlDecode($payload);
-    $sig = b64urlDecode($signature);
-
-    if ($raw === false || $sig === false) {
-        return null;
-    }
-
-    $expected = hash_hmac('sha256', $payload, hex2bin($hexKey), true);
-    if (!hash_equals($expected, $sig)) {
-        return null;
-    }
-
-    $data = json_decode($raw, true);
-    if (!is_array($data) || (int) ($data['exp'] ?? 0) < time() || (int) ($data['tenant_id'] ?? 0) < 1) {
-        return null;
-    }
-
-    $isUser = (int) ($data['user_id'] ?? 0) > 0;
-    $isVisitor = ($data['aud'] ?? '') === 'webchat' && (int) ($data['visitor_id'] ?? 0) > 0;
-
-    return ($isUser || $isVisitor) ? $data : null;
 }
 
 function frame(string $payload, int $opcode = 1): string
@@ -126,9 +90,9 @@ function decodeFrame(string &$buffer): ?array
     return ['opcode' => $opcode, 'payload' => $payload];
 }
 
-function handshake($socket, string $request, string $appKey): ?array
+function handshake($socket, string $request, array $env, PDO $db): ?array
 {
-    if (!preg_match('/GET\s+([^\s]+)\s+HTTP\/1\.[01]/', $request, $targetMatch)) {
+    if (!preg_match('/^GET[ \t]+\S+[ \t]+HTTP\/1\.[01]\r?\n/D', $request)) {
         return null;
     }
 
@@ -136,14 +100,17 @@ function handshake($socket, string $request, string $appKey): ?array
         return null;
     }
 
-    $target = $targetMatch[1];
-    $query = parse_url($target, PHP_URL_QUERY) ?: '';
-    parse_str($query, $params);
-    $diagnostic=ZynkoWebSocketProbe::verify($request,trim($keyMatch[1]),$appKey);
-    $auth=$diagnostic?['aud'=>'health']:verifyToken((string) ($params['token'] ?? ''), $appKey);
-
-    if (!$auth) {
-        return null;
+    $diagnostic = ZynkoWebSocketProbe::verify($request, trim($keyMatch[1]), (string)($env['APP_KEY'] ?? ''));
+    if ($diagnostic) {
+        $auth = ['aud'=>'health'];
+    } else {
+        if (!preg_match('/^Sec-WebSocket-Protocol:[ \t]*zynko\.v2,[ \t]*ticket\.([A-Za-z0-9_.-]+)[ \t]*\r?$/mi', $request, $offer)) return null;
+        $auth = ZynkoRealtimeTicket::read($env, $offer[1]);
+        try {
+            if (!$auth || !ZynkoRealtimeTicket::authorized($db, $auth)) return null;
+        } catch (PDOException $error) {
+            return null;
+        }
     }
 
     $accept = base64_encode(
@@ -155,7 +122,9 @@ function handshake($socket, string $request, string $appKey): ?array
         "HTTP/1.1 101 Switching Protocols\r\n"
         . "Upgrade: websocket\r\n"
         . "Connection: Upgrade\r\n"
-        . "Sec-WebSocket-Accept: {$accept}\r\n\r\n"
+        . "Sec-WebSocket-Accept: {$accept}\r\n"
+        . ($diagnostic ? "" : "Sec-WebSocket-Protocol: zynko.v2\r\n")
+        . "\r\n"
     );
 
     return $auth;
@@ -199,33 +168,11 @@ function webchatMayReceiveEvent(PDO $pdo, array &$client, array $payload, array 
         ?? (($event['entity_type'] ?? '') === 'conversation' ? $event['entity_id'] : 0)
     );
 
-    if ($eventVisitorId > 0 && $eventVisitorId === $visitorId) {
-        if ($eventConversationId > 0) {
-            $client['auth']['conversation_id'] = $eventConversationId;
-        }
-        return true;
-    }
-
-    if ($eventConversationId < 1) {
-        return false;
-    }
-
-    $knownConversationId = (int) ($client['auth']['conversation_id'] ?? 0);
-    if ($knownConversationId === $eventConversationId) {
-        return true;
-    }
-
-    // The first Web Chat socket is normally opened before the first message exists,
-    // therefore its signed token legitimately has conversation_id=0. Resolve the
-    // visitor's current conversation dynamically instead of forcing a reconnect.
+    if ($eventVisitorId > 0 && $eventVisitorId !== $visitorId) return false;
+    if ($eventConversationId < 1) return $eventVisitorId === $visitorId;
     try {
-        $resolvedConversationId = currentVisitorConversation($pdo, $tenantId, $visitorId);
-        if ($resolvedConversationId > 0) {
-            $client['auth']['conversation_id'] = $resolvedConversationId;
-        }
-        return $resolvedConversationId === $eventConversationId;
-    } catch (Throwable $error) {
-        error_log('WebSocket visitor conversation lookup failed: ' . $error->getMessage());
+        return currentVisitorConversation($pdo, $tenantId, $visitorId) === $eventConversationId;
+    } catch (PDOException $error) {
         return false;
     }
 }
@@ -284,7 +231,7 @@ function realtimeConnectionLost(Throwable $error): bool
 try {
     $pdo = openRealtimeDatabase($dsn, $env);
 } catch (Throwable $error) {
-    fwrite(STDERR, "Base de datos/WebSocket no preparada: {$error->getMessage()}\n");
+    fwrite(STDERR, "Base de datos/WebSocket no preparada: {$error->getCode()}\n");
     exit(1);
 }
 
@@ -355,11 +302,16 @@ while (true) {
         $clients[$id]['buffer'] .= $chunk;
 
         if (!$clients[$id]['handshake']) {
+            if (strlen($clients[$id]['buffer']) > 8192) {
+                fclose($socket);
+                unset($clients[$id]);
+                continue;
+            }
             if (!str_contains($clients[$id]['buffer'], "\r\n\r\n")) {
                 continue;
             }
 
-            $auth = handshake($socket, $clients[$id]['buffer'], $appKey);
+            $auth = handshake($socket, $clients[$id]['buffer'], $env, $pdo);
             if (!$auth) {
                 @fwrite($socket, "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
                 @fclose($socket);
@@ -375,6 +327,7 @@ while (true) {
             }
             $clients[$id]['handshake'] = true;
             $clients[$id]['auth'] = $auth;
+            $clients[$id]['revalidate_at']=microtime(true)+2;
             $clients[$id]['buffer'] = '';
 
             if (($auth['aud'] ?? '') === 'webchat' && (int) ($auth['conversation_id'] ?? 0) < 1) {
@@ -427,6 +380,24 @@ while (true) {
             }
         }
     }
+
+    $authorizationTime = microtime(true);
+    foreach ($clients as $id => &$client) {
+        if (!$client['handshake'] || ($client['revalidate_at'] > $authorizationTime && $client['auth']['exp'] > time())) continue;
+        try {
+            $authorized = ZynkoRealtimeTicket::authorized($pdo, $client['auth']);
+        } catch (PDOException $error) {
+            $authorized = false;
+        }
+        if (!$authorized) {
+            @fwrite($client['socket'], frame(pack('n',1008), 8));
+            fclose($client['socket']);
+            unset($clients[$id]);
+            continue;
+        }
+        $client['revalidate_at'] = $authorizationTime + 2;
+    }
+    unset($client);
 
     foreach ($write as $socket) {
         $id = (int) $socket;
@@ -506,7 +477,7 @@ while (true) {
         } catch (Throwable $error) {
             if (realtimeConnectionLost($error) || $dbOffline) {
                 if (!$dbOffline) {
-                    fwrite(STDERR, 'Realtime outbox: conexión MySQL perdida; iniciando reconexión. ' . $error->getMessage() . "\n");
+                    fwrite(STDERR, 'Realtime outbox: conexión MySQL perdida; iniciando reconexión. ' . $error->getCode() . "\n");
                 }
                 $dbOffline = true;
                 $dbRetryAt = microtime(true) + $dbRetryDelay;
@@ -514,7 +485,7 @@ while (true) {
             } else {
                 // Keep non-connection errors visible without modifying the
                 // existing WebSocket event processing semantics.
-                fwrite(STDERR, 'Realtime outbox: ' . $error->getMessage() . "\n");
+                fwrite(STDERR, 'Realtime outbox: ' . $error->getCode() . "\n");
                 $dbRetryAt = microtime(true) + 2;
             }
         }

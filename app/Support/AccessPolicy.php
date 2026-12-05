@@ -18,6 +18,7 @@ final class ZynkoAccessPolicy
             'whatsapp:send'=>['WhatsApp individual','Envíe texto, plantilla o adjuntos a un destinatario.','fa-brands fa-whatsapp'],
             'whatsapp:bulk'=>['WhatsApp masivo','Envíe a varios contactos autorizados en una solicitud.','fa-solid fa-users'],
             'whatsapp:status'=>['Estados de WhatsApp','Consulte el UUID, la entrega y el motivo de fallo.','fa-solid fa-list-check'],
+            'whatsapp:calls:config'=>['Configuración de llamadas de WhatsApp','Lee los ajustes de voz y transferencia del canal asignado.','fa-solid fa-phone'],
             'messages:send'=>['Mensajes generales','Conserve el endpoint individual de mensajería anterior.','fa-solid fa-paper-plane'],
             'messages:bulk'=>['Envío masivo por canal','Envía texto a 2–100 destinatarios autorizados de Messenger, Instagram y otros canales compatibles.','fa-solid fa-people-group'],
             'messages:receive'=>['Recibir mensajes','Ingrese mensajes y active el flujo de NIVO.','fa-solid fa-inbox'],

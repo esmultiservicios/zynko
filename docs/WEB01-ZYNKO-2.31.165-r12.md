@@ -21,6 +21,13 @@ php bin/security-preflight.php --runtime-only
 
 ## EasyApache 4 y WebSocket
 
+### Orden de activación para el cierre de seguridad
+
+1. Incluye los seis archivos `Zynko*.php` de `app/Support`. El preflight comprueba que estén presentes. En el candidato verifica PHP web y CLI, CA, cURL y ejecución de `proc_open` para el resolvedor DNS. Si se usa correo IMAP, verifica la extensión y el certificado del buzón real. Confirma el contrato de [configuración del integrador de llamadas](API_INTEGRATION.md#configuración-del-integrador-de-llamadas-de-whatsapp) y el reenvío de `Sec-WebSocket-Protocol` por el proxy sin registrar su valor.
+2. Cierra el tráfico y pausa las tareas que escriben. Desde la versión activa, detén el daemon con `bash bin/manage-websocket.sh stop`. Verifica un respaldo privado y coordinado de código, base, almacenamiento y configuración externa. Aplica `database/upgrade-omnichannel.sql` sobre la base existente. Conserva `APP_KEY`, la clave de 2FA y las credenciales externas.
+3. Activa el código con acceso restringido. Abre una página normal con el propietario de plataforma para ejecutar el recifrado transaccional. Confirma que `system_settings` contiene `crypto_credentials_v2=1` y que el registro de PHP no indica una migración pendiente. Desde el código nuevo, ejecuta `bash bin/manage-websocket.sh start`. Prueba el handshake interno y público, y la recuperación por HTTP. Reanuda tareas y tráfico al terminar la verificación.
+4. Si falla la activación, mantén cerrado el tráfico, detén el daemon nuevo y restaura el código, la base, el almacenamiento y la configuración del mismo respaldo. El SQL transforma los tokens de visitantes y el código anterior requiere las credenciales previas al recifrado. Inicia el daemon anterior desde su propio directorio. Si ya hubo tráfico, preserva y concilia sus escrituras antes de restaurar.
+
 El proxy SSL activo pertenece al VirtualHost de cPanel. Si una directiva proxy en `.htaccess` produce EA4-418 o un rechazo de contexto, el administrador de WEB01 debe revisar el include userdata persistente del dominio y preservar las reglas vigentes. Consulta [includes de VirtualHost de EasyApache 4](https://docs.cpanel.net/ea4/apache/modify-apache-virtual-hosts-with-include-files/).
 
 ```apache

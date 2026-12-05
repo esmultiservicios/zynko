@@ -2,22 +2,40 @@
 
 require_once __DIR__ . '/../Support/Environment.php';
 require_once __DIR__.'/../Support/Plan.php';
+require_once __DIR__.'/../Support/ZynkoSecrets.php';
+require_once __DIR__.'/../Support/ZynkoTransport.php';
 final class InboundEmailService {
     public function __construct(private PDO $pdo, private string $root) {}
 
     private function decrypt(?string $cipher): string {
-        if(!$cipher)return '';
-        if(!str_starts_with($cipher,'enc:v1:'))return $cipher;
         $env=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW)?:[];
-        $hex=$env['APP_KEY']??''; if(!preg_match('/^[a-f0-9]{64}$/i',$hex))return '';
-        $raw=base64_decode(substr($cipher,7),true); if($raw===false||strlen($raw)<29)return '';
-        $iv=substr($raw,0,12);$tag=substr($raw,12,16);$data=substr($raw,28);
-        $plain=openssl_decrypt($data,'aes-256-gcm',hex2bin($hex),OPENSSL_RAW_DATA,$iv,$tag);
-        return $plain===false?'':$plain;
+        return ZynkoSecrets::open($cipher,$env,'mail',true);
+    }
+
+    private function openImap(array $cfg): mixed
+    {
+        $host=trim((string)($cfg['imap_host']??''));
+        $port=(int)($cfg['imap_port']??993);
+        $mode=strtolower((string)($cfg['imap_secure']??'ssl'));
+        $user=trim((string)($cfg['imap_username']??''));
+        $pass=$this->decrypt($cfg['imap_password']??null);
+        $folder=trim((string)($cfg['imap_folder']??''))?:'INBOX';
+        if(!in_array($mode,['ssl','tls'],true)||!ZynkoTransport::mailHost($host)||$port<1||$port>65535||
+            $user===''||$pass===''||preg_match('/[\x00-\x1f{}]/',$folder)){
+            throw new RuntimeException('IMAP requiere un servidor válido, TLS y credenciales.');
+        }
+        $hostname=str_contains($host,':')?'['.$host.']':$host;
+        // c-client verifies both the certificate chain and the peer hostname by default.
+        $stream=@imap_open('{'.$hostname.':'.$port.'/imap/'.$mode.'/validate-cert}'.$folder,$user,$pass,0,1,['DISABLE_AUTHENTICATOR'=>'GSSAPI']);
+        if (!$stream) {
+            imap_errors();
+            imap_alerts();
+        }
+        return $stream;
     }
 
     public function test(array $cfg): array {
-        if(!zynkoPlanAllowsChannel(zynkoPlanContext($this->pdo,$tenantId),'email'))return ['ok'=>true,'processed'=>0,'message'=>'Recepción no incluida en la suscripción.'];
+        if(!zynkoPlanAllowsChannel(zynkoPlanContext($this->pdo,(int)($cfg['tenant_id']??0)),'email'))return ['ok'=>true,'processed'=>0,'message'=>'Recepción no incluida en la suscripción.'];
         $mode=strtoupper((string)($cfg['inbound_method']??'NONE'));
         if($mode==='NONE')return ['ok'=>false,'message'=>'Selecciona IMAP o Microsoft Graph para la recepción entrante.'];
         if($mode==='IMAP')return $this->testImap($cfg);
@@ -27,11 +45,10 @@ final class InboundEmailService {
 
     private function testImap(array $cfg): array {
         if(!function_exists('imap_open'))return ['ok'=>false,'message'=>'La extensión PHP IMAP no está habilitada en este servidor. Actívala en cPanel / Select PHP Version antes de usar recepción IMAP.'];
-        $host=trim((string)($cfg['imap_host']??''));$port=max(1,(int)($cfg['imap_port']??993));$security=strtolower((string)($cfg['imap_secure']??'ssl'));$user=trim((string)($cfg['imap_username']??''));$pass=$this->decrypt($cfg['imap_password']??null);$folder=trim((string)($cfg['imap_folder']??'INBOX'))?:'INBOX';
-        if($host===''||$user===''||$pass==='')return ['ok'=>false,'message'=>'IMAP requiere servidor, usuario y contraseña/App Password.'];
-        $flags=$security==='ssl'?'/imap/ssl':'/imap/tls';$mailbox='{'.$host.':'.$port.$flags.'}'.$folder;
-        $stream=@imap_open($mailbox,$user,$pass,0,1,['DISABLE_AUTHENTICATOR'=>'GSSAPI']);
-        if(!$stream){$err=imap_last_error()?:'No fue posible autenticar el buzón IMAP.';return ['ok'=>false,'message'=>'IMAP: '.$err];}
+        try{$stream=$this->openImap($cfg);}
+        catch(RuntimeException $error){return ['ok'=>false,'message'=>$error->getMessage()];}
+        if(!$stream)return ['ok'=>false,'message'=>'No se pudo verificar TLS o autenticar el buzón IMAP.'];
+        $folder=trim((string)($cfg['imap_folder']??''))?:'INBOX';
         $count=imap_num_msg($stream);imap_close($stream);
         return ['ok'=>true,'message'=>'Conexión IMAP correcta. Buzón accesible ('.$count.' mensaje(s) visibles en '.$folder.').'];
     }
@@ -70,8 +87,16 @@ final class InboundEmailService {
         }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $e;}
     }
     private function ingest(int $tenantId,int $channelId,string $externalId,string $email,string $name,string $subject,string $body,string $sentAt): bool {
-        $externalId=mb_substr(trim($externalId),0,190);if($externalId==='')$externalId='email:'.sha1($email.'|'.$subject.'|'.$sentAt.'|'.$body);
-        $q=$this->pdo->prepare('SELECT id FROM messages WHERE tenant_id=? AND external_message_id=? LIMIT 1');$q->execute([$tenantId,$externalId]);if($q->fetchColumn())return false;
+        $externalId=mb_substr(trim($externalId),0,190);
+        $legacyId=$externalId;
+        if ($externalId==='') {
+            $identity=$email.'|'.$subject.'|'.$sentAt.'|'.$body;
+            $legacyId='email:'.sha1($identity);
+            $externalId='email:'.hash('sha256',$identity);
+        }
+        $q=$this->pdo->prepare('SELECT id FROM messages WHERE tenant_id=? AND external_message_id IN (?,?) LIMIT 1');
+        $q->execute([$tenantId,$externalId,$legacyId]);
+        if ($q->fetchColumn()) return false;
         $q=$this->pdo->prepare('SELECT id FROM contacts WHERE tenant_id=? AND email=? ORDER BY id LIMIT 1');$q->execute([$tenantId,$email]);$contactId=(int)$q->fetchColumn();
         if(!$contactId){$this->pdo->prepare('INSERT INTO contacts(tenant_id,uuid,name,email) VALUES(?,?,?,?)')->execute([$tenantId,$this->uuid4(),$name?:$email,$email]);$contactId=(int)$this->pdo->lastInsertId();}
         $q=$this->pdo->prepare("SELECT id FROM conversations WHERE tenant_id=? AND channel_id=? AND contact_id=? AND status IN ('open','pending') AND archived_at IS NULL AND deleted_at IS NULL ORDER BY id DESC LIMIT 1");$q->execute([$tenantId,$channelId,$contactId]);$convId=(int)$q->fetchColumn();
@@ -82,8 +107,10 @@ final class InboundEmailService {
         return true;
     }
     private function pollImap(int $tenantId,array $cfg): array {
-        $test=$this->testImap($cfg);if(!$test['ok'])return ['ok'=>false,'processed'=>0,'message'=>$test['message']];
-        $host=trim((string)$cfg['imap_host']);$port=(int)$cfg['imap_port'];$security=strtolower((string)$cfg['imap_secure']);$folder=trim((string)$cfg['imap_folder'])?:'INBOX';$flags=$security==='ssl'?'/imap/ssl':($security==='tls'?'/imap/tls':'/imap/notls');$mailbox='{'.$host.':'.$port.$flags.'}'.$folder;$stream=@imap_open($mailbox,trim((string)$cfg['imap_username']),$this->decrypt($cfg['imap_password']??null),0,1,['DISABLE_AUTHENTICATOR'=>'GSSAPI']);if(!$stream)return ['ok'=>false,'processed'=>0,'message'=>'No se pudo abrir IMAP.'];
+        if(!function_exists('imap_open'))return ['ok'=>false,'processed'=>0,'message'=>'La extensión PHP IMAP no está habilitada.'];
+        try{$stream=$this->openImap($cfg);}
+        catch(RuntimeException $error){return ['ok'=>false,'processed'=>0,'message'=>$error->getMessage()];}
+        if(!$stream)return ['ok'=>false,'processed'=>0,'message'=>'No se pudo verificar TLS o autenticar el buzón IMAP.'];
         $ids=imap_search($stream,'UNSEEN')?:[];$ids=array_slice(array_reverse($ids),0,25);$channel=$this->emailChannel($tenantId,(string)($cfg['correo']??$cfg['imap_username']??''));$processed=0;
         foreach(array_reverse($ids) as $n){$h=imap_headerinfo($stream,$n);$from=$h->from[0]??null;$email=$from?trim(($from->mailbox??'').'@'.($from->host??'')):'';if(!filter_var($email,FILTER_VALIDATE_EMAIL))continue;$name=isset($from->personal)?imap_utf8((string)$from->personal):$email;$subject=isset($h->subject)?imap_utf8((string)$h->subject):'';$msgid=trim((string)($h->message_id??('imap:'.$tenantId.':'.$n)));$body=imap_fetchbody($stream,$n,'1.1',FT_PEEK);if(trim((string)$body)==='')$body=imap_fetchbody($stream,$n,'1',FT_PEEK);if(trim((string)$body)==='')$body=imap_body($stream,$n,FT_PEEK);$enc=(int)($h->encoding??0);if($enc===3)$body=base64_decode((string)$body)?:$body;elseif($enc===4)$body=quoted_printable_decode((string)$body);$body=trim(strip_tags((string)$body));$sent=date('Y-m-d H:i:s',(int)($h->udate??time()));if($this->ingest($tenantId,$channel,$msgid,$email,$name,$subject,$body,$sent)){$processed++;imap_setflag_full($stream,(string)$n,'\\Seen');}}
         imap_close($stream);return ['ok'=>true,'processed'=>$processed,'message'=>'IMAP procesó '.$processed.' correo(s) nuevo(s).'];

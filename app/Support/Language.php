@@ -46,6 +46,23 @@ function zynkoSelectLanguage(string $locale): void
 function zynkoUiText(string $text): string
 {
     static $dictionary = [
+  'Envía un enlace de un solo uso al correo registrado para restablecer el acceso.' => 'Send a one-time link to the registered email address to restore access.',
+  'La recuperación requiere una conexión HTTPS.' => 'Password recovery requires an HTTPS connection.',
+
+  'En blanco se conserva el vencimiento actual.' => 'Leave blank to keep the current expiration.',
+  'Empresa creada. El proveedor aceptó el enlace de acceso.' => 'Company created. The provider accepted the sign-in link.',
+  'Empresa creada. El enlace de acceso quedó pendiente. Puedes reenviarlo desde Acciones.' => 'Company created. You can resend the pending sign-in link from Actions.',
+  'Usuario creado. El proveedor aceptó el enlace de acceso.' => 'User created. The provider accepted the sign-in link.',
+  'Usuario creado. El enlace de acceso quedó pendiente. Puedes reenviarlo desde Acciones.' => 'User created. You can resend the pending sign-in link from Actions.',
+  'El proveedor aceptó el enlace de restablecimiento para el usuario.' => 'The provider accepted the user’s password reset link.',
+  'El enlace es inválido o ya venció.' => 'The link is invalid or has expired.',
+  'La contraseña debe tener al menos 12 caracteres y un máximo de 1024 bytes en UTF-8.' => 'The password must have at least 12 characters and at most 1024 UTF-8 bytes.',
+  'La recuperación requiere APP_URL con una dirección HTTPS válida.' => 'Password recovery requires a valid HTTPS address in APP_URL.',
+  'No se pudo enviar el enlace de restablecimiento.' => 'The password reset link could not be sent.',
+  'Usa al menos 12 caracteres y hasta 1024 bytes en UTF-8.' => 'Use at least 12 characters and up to 1024 UTF-8 bytes.',
+  'Si el correo está registrado, recibirás un enlace para restablecer la contraseña.' => 'If the email is registered, you will receive a password reset link.',
+  'Contraseña actualizada. Ya puedes iniciar sesión.' => 'Password updated. You can now sign in.',
+
         'Empresa' => 'Company',
         'Flujos de conversación' => 'Conversation flows',
         'Respuesta de notificación no disponible.' => 'A notification reply is unavailable.',
@@ -715,7 +732,6 @@ function zynkoUiText(string $text): string
   'Solo el administrador principal puede gestionar empresas.' => 'Only the platform administrator can manage companies.',
   'Ingresa el nombre de la empresa.' => 'Enter the company name.',
   'Ingresa el nombre del usuario principal.' => 'Enter the name of the primary user.',
-  'La contraseña temporal debe tener al menos 8 caracteres.' => 'The temporary password must contain at least 8 characters.',
   'Ese correo ya está registrado en ZYNKO.' => 'This email is already registered in ZYNKO.',
   'La identificación fiscal ya pertenece a otra empresa.' => 'This tax ID belongs to another company.',
   'No hay un plan disponible para asignar.' => 'There is no plan available to assign.',

@@ -85,7 +85,7 @@ function zynkoInfrastructureSendTest(PDO $db,string $root,int $tenant,?array $gr
     if($group&&(($group['kind']??'')!=='group'||empty($group['enabled'])||
         !in_array(strtolower($to),$monitor->catalogRecipients($group),true)))throw new DomainException('invalid_group_test_recipient');
     if(time()-(int)($_SESSION['zynko_monitor_mail_test_at']??0)<30)throw new DomainException('mail_rate');
-    $lock='zynko_test_mail_'.sha1($tenant.':'.strtolower($to));
+    $lock='zynko_test_mail_'.substr(hash('sha256',$tenant.':'.strtolower($to)),0,44);
     $guard=$db->prepare('SELECT GET_LOCK(?,0)');
     $guard->execute([$lock]);
     if((int)$guard->fetchColumn()!==1)throw new DomainException('mail_rate');

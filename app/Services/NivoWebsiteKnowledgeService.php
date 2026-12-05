@@ -3,6 +3,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/../Support/Environment.php';
 
 
+require_once __DIR__.'/InfrastructureMonitor.php';
+
 final class NivoWebsiteKnowledgeService
 {
     public function __construct(private PDO $pdo, private string $root) { $this->ensureSchema(); }
@@ -98,7 +100,7 @@ final class NivoWebsiteKnowledgeService
             // Evita publicar dos veces contenido idéntico cuando distintas rutas renderizan la misma página.
             $unique=[];$seenHashes=[];
             foreach($pages as $page){
-                $hash=sha1(preg_replace('/\s+/u',' ',trim((string)($page['content']??'')))??'');
+                $hash=hash('sha256',preg_replace('/\s+/u',' ',trim((string)($page['content']??'')))??'');
                 if($hash===''||isset($seenHashes[$hash]))continue;
                 $seenHashes[$hash]=true;$unique[]=$page;
             }
@@ -140,11 +142,40 @@ final class NivoWebsiteKnowledgeService
         if(!function_exists('curl_init'))throw new RuntimeException('El servidor necesita la extensión cURL para sincronizar sitios web.');
         $current=$url;
         for($hop=0;$hop<4;$hop++){
-            $this->assertSafeUrl($current);$headers=[];$ch=curl_init($current);
-            curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>6,CURLOPT_TIMEOUT=>12,CURLOPT_USERAGENT=>'ZYNKO-NIVO-Knowledge/1.0',CURLOPT_HTTPHEADER=>['Accept: text/html,application/xhtml+xml'],CURLOPT_HEADERFUNCTION=>function($ch,$line)use(&$headers){$len=strlen($line);$p=strpos($line,':');if($p!==false)$headers[strtolower(trim(substr($line,0,$p)))]=trim(substr($line,$p+1));return $len;}]);
-            $body=curl_exec($ch);$code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$type=(string)curl_getinfo($ch,CURLINFO_CONTENT_TYPE);curl_close($ch);
-            if($code>=300&&$code<400&&!empty($headers['location'])){$next=$this->absoluteUrl($current,$headers['location']);if($next===null)return '';$current=$next;continue;}
-            if($body===false||$code<200||$code>=400)return '';if($type!==''&&!str_contains(strtolower($type),'text/html'))return '';return (string)$body;
+            $host=$this->assertSafeUrl($current);
+            $env=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW)?:[];
+            $ip=ZynkoInfrastructureMonitor::resolvePublicAddress($host,$env,$this->root);
+            if($ip===null)throw new RuntimeException('La fuente no resuelve exclusivamente a direcciones públicas.');
+            $current=$this->canonical($current);
+            $headers=[];$body='';$ch=curl_init($current);
+            $address=str_contains($ip,':')?'['.$ip.']':$ip;
+            $options=[
+                CURLOPT_PROXY=>'',CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_FOLLOWLOCATION=>false,
+                CURLOPT_CONNECTTIMEOUT=>6,CURLOPT_TIMEOUT=>12,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
+                CURLOPT_USERAGENT=>'ZYNKO-NIVO-Knowledge/1.0',CURLOPT_HTTPHEADER=>['Accept: text/html,application/xhtml+xml'],
+                CURLOPT_HEADERFUNCTION=>static function($ch,string $line)use(&$headers):int{
+                    $len=strlen($line);$colon=strpos($line,':');
+                    if($colon!==false)$headers[strtolower(trim(substr($line,0,$colon)))]=trim(substr($line,$colon+1));
+                    return $len;
+                },
+                CURLOPT_WRITEFUNCTION=>static function($ch,string $chunk)use(&$body):int{
+                    if(strlen($body)+strlen($chunk)>2*1024*1024)return 0;
+                    $body.=$chunk;return strlen($chunk);
+                }
+            ];
+            // The canonical URL controls SNI and certificate validation. Only the approved IP is dialed.
+            if (!filter_var($host,FILTER_VALIDATE_IP)) $options[CURLOPT_CONNECT_TO]=[$host.':443:'.$address.':443'];
+            if (!curl_setopt_array($ch,$options)) return '';
+            $result=curl_exec($ch);
+            $code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$type=(string)curl_getinfo($ch,CURLINFO_CONTENT_TYPE);
+            curl_close($ch);
+            if($result===false)return '';
+            if($code>=300&&$code<400&&!empty($headers['location'])){
+                $next=$this->absoluteUrl($current,$headers['location']);
+                if($next===null||$this->hostKey($this->assertSafeUrl($next))!==$this->hostKey($host))return '';
+                $current=$next;continue;
+            }
+            if($code<200||$code>=400)return '';if($type!==''&&!str_contains(strtolower($type),'text/html'))return '';return (string)$body;
         }
         return '';
     }
@@ -163,38 +194,72 @@ final class NivoWebsiteKnowledgeService
 
     private function absoluteUrl(string $base,string $href): ?string
     {
-        if($href===''||str_starts_with($href,'#')||preg_match('#^(mailto:|tel:|javascript:)#i',$href))return null;
-        if(preg_match('#^https?://#i',$href))return $this->canonical($href);
-        $p=parse_url($base);if(!$p||empty($p['scheme'])||empty($p['host']))return null;$origin=$p['scheme'].'://'.$p['host'].(isset($p['port'])?':'.$p['port']:'');
-        if(str_starts_with($href,'//'))return $this->canonical($p['scheme'].':'.$href);if(str_starts_with($href,'/'))return $this->canonical($origin.$href);
-        $dir=preg_replace('#/[^/]*$#','/',(string)($p['path']??'/'));return $this->canonical($origin.$dir.$href);
+        $href=explode('#',$href,2)[0];
+        if($href===''||preg_match('/[\x00-\x20\\\\]/',$href))return null;
+        $p=parse_url($base);
+        if(!$p||empty($p['scheme'])||empty($p['host']))return null;
+        $origin=$p['scheme'].'://'.$p['host'].(isset($p['port'])?':'.$p['port']:'');
+        if(preg_match('/^[a-z][a-z0-9+.-]*:/i',$href))$target=$href;
+        elseif(str_starts_with($href,'//'))$target=$p['scheme'].':'.$href;
+        elseif(str_starts_with($href,'/'))$target=$origin.$href;
+        elseif(str_starts_with($href,'?'))$target=$origin.($p['path']??'/').$href;
+        else $target=$origin.preg_replace('#/[^/]*$#','/',(string)($p['path']??'/')).$href;
+        try{
+            $this->assertSafeUrl($target);
+            return $this->canonical($target);
+        }catch(RuntimeException $error){
+            return null;
+        }
     }
 
     private function canonical(string $url): string
     {
-        $p=parse_url($url);if(!$p||empty($p['scheme'])||empty($p['host']))return $url;$path=$p['path']??'/';$segments=[];foreach(explode('/',$path) as $seg){if($seg===''||$seg==='.')continue;if($seg==='..'){array_pop($segments);continue;}$segments[]=$seg;}$path='/'.implode('/',$segments);if(str_ends_with($path,'/')&&$path!=='/')$path=rtrim($path,'/');return strtolower($p['scheme']).'://'.strtolower($p['host']).(isset($p['port'])?':'.$p['port']:'').$path.(!empty($p['query'])?'?'.$p['query']:'');
+        $host=$this->assertSafeUrl($url);
+        $authority=str_contains($host,':')?'['.$host.']':$host;
+        $p=parse_url($url);
+        $segments=[];
+        foreach(explode('/',(string)($p['path']??'/')) as $segment){
+            if($segment===''||$segment==='.')continue;
+            if($segment==='..'){array_pop($segments);continue;}
+            $segments[]=$segment;
+        }
+        return 'https://'.$authority.'/'.implode('/',$segments).(isset($p['query'])?'?'.$p['query']:'');
     }
 
-    private function hostKey(string $host): string { return preg_replace('/^www\./','',strtolower(trim($host))) ?: strtolower(trim($host)); }
+    private function hostKey(string $host): string { return preg_replace('/^www\./','',strtolower(rtrim(trim($host),'.'))) ?: strtolower(rtrim(trim($host),'.')); }
 
     private function normalizeUrl(string $url): string
     {
-        $url=trim($url);if($url!==''&&!preg_match('#^https?://#i',$url))$url='https://'.$url;$url=$this->canonical($url);return rtrim($url,'/');
+        $url=trim($url);if($url!==''&&!preg_match('#^https?://#i',$url))$url='https://'.$url;$this->assertSafeUrl($url);$url=$this->canonical($url);return rtrim($url,'/');
     }
 
     private function excludeList(string $raw): array { return array_values(array_filter(array_map(fn($x)=>trim($x),preg_split('/[,\r\n]+/',$raw)?:[]))); }
     private function isExcluded(string $url,array $excludes): bool { $path=(string)(parse_url($url,PHP_URL_PATH)??'/');foreach($excludes as $x)if($x!==''&&str_starts_with($path,$x))return true;return false; }
 
-    private function assertSafeUrl(string $url): void
+    private function assertSafeUrl(string $url): string
     {
-        $p=parse_url($url);if(!$p||!in_array(strtolower((string)($p['scheme']??'')),['http','https'],true)||empty($p['host']))throw new RuntimeException('Usa una URL pública válida con http:// o https://.');
-        $host=strtolower((string)$p['host']);if($this->localAllowed($host))return;if($host==='localhost'||str_ends_with($host,'.local')||str_ends_with($host,'.internal'))throw new RuntimeException('Por seguridad, esa dirección local no puede usarse como fuente en este ambiente.');
-        $ips=@gethostbynamel($host)?:[];if(!$ips)throw new RuntimeException('No fue posible resolver el dominio de la fuente.');foreach($ips as $ip){if(!filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_NO_PRIV_RANGE|FILTER_FLAG_NO_RES_RANGE))throw new RuntimeException('La fuente resuelve a una red privada o reservada y fue bloqueada por seguridad.');}
-    }
+        $p=parse_url($url);
+        if(!$p||strtolower((string)($p['scheme']??''))!=='https'||empty($p['host'])||isset($p['user'])||isset($p['pass'])
+            ||isset($p['fragment'])||(isset($p['port'])&&$p['port']!==443)||preg_match('/[\x00-\x20\\\\]/',$url)){
+            throw new RuntimeException('Usa una URL HTTPS pública válida.');
+        }
+        $authority=strtolower($p['host']);
+        if(str_starts_with($authority,'[')){
+            $ip=substr($authority,1,-1);
+            if(!str_ends_with($authority,']')||!filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_IPV6)){
+                throw new RuntimeException('Usa una dirección IPv6 válida y sin zona.');
+            }
+            return strtolower(inet_ntop(inet_pton($ip)));
+        }
 
-    private function localAllowed(string $host): bool
-    {
-        $env=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW)?:[];$mode=strtolower((string)($env['APP_ENV']??''));$current=strtolower(preg_replace('/:\d+$/','',(string)($_SERVER['HTTP_HOST']??'')));
-        return in_array($mode,['local','development','dev'],true)||(str_ends_with($host,'.test')&&str_ends_with($current,'.test'));
+        if(filter_var($authority,FILTER_VALIDATE_IP,FILTER_FLAG_IPV4))return $authority;
+        $host=str_ends_with($authority,'.')?substr($authority,0,-1):$authority;
+        $numeric='(?:[0-9]+|0x[0-9a-f]+)';
+        if(!str_contains($host,'.')||str_ends_with($host,'.')||
+            preg_match('/^'.$numeric.'(?:\.'.$numeric.')*$/D',$host)||
+            !filter_var($host,FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME)){
+            throw new RuntimeException('Usa un dominio HTTPS público válido.');
+        }
+        return $host;
     }
 }

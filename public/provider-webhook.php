@@ -15,7 +15,7 @@ try{
     $method=$_SERVER['REQUEST_METHOD']??'GET';
     if($method==='GET'){
         $defaultToken=trim((string)($env['META_WEBHOOK_VERIFY_TOKEN']??''))?:trim((string)($env['META_VERIFY_TOKEN']??''));
-        $expected=$hint?trim((string)(ChannelSecurity::settings($hint)['verify_token']??'')):$defaultToken;
+        $expected=$hint?ChannelSecurity::webhookSecret($hint,$env,'verify_token'):$defaultToken;
         if($expected!==''&&($_GET['hub_mode']??'subscribe')==='subscribe'&&hash_equals($expected,(string)($_GET['hub_verify_token']??''))){header('Content-Type: text/plain; charset=utf-8');echo (string)($_GET['hub_challenge']??'');exit;}
         webhookOut(403,['ok'=>false]);
     }
@@ -36,7 +36,8 @@ try{
         webhookOut(200,['ok'=>true,'processed'=>$processed]);
     }
     if($hint&&($hint['type']??'')==='telegram'){
-        $secret=(string)(ChannelSecurity::settings($hint)['telegram_webhook_secret']??ChannelSecurity::settings($hint)['verify_token']??'');
+        $settings=ChannelSecurity::settings($hint);
+        $secret=ChannelSecurity::webhookSecret($hint,$env,!empty($settings['telegram_webhook_secret'])?'telegram_webhook_secret':'verify_token');
         if($secret===''||!hash_equals($secret,(string)($_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']??'')))webhookOut(403,['ok'=>false]);
         ChannelSchema::ensure($pdo);$m=$payload['message']??$payload['edited_message']??null;
         if(is_array($m)){$from=(string)($m['chat']['id']??'');$text=(string)($m['text']??$m['caption']??'');$media=[];foreach(['photo','video','voice','audio','document','sticker'] as $kind){$f=$m[$kind]??null;if($kind==='photo'&&is_array($f))$f=end($f);if(is_array($f)&&!empty($f['file_id'])){$media[]=['provider_id'=>(string)$f['file_id'],'provider_type'=>$kind,'name'=>(string)($f['file_name']??$kind),'mime'=>(string)($f['mime_type']??'')];if($text==='')$text='['.$kind.']';break;}}$processed=$ingress->handle($hint,[ChannelWebhookEvents::message($from,$text,(string)($m['message_id']??''),(string)($m['from']['first_name']??''),false,$media,(int)($m['date']??0))]);}

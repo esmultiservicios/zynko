@@ -63,6 +63,11 @@ final class ZynkoEnvManager
         ];
     }
 
+    public static function deploymentOnly(string $key): bool
+    {
+        return in_array(strtoupper($key),['APP_KEY','ZYNKO_CREDENTIALS_KEY','ZYNKO_REALTIME_KEY','ZYNKO_TRUSTED_HTTPS_PROXIES'],true);
+    }
+
     public function save(array $input,bool $platformChannels=false): array
     {
         return $this->locked(fn()=>$this->saveUnlocked($input,$platformChannels));
@@ -71,7 +76,7 @@ final class ZynkoEnvManager
     public function saveKey(string $key,string $value,bool $new=false,bool $allowEmpty=false): array
     {
         if(!preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,127}$/D',$key))throw new RuntimeException('Nombre de variable inválido.');
-        if(strtoupper($key)==='APP_KEY')throw new RuntimeException('APP_KEY está protegida: su rotación requiere recifrar los datos fuera de este editor.');
+        if(self::deploymentOnly($key))throw new RuntimeException('Esta variable solo se administra desde la configuración de despliegue.');
         if($value===''&&!$allowEmpty)throw new RuntimeException('Escribe el valor o confirma expresamente que deseas guardar un valor vacío.');
         return $this->locked(function()use($key,$value,$new){
             $current=$this->values();
@@ -103,7 +108,7 @@ final class ZynkoEnvManager
         foreach($keys as $key=>$meta){
             if(!array_key_exists($key,$input))continue;
             $value=$singleKey?(string)$input[$key]:trim((string)$input[$key]);
-            if(strtoupper($key)==='APP_KEY'||preg_match('/[\r\n\x00]/',$value)||strlen($value)>32768)throw new RuntimeException('Variable protegida o valor no válido.');
+            if(self::deploymentOnly($key)||preg_match('/[\r\n\x00]/',$value)||strlen($value)>32768)throw new RuntimeException('Variable protegida o valor no válido.');
             if(!$singleKey&&!empty($meta['secret'])&&$value==='')continue;
             if($platformChannels){
                 if($value===''&&!$singleKey)continue;

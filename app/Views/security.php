@@ -210,7 +210,7 @@ $factorField=static function() use ($inputGroup,$tr):void {
         <div class="security-password-rules full">
             <strong><?=$tr('Requisitos de contraseña','Password requirements')?></strong>
             <ul aria-live="polite">
-                <li data-security-rule="length"><i class="fa-solid fa-circle" aria-hidden="true"></i><?=$tr('Entre 12 y 200 bytes en UTF-8. Los caracteres acentuados pueden ocupar más de un byte.','12 to 200 UTF-8 bytes. Accented characters may use more than one byte.')?></li>
+                <li data-security-rule="length"><i class="fa-solid fa-circle" aria-hidden="true"></i><?=$tr('Usa al menos 12 caracteres y hasta 1024 bytes en UTF-8.','Use at least 12 characters and up to 1024 UTF-8 bytes.')?></li>
                 <li data-security-rule="match"><i class="fa-solid fa-circle" aria-hidden="true"></i><?=$tr('La contraseña nueva y su confirmación deben coincidir.','The new password and confirmation must match.')?></li>
                 <li data-security-rule="different"><i class="fa-solid fa-circle" aria-hidden="true"></i><?=$tr('Elige una contraseña distinta de la actual.','Choose a password different from your current one.')?></li>
                 <li><i class="fa-solid fa-circle-info" aria-hidden="true"></i><?=$tr('Recomendación: evita contraseñas comunes o reutilizadas.','Recommendation: avoid common or reused passwords.')?></li>

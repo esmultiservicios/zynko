@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/ZynkoSecrets.php';
 
 /** Shared, side-effect-free provider identity and signature helpers. */
 final class ChannelSecurity
@@ -26,18 +27,19 @@ final class ChannelSecurity
     }
     public static function secret(string $cipher,array $env): string
     {
-        if(!str_starts_with($cipher,'enc:v1:'))return $cipher; // legacy tokens remain readable
-        $key=(string)($env['APP_KEY']??'');$raw=base64_decode(substr($cipher,7),true);
-        if(!preg_match('/^[a-f0-9]{64}$/iD',$key)||$raw===false||strlen($raw)<29)return '';
-        $plain=openssl_decrypt(substr($raw,28),'aes-256-gcm',hex2bin($key),OPENSSL_RAW_DATA,substr($raw,0,12),substr($raw,12,16));
-        return is_string($plain)?$plain:'';
+        return ZynkoSecrets::open($cipher,$env,'channel',true);
     }
+
     public static function encrypt(string $plain,array $env): string
     {
-        $key=(string)($env['APP_KEY']??'');if($plain===''||!preg_match('/^[a-f0-9]{64}$/iD',$key))throw new RuntimeException('No se pudo proteger la autorización.');
-        $iv=random_bytes(12);$tag='';$cipher=openssl_encrypt($plain,'aes-256-gcm',hex2bin($key),OPENSSL_RAW_DATA,$iv,$tag);
-        if($cipher===false)throw new RuntimeException('No se pudo cifrar la autorización.');return 'enc:v1:'.base64_encode($iv.$tag.$cipher);
+        return ZynkoSecrets::seal($plain,$env,'channel');
     }
+
+    public static function webhookSecret(array $channel,array $env,string $field): string
+    {
+        return ZynkoSecrets::open(self::settings($channel)[$field]??null,$env,'webhook',true);
+    }
+
     public static function enabled(array $env,string $key): bool {return in_array(strtolower(trim((string)($env[$key]??''))),['1','true','yes','on'],true);}
     public static function metaMediaUrl(string $url): bool
     {
@@ -46,14 +48,22 @@ final class ChannelSecurity
     }
     public static function metaSecret(array $channel,array $env): string
     {
-        $s=self::settings($channel);$custom=self::secret((string)($s['meta_app_secret_ciphertext']??''),$env);
-        if($custom!=='')return $custom;
+        $s=self::settings($channel);$custom=(string)($s['meta_app_secret_ciphertext']??'');
+        if($custom!=='')return self::secret($custom,$env);
         $app=trim((string)($s['meta_app_id']??''));$global=(string)($env['META_APP_ID']??'1466181682143463');
         return ($app===''||$app===$global)?trim((string)($env['META_APP_SECRET']??'')):'';
     }
     public static function verifiesMeta(string $body,string $signature,string $secret): bool
     {
         return $secret!==''&&preg_match('/^sha256=[a-f0-9]{64}$/D',$signature)===1&&hash_equals('sha256='.hash_hmac('sha256',$body,$secret),$signature);
+    }
+    public static function callProfile(PDO $db,int $tenantId,int $channelId): ?array
+    {
+        $query=$db->prepare('SELECT id,voice_name,handoff_enabled FROM whatsapp_ai_call_profiles
+            WHERE tenant_id=? AND (channel_id=? OR channel_id IS NULL) AND enabled=1
+            ORDER BY channel_id DESC,id DESC LIMIT 1');
+        $query->execute([$tenantId,$channelId]);
+        return $query->fetch(PDO::FETCH_ASSOC)?:null;
     }
     public static function sessionValid(string $id): bool {return preg_match('/^[A-Za-z0-9_-]{1,120}$/D',$id)===1;}
     /** Only the server-configured bridge (or its historical loopback default) is reachable. */

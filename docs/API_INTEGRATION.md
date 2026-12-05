@@ -27,6 +27,12 @@ La política de la API Key (IP/CIDR, origen y vigencia) y la suscripción se val
 
 Valide primero Canales con HTTP 200 y `ok: true`. Luego pruebe Historial con la misma clave. Mantenga los envíos desactivados durante estas comprobaciones.
 
+### Configuración del integrador de llamadas de WhatsApp
+
+El backend de voz consulta `GET /api.php?r=v1/whatsapp/calls/config` por HTTPS con `Authorization: Bearer …`. El propietario autoriza explícitamente el permiso `whatsapp:calls:config` en una clave con vencimiento y vinculada al canal WhatsApp Cloud correspondiente. Aplique la lista de IP de salida del integrador. Si el cliente envía `channel=<UUID>`, la API exige que coincida con ese mismo canal.
+
+El resultado incluye `data.nivo.profile_id`, `data.nivo.voice` y `data.nivo.handoff_enabled`. El integrador usa estos campos para configurar la llamada y administra su comportamiento en su propio entorno autorizado. El webhook verifica la firma de Meta, valida los eventos y responde con un acuse y la cantidad procesada. Los endpoints de eventos y configuración tienen credenciales y propósitos distintos. Valide el contrato con el backend de voz antes de activar la versión.
+
 ## B. Primera prueba real, sin enviar WhatsApp
 
 ```bash

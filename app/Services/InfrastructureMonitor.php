@@ -522,12 +522,17 @@ final class ZynkoInfrastructureMonitor
             if(in_array($host,['127.0.0.1','::1'],true))return $host;
             if($development&&$host==='localhost')return '127.0.0.1';
         }
+        return self::resolvePublicAddress($host,$this->environment,$this->root);
+    }
+
+    public static function resolvePublicAddress(string $host,array $environment,string $root):?string
+    {
         if(filter_var($host,FILTER_VALIDATE_IP))$addresses=[$host];
         else{
             if(!preg_match('/^[a-z0-9][a-z0-9.-]{0,251}[a-z0-9]$/iD',$host))return null;
-            $php=ZynkoRuntimeRequirements::cliBinary($this->environment);
+            $php=ZynkoRuntimeRequirements::cliBinary($environment);
             if($php===null)return null;
-            $answer=ZynkoRuntimeRequirements::probeCommand([$php,$this->root.'/bin/monitor-resolve.php',$host],4096);
+            $answer=ZynkoRuntimeRequirements::probeCommand([$php,$root.'/bin/monitor-resolve.php',$host],4096);
             $resolved=json_decode($answer,true);
             if(!is_array($resolved)||!array_is_list($resolved))return null;
             $addresses=$resolved;
@@ -539,7 +544,7 @@ final class ZynkoInfrastructureMonitor
 
     private static function globalAddress(string $ip):bool
     {
-        if(defined('FILTER_FLAG_GLOBAL_RANGE'))return filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_GLOBAL_RANGE)!==false;
+        if(defined('FILTER_FLAG_GLOBAL_RANGE')&&!filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_GLOBAL_RANGE))return false;
         if(!filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_NO_PRIV_RANGE|FILTER_FLAG_NO_RES_RANGE))return false;
         if(str_contains($ip,':')){
             $bytes=inet_pton($ip);

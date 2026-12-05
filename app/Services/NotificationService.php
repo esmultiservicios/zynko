@@ -1,6 +1,8 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__.'/../Support/ZynkoTransport.php';
+require_once __DIR__.'/../Support/ZynkoSecrets.php';
 require_once __DIR__ . '/../Support/Environment.php';
 
 
@@ -20,38 +22,8 @@ final class NotificationService
 
     private function dec(?string $value): string
     {
-        if (!$value) {
-            return '';
-        }
-
-        if (!str_starts_with($value, 'enc:v1:')) {
-            return $value;
-        }
-
-        $env = @parse_ini_file(zynkoEnvFile($this->root), false, INI_SCANNER_RAW) ?: [];
-        $hex = $env['APP_KEY'] ?? '';
-        if (!preg_match('/^[a-f0-9]{64}$/i', $hex)) {
-            return '';
-        }
-
-        $raw = base64_decode(substr($value, 7), true);
-        if ($raw === false || strlen($raw) < 29) {
-            return '';
-        }
-
-        $iv = substr($raw, 0, 12);
-        $tag = substr($raw, 12, 16);
-        $ciphertext = substr($raw, 28);
-        $plain = openssl_decrypt(
-            $ciphertext,
-            'aes-256-gcm',
-            hex2bin($hex),
-            OPENSSL_RAW_DATA,
-            $iv,
-            $tag
-        );
-
-        return $plain === false ? '' : (string)$plain;
+        $env=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW)?:[];
+        return ZynkoSecrets::open($value,$env,'mail',true);
     }
 
     private function platformTenantId(): int
@@ -145,7 +117,7 @@ final class NotificationService
         if ($base === '') {
             $https = (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off')
                 || (string)($_SERVER['SERVER_PORT'] ?? '') === '443';
-            $base = ($https ? 'https' : 'http') . '://' . (string)($_SERVER['HTTP_HOST'] ?? 'localhost');
+            $base = ($https ? 'https' : 'http') . '://' . (string)'zynko.local';
         }
 
         $base = rtrim($base, '/');
@@ -949,7 +921,7 @@ final class NotificationService
         $user = trim((string)($config['correo'] ?? ''));
         $password = $this->dec($config['password'] ?? '');
 
-        if (!$host || !$user || !$password) {
+        if (!ZynkoTransport::mailHost($host) || $port<1 || $port>65535 || !in_array($secure,['ssl','tls'],true) || !$user || !$password) {
             return [
                 'success' => false,
                 'message' => 'SMTP incompleto',
@@ -958,11 +930,14 @@ final class NotificationService
             ];
         }
 
+        $context=stream_context_create(['ssl'=>['peer_name'=>$host,'verify_peer'=>true,
+            'verify_peer_name'=>true,'allow_self_signed'=>false,'crypto_method'=>ZynkoTransport::TLS_CLIENT]]);
+        $address=str_contains($host,':')?'['.$host.']':$host;
         $fp = @stream_socket_client(
-            ($secure === 'ssl' ? 'ssl://' : 'tcp://') . $host . ':' . $port,
+            ($secure === 'ssl' ? 'tls://' : 'tcp://') . $address . ':' . $port,
             $errorNumber,
             $errorMessage,
-            12
+            12, STREAM_CLIENT_CONNECT, $context
         );
 
         if (!$fp) {
@@ -1004,19 +979,19 @@ final class NotificationService
 
         try {
             $read();
-            $command('EHLO ' . ($_SERVER['HTTP_HOST'] ?? 'localhost'), 250);
+            $command('EHLO ' . 'zynko.local', 250);
 
             if ($secure === 'tls') {
                 $command('STARTTLS', 220);
-                $cryptoEnabled = stream_socket_enable_crypto(
+                $cryptoEnabled = @stream_socket_enable_crypto(
                     $fp,
                     true,
-                    STREAM_CRYPTO_METHOD_TLS_CLIENT
+                    ZynkoTransport::TLS_CLIENT
                 );
                 if ($cryptoEnabled !== true) {
                     throw new RuntimeException('No se pudo iniciar TLS en SMTP');
                 }
-                $command('EHLO ' . ($_SERVER['HTTP_HOST'] ?? 'localhost'), 250);
+                $command('EHLO ' . 'zynko.local', 250);
             }
 
             $command('AUTH LOGIN', 334);

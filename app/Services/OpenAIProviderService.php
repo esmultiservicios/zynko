@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../Support/ZynkoSecrets.php';
 require_once __DIR__ . '/../Support/Environment.php';
 
 
@@ -77,14 +78,12 @@ final class OpenAIProviderService
     private function env(): array { $v=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW);return is_array($v)?$v:[]; }
     private function encrypt(string $plain): string
     {
-        $hex=(string)($this->env()['APP_KEY']??'');if(!preg_match('/^[a-f0-9]{64}$/i',$hex))throw new RuntimeException('APP_KEY inválida para proteger la credencial de OpenAI.');
-        $iv=random_bytes(12);$tag='';$cipher=openssl_encrypt($plain,'aes-256-gcm',hex2bin($hex),OPENSSL_RAW_DATA,$iv,$tag);if($cipher===false)throw new RuntimeException('No se pudo cifrar la credencial de OpenAI.');
-        return 'enc:v1:'.base64_encode($iv.$tag.$cipher);
+        return ZynkoSecrets::seal($plain,$this->env(),'ai');
     }
+
     private function decrypt(?string $cipher): string
     {
-        if(!$cipher||!str_starts_with($cipher,'enc:v1:'))return '';$hex=(string)($this->env()['APP_KEY']??'');if(!preg_match('/^[a-f0-9]{64}$/i',$hex))return '';
-        $raw=base64_decode(substr($cipher,7),true);if($raw===false||strlen($raw)<29)return '';$plain=openssl_decrypt(substr($raw,28),'aes-256-gcm',hex2bin($hex),OPENSSL_RAW_DATA,substr($raw,0,12),substr($raw,12,16));return $plain===false?'':$plain;
+        return ZynkoSecrets::open($cipher,$this->env(),'ai',true);
     }
 
     public function settings(): array

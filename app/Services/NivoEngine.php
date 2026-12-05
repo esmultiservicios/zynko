@@ -196,7 +196,7 @@ final class NivoEngine
             usort($ranked,fn($a,$b)=>(int)$b['_score']<=>(int)$a['_score']);
             $out=[];$seen=[];
             foreach($ranked as $r){
-                $fingerprint=sha1(self::norm(mb_substr((string)$r['content'],0,1200)));
+                $fingerprint=hash('sha256',self::norm(mb_substr((string)$r['content'],0,1200)));
                 if(isset($seen[$fingerprint]))continue;
                 $seen[$fingerprint]=true;
                 $out[]=$r;

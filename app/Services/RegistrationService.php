@@ -1,5 +1,8 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../Support/ZynkoPasswords.php';
+require_once __DIR__.'/../Support/ZynkoSecrets.php';
+require_once __DIR__.'/../Support/ZynkoTransport.php';
 require_once __DIR__.'/NotificationService.php';
 require_once __DIR__.'/../Support/Plan.php';
 require_once __DIR__.'/../Support/Commercial.php';
@@ -64,7 +67,7 @@ final class RegistrationService{
         if(mb_strlen($company)<2)throw new RuntimeException('Ingresa el nombre de la empresa.');
         if(mb_strlen($owner)<3)throw new RuntimeException('Ingresa el nombre del propietario o administrador.');
         if(!filter_var($email,FILTER_VALIDATE_EMAIL))throw new RuntimeException('Ingresa un correo válido.');
-        if(strlen($pass)<8)throw new RuntimeException('La contraseña debe tener al menos 8 caracteres.');
+        ZynkoPasswords::validate($pass);
         if($pass!==$confirm)throw new RuntimeException('Las contraseñas no coinciden.');
         $commercialDocs=zynkoCommercialValidate($this->pdo,$data);
         if(empty($data['terms']))throw new RuntimeException('Debes aceptar los términos para crear la cuenta.');
@@ -73,7 +76,7 @@ final class RegistrationService{
         if($business!==''){$q=$this->pdo->prepare("SELECT id FROM tenants WHERE business_id=? LIMIT 1");$q->execute([$business]);if($q->fetchColumn())throw new RuntimeException('Esta identificación fiscal ya está vinculada a una empresa en ZYNKO.');}
         $q=$this->pdo->prepare("SELECT COALESCE(SUM(send_count),0) FROM registration_requests WHERE ip_address=? AND last_sent_at>=DATE_SUB(NOW(),INTERVAL 1 HOUR)");$q->execute([$ip]);if((int)$q->fetchColumn()>=8)throw new RuntimeException('Se alcanzó el límite temporal de registros desde esta conexión. Intenta más tarde.');
 
-        $code=$this->code();$hash=password_hash($code,PASSWORD_DEFAULT);$passwordHash=password_hash($pass,PASSWORD_DEFAULT);
+        $code=$this->code();$hash=password_hash($code,PASSWORD_DEFAULT);$passwordHash=ZynkoPasswords::hash($pass);
          $this->pdo->beginTransaction();try{
         $q=$this->pdo->prepare('SELECT * FROM registration_requests WHERE email=? LIMIT 1 FOR UPDATE');$q->execute([$email]);$existing=$q->fetch();
         if($existing){

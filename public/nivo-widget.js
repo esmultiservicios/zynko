@@ -103,6 +103,11 @@
       throw new Error(json.message || `Error HTTP ${response.status}`);
     }
 
+    const nextToken = json.data?.visitor_token;
+    if (nextToken && nextToken !== state.visitor_token) {
+      state.visitor_token = nextToken;
+      localStorage.setItem(storagePrefix, nextToken);
+    }
     return json.data;
   };
 
@@ -125,8 +130,17 @@
     let json;
     try{json=JSON.parse(raw)}catch(_){throw new Error('ZYNKO no devolvió una respuesta válida del Web Chat.');}
     if(!response.ok||!json.ok)throw new Error(json.message||`Error HTTP ${response.status}`);
+    const nextToken = json.data?.visitor_token;
+    if (nextToken && nextToken !== state.visitor_token) {
+      state.visitor_token = nextToken;
+      localStorage.setItem(storagePrefix, nextToken);
+    }
     return json.data;
   };
+
+  window.addEventListener('storage', event => {
+    if (event.key === storagePrefix && typeof event.newValue === 'string') state.visitor_token = event.newValue;
+  });
 
   const brandedLauncher = widget => {
     const raw = String(widget.launcher_label || '').trim();
@@ -313,7 +327,7 @@
         return;
       }
 
-      state.visitor_token = data.visitor_token;
+      state.visitor_token = data.visitor_token || state.visitor_token;
       state.conversation_id = data.conversation_id;
       state.conversationClosed = Boolean(data.conversation_closed);
       state.handoffActive = Boolean(data.conversation_pending || data.human_assigned);
@@ -1530,8 +1544,7 @@
       }
 
       const target = new URL(data.ws_url, location.href);
-      target.searchParams.set('token', data.ws_token);
-      const socket = new WebSocket(target.href);
+      const socket = new WebSocket(target.href, ['zynko.v2', 'ticket.' + data.ws_token]);
       state.ws = socket;
 
       socket.onopen = async () => {

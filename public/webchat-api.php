@@ -3,6 +3,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);require_once $root.'/app/Support/Realtime.php';require_once $root.'/app/Support/Plan.php';require_once $root.'/app/Support/Cors.php';require_once $root.'/app/Services/NivoEngine.php';
 require_once $root.'/app/Services/AutomationEngine.php';
+require_once $root.'/app/Support/ZynkoVisitorTokens.php';
+require_once $root.'/app/Support/ZynkoRealtimeTicket.php';
+require_once $root.'/app/Support/ZynkoTransport.php';
 function envc($p){$v=@parse_ini_file($p,false,INI_SCANNER_RAW);return is_array($v)?$v:[];}
 function nivoWsTcpAlive(string $host,int $port,float $timeout=0.25):bool{
     $host=trim($host);if($host===''||$port<1||$port>65535)return false;
@@ -60,7 +63,7 @@ function db(){
     ensureMessagesUtf8mb4($p);
     return $p;
 }function out($ok,$msg,$data=[],$code=200){http_response_code($code);header('Content-Type: application/json; charset=utf-8');
-header('X-Robots-Tag: noindex, nofollow, nosnippet', true);echo json_encode(['ok'=>$ok,'message'=>$msg,'data'=>$data],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}function uuid4(){ $d=random_bytes(16);$d[6]=chr((ord($d[6])&15)|64);$d[8]=chr((ord($d[8])&63)|128);return vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split(bin2hex($d),4));}function b64u($s){return rtrim(strtr(base64_encode($s),'+/','-_'),'=');}function nivoNorm($s){$s=mb_strtolower(trim((string)$s),'UTF-8');$s=strtr($s,['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ü'=>'u','ñ'=>'n']);return preg_replace('/\s+/u',' ',$s);}function nivoWords($s){$stop=['que','como','para','por','con','una','uno','unos','unas','del','las','los','este','esta','esto','esa','ese','soy','eres','es','son','hay','muy','mas','pero','porque','donde','cuando','puedo','puede','quiero','quiere','necesito','me','mi','tu','su','de','la','el','y','o','a','en','un'];$words=array_values(array_unique(array_filter(preg_split('/[^\p{L}\p{N}]+/u',nivoNorm($s)),fn($x)=>mb_strlen($x)>=3&&!in_array($x,$stop,true))));return $words;}function ensureNivoRuntime(PDO $pdo,int $tid):void{try{$pdo->exec("CREATE TABLE IF NOT EXISTS nivo_rules (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,name VARCHAR(160) NOT NULL,keywords VARCHAR(500) NOT NULL,response TEXT NOT NULL,priority INT NOT NULL DEFAULT 100,active TINYINT(1) NOT NULL DEFAULT 1,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX idx_nivo_rules_tenant(tenant_id,active,priority)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");$pdo->exec("CREATE TABLE IF NOT EXISTS agent_presence(tenant_id BIGINT UNSIGNED NOT NULL,user_id BIGINT UNSIGNED NOT NULL,status ENUM('online','busy','offline') NOT NULL DEFAULT 'online',updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,user_id),INDEX idx_agent_presence_status(tenant_id,status,updated_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");$convCols=['archived_at'=>"DATETIME NULL",'deleted_at'=>"DATETIME NULL",'deleted_by'=>"BIGINT UNSIGNED NULL"];foreach($convCols as $cc=>$def){try{$c=$pdo->query("SHOW COLUMNS FROM conversations LIKE ".$pdo->quote($cc))->fetch();if(!$c)$pdo->exec("ALTER TABLE conversations ADD `{$cc}` {$def}");}catch(Throwable $ignore){}}$botCols=['fallback_message'=>"TEXT NULL",'handoff_rules_json'=>"JSON NULL",'business_hours_json'=>"JSON NULL",'channel_policy_json'=>"JSON NULL",'knowledge_enabled'=>"TINYINT(1) NOT NULL DEFAULT 0"];foreach($botCols as $bc=>$def){try{$c=$pdo->query("SHOW COLUMNS FROM bot_profiles LIKE ".$pdo->quote($bc))->fetch();if(!$c)$pdo->exec("ALTER TABLE bot_profiles ADD `{$bc}` {$def}");}catch(Throwable $ignore){}}try{$wc=$pdo->query("SHOW COLUMNS FROM webchat_widgets LIKE 'experience_json'")->fetch();if(!$wc)$pdo->exec("ALTER TABLE webchat_widgets ADD experience_json JSON NULL AFTER allow_multiple_domains");}catch(Throwable $ignore){}
+header('X-Robots-Tag: noindex, nofollow, nosnippet', true);header('Cache-Control: no-store');echo json_encode(['ok'=>$ok,'message'=>$msg,'data'=>$data],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}function uuid4(){ $d=random_bytes(16);$d[6]=chr((ord($d[6])&15)|64);$d[8]=chr((ord($d[8])&63)|128);return vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split(bin2hex($d),4));}function nivoNorm($s){$s=mb_strtolower(trim((string)$s),'UTF-8');$s=strtr($s,['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ü'=>'u','ñ'=>'n']);return preg_replace('/\s+/u',' ',$s);}function nivoWords($s){$stop=['que','como','para','por','con','una','uno','unos','unas','del','las','los','este','esta','esto','esa','ese','soy','eres','es','son','hay','muy','mas','pero','porque','donde','cuando','puedo','puede','quiero','quiere','necesito','me','mi','tu','su','de','la','el','y','o','a','en','un'];$words=array_values(array_unique(array_filter(preg_split('/[^\p{L}\p{N}]+/u',nivoNorm($s)),fn($x)=>mb_strlen($x)>=3&&!in_array($x,$stop,true))));return $words;}function ensureNivoRuntime(PDO $pdo,int $tid):void{try{$pdo->exec("CREATE TABLE IF NOT EXISTS nivo_rules (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,name VARCHAR(160) NOT NULL,keywords VARCHAR(500) NOT NULL,response TEXT NOT NULL,priority INT NOT NULL DEFAULT 100,active TINYINT(1) NOT NULL DEFAULT 1,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX idx_nivo_rules_tenant(tenant_id,active,priority)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");$pdo->exec("CREATE TABLE IF NOT EXISTS agent_presence(tenant_id BIGINT UNSIGNED NOT NULL,user_id BIGINT UNSIGNED NOT NULL,status ENUM('online','busy','offline') NOT NULL DEFAULT 'online',updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,user_id),INDEX idx_agent_presence_status(tenant_id,status,updated_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");$convCols=['archived_at'=>"DATETIME NULL",'deleted_at'=>"DATETIME NULL",'deleted_by'=>"BIGINT UNSIGNED NULL"];foreach($convCols as $cc=>$def){try{$c=$pdo->query("SHOW COLUMNS FROM conversations LIKE ".$pdo->quote($cc))->fetch();if(!$c)$pdo->exec("ALTER TABLE conversations ADD `{$cc}` {$def}");}catch(Throwable $ignore){}}$botCols=['fallback_message'=>"TEXT NULL",'handoff_rules_json'=>"JSON NULL",'business_hours_json'=>"JSON NULL",'channel_policy_json'=>"JSON NULL",'knowledge_enabled'=>"TINYINT(1) NOT NULL DEFAULT 0"];foreach($botCols as $bc=>$def){try{$c=$pdo->query("SHOW COLUMNS FROM bot_profiles LIKE ".$pdo->quote($bc))->fetch();if(!$c)$pdo->exec("ALTER TABLE bot_profiles ADD `{$bc}` {$def}");}catch(Throwable $ignore){}}try{$wc=$pdo->query("SHOW COLUMNS FROM webchat_widgets LIKE 'experience_json'")->fetch();if(!$wc)$pdo->exec("ALTER TABLE webchat_widgets ADD experience_json JSON NULL AFTER allow_multiple_domains");}catch(Throwable $ignore){}
 $col=$pdo->query("SHOW COLUMNS FROM knowledge_sources LIKE 'approval_status'")->fetch();if(!$col)$pdo->exec("ALTER TABLE knowledge_sources ADD approval_status ENUM('pending','approved','rejected') NOT NULL DEFAULT 'approved' AFTER status");$bp=$pdo->prepare('SELECT enabled FROM bot_profiles WHERE tenant_id=? LIMIT 1');$bp->execute([$tid]);$enabled=(int)($bp->fetchColumn()?:0)===1;if($enabled){$rq=$pdo->prepare('SELECT COUNT(*) FROM nivo_rules WHERE tenant_id=? AND active=1');$rq->execute([$tid]);$rules=(int)$rq->fetchColumn();$kq=$pdo->prepare("SELECT COUNT(*) FROM knowledge_sources WHERE tenant_id=? AND status='ready' AND approval_status='approved' AND content IS NOT NULL");$kq->execute([$tid]);$knowledge=(int)$kq->fetchColumn();if($rules===0&&$knowledge===0){$starter=[['Saludo','hola,buenas,buenos dias,buenas tardes,buenas noches','¡Hola! Soy NIVO. ¿En qué puedo ayudarte hoy?',10],['Qué es ZYNKO','que es zynko,qué es zynko,para que sirve zynko,para qué sirve zynko,plataforma zynko','ZYNKO es una plataforma SaaS omnicanal para centralizar conversaciones, atención, NIVO Web Chat, automatización, usuarios e integraciones desde un solo lugar.',20],['NIVO Web Chat','nivo web chat,web chat,chat de nivo','NIVO Web Chat es el canal web propio de ZYNKO. Permite atender visitantes desde sitios autorizados y llevar las conversaciones a la Bandeja omnicanal.',30],['NIVO IA','nivo ia,asistente nivo,inteligencia artificial','NIVO IA trabaja junto con NIVO Web Chat usando reglas y conocimiento aprobado. Si no tiene información suficiente o el visitante pide una persona, puede transferir la conversación a atención humana.',40],['Canales y Meta','whatsapp,messenger,instagram,canales,meta','ZYNKO puede administrar distintos canales. WhatsApp Business, Messenger e Instagram requieren la autorización oficial correspondiente de Meta antes de considerarse conectados.',50],['Integraciones','api,webhook,integraciones,integracion','ZYNKO permite conectar otros sistemas mediante API y webhooks seguros, según la configuración y permisos de la empresa.',60]];$tenantName='';try{$tn=$pdo->prepare('SELECT name FROM tenants WHERE id=? LIMIT 1');$tn->execute([$tid]);$tenantName=nivoNorm((string)($tn->fetchColumn()?:''));$tenantCompact=str_replace(' ','',$tenantName);if(in_array($tenantCompact,['esmultiservicios','esmultsiervicios'],true))$tenantName='es multiservicios';}catch(Throwable $ignore){}if($tenantName==='es multiservicios'){array_push($starter,['ES MULTISERVICIOS','que es es multiservicios,qué es es multiservicios,quien es es multiservicios,quién es es multiservicios,que hace es multiservicios,qué hace es multiservicios','ES MULTISERVICIOS desarrolla software, sitios web, integraciones y soluciones digitales para empresas. Es la empresa creadora de IZZY, CAMI y ZYNKO.',15],['IZZY','que es izzy,qué es izzy,para que sirve izzy,para qué sirve izzy,funciones de izzy','IZZY es la solución empresarial de ES MULTISERVICIOS para facturación, inventario, POS, restaurantes y gestión administrativa.',25],['CAMI','que es cami,qué es cami,para que sirve cami,para qué sirve cami','CAMI es una solución de ES MULTISERVICIOS orientada a clínicas y centros médicos. Su conocimiento detallado puede ampliarse desde las fuentes y base aprobadas del tenant.',35],['Familia ES MULTISERVICIOS','productos de es multiservicios,soluciones de es multiservicios,que sistemas tiene es multiservicios,qué sistemas tiene es multiservicios','ES MULTISERVICIOS reúne una familia de soluciones que incluye IZZY, CAMI y ZYNKO. NIVO puede usar en cualquier sitio autorizado del mismo tenant el conocimiento aprobado de toda esa familia.',18]);}$ins=$pdo->prepare('INSERT INTO nivo_rules(tenant_id,name,keywords,response,priority,active) VALUES(?,?,?,?,?,1)');foreach($starter as $r)$ins->execute([$tid,$r[0],$r[1],$r[2],$r[3]]);}}}catch(Throwable $e){}}
 function nivoAssignAvailableAgent(PDO $pdo, int $tenantId, int $conversationId): ?array
 {
@@ -422,7 +425,7 @@ function nivoFindAuthorizedInstallation(PDO $pdo, string $key, string $originHos
     if ($hasInstallationKey) {
         $query = $pdo->prepare(
             'SELECT i.* FROM webchat_installations i '
-            . 'JOIN webchat_widgets w ON w.id=i.widget_id '
+            . 'JOIN webchat_widgets w ON w.id=i.widget_id AND w.tenant_id=i.tenant_id '
             . 'WHERE i.installation_key=? AND i.enabled=1 AND w.enabled=1 '
             . 'LIMIT 1'
         );
@@ -435,7 +438,7 @@ function nivoFindAuthorizedInstallation(PDO $pdo, string $key, string $originHos
             $widgetQuery = $pdo->prepare(
                 'SELECT w.*,t.name company,t.logo_path FROM webchat_widgets w '
                 . 'JOIN tenants t ON t.id=w.tenant_id '
-                . 'WHERE w.id=? AND w.enabled=1 LIMIT 1'
+                . "WHERE w.id=? AND w.enabled=1 AND t.status NOT IN ('suspended','closed') LIMIT 1"
             );
             $widgetQuery->execute([(int) $installation['widget_id']]);
             $widget = $widgetQuery->fetch() ?: null;
@@ -447,16 +450,16 @@ function nivoFindAuthorizedInstallation(PDO $pdo, string $key, string $originHos
         $widgetQuery = $pdo->prepare(
             'SELECT w.*,t.name company,t.logo_path FROM webchat_widgets w '
             . 'JOIN tenants t ON t.id=w.tenant_id '
-            . 'WHERE w.public_key=? AND w.enabled=1 LIMIT 1'
+            . "WHERE w.public_key=? AND w.enabled=1 AND t.status NOT IN ('suspended','closed') LIMIT 1"
         );
         $widgetQuery->execute([$key]);
         $legacyWidget = $widgetQuery->fetch() ?: null;
 
         if ($legacyWidget) {
             $installations = $pdo->prepare(
-                'SELECT * FROM webchat_installations WHERE widget_id=? AND enabled=1 ORDER BY id'
+                'SELECT * FROM webchat_installations WHERE widget_id=? AND tenant_id=? AND enabled=1 ORDER BY id'
             );
-            $installations->execute([(int) $legacyWidget['id']]);
+            $installations->execute([(int)$legacyWidget['id'],(int)$legacyWidget['tenant_id']]);
 
             foreach ($installations->fetchAll() as $candidate) {
                 if (nivoDomainKey((string) $candidate['domain']) === nivoDomainKey($originHost)) {
@@ -490,6 +493,11 @@ if ($originHost === '') {
 }
 
 $isPreflight = ZynkoCors::isPreflight();
+$env=envc(zynkoEnvFile($root));
+if(($env['APP_ENV']??'production')==='production'&&!ZynkoTransport::isHttps($_SERVER,$env)){
+    if ($origin !== '') ZynkoCors::send($origin, ['POST','OPTIONS'], ['Content-Type','Accept']);
+    out(false,'Se requiere una conexión HTTPS.',[],403);
+}
 
 try {
     $pdo = db();
@@ -705,87 +713,33 @@ function nivoConversationMessages(PDO $pdo, int $tenantId, int $conversationId):
     return $query->fetchAll() ?: [];
 }
 
-function nivoRecoverVisitorConversation(PDO $pdo, int $tenantId, int $widgetId, array &$visitor): int
-{
-    $conversationId = (int) ($visitor['conversation_id'] ?? 0);
-
-    if ($conversationId > 0) {
-        $query = $pdo->prepare(
-            "SELECT c.id FROM conversations c "
-            . "JOIN channels ch ON ch.id=c.channel_id "
-            . "WHERE c.id=? AND c.tenant_id=? AND ch.tenant_id=? AND c.deleted_at IS NULL LIMIT 1"
-        );
-        $query->execute([$conversationId, $tenantId, $tenantId]);
-        if ($query->fetchColumn()) {
-            return $conversationId;
-        }
-    }
-
-    $contactId = (int) ($visitor['contact_id'] ?? 0);
-    if ($contactId <= 0) {
-        return 0;
-    }
-
-    $query = $pdo->prepare(
-        "SELECT c.id FROM conversations c "
-        . "JOIN webchat_widgets w ON w.channel_id=c.channel_id AND w.id=? AND w.tenant_id=c.tenant_id "
-        . "WHERE c.tenant_id=? AND c.contact_id=? AND c.deleted_at IS NULL "
-        . "AND c.status IN ('open','pending') "
-        . "ORDER BY COALESCE(c.last_message_at,c.created_at) DESC,c.id DESC LIMIT 1"
-    );
-    $query->execute([$widgetId, $tenantId, $contactId]);
-    $recoveredId = (int) ($query->fetchColumn() ?: 0);
-
-    if ($recoveredId > 0) {
-        $pdo->prepare(
-            'UPDATE webchat_visitors SET conversation_id=?,last_seen_at=NOW() WHERE id=? AND tenant_id=?'
-        )->execute([$recoveredId, (int) $visitor['id'], $tenantId]);
-        $visitor['conversation_id'] = $recoveredId;
-    }
-
-    return $recoveredId;
-}
-
-$visitor = (string) ($input['visitor_token'] ?? $_GET['visitor_token'] ?? '');
-$v = null;
-
-if ($visitor !== '') {
-    $query = $pdo->prepare('SELECT * FROM webchat_visitors WHERE visitor_token=? AND tenant_id=? AND widget_id=?');
-    $query->execute([$visitor, $tid, $wid]);
-    $v = $query->fetch();
-    if ($v) {
-        nivoRecoverVisitorConversation($pdo, $tid, $wid, $v);
-    }
-}
+$visitor = is_string($input['visitor_token'] ?? null) ? $input['visitor_token'] : '';
+$visitorOrigin = nivoDomainKey($originHost);
+$v = ZynkoVisitorTokens::find($pdo, $visitor, $tid, $wid);
+if ($v && $v['origin_domain'] && nivoDomainKey((string)$v['origin_domain']) !== $visitorOrigin) $v = null;
 
 if ($action === 'bootstrap') {
     if (!$v) {
-        $visitor = bin2hex(random_bytes(32));
-        $pdo->prepare(
-            'INSERT INTO webchat_visitors(tenant_id,widget_id,visitor_token,origin_domain) VALUES(?,?,?,?)'
-        )->execute([$tid, $wid, $visitor, $originHost]);
-        $v = [
-            'id' => (int) $pdo->lastInsertId(),
-            'visitor_token' => $visitor,
-            'conversation_id' => null,
-            'name' => null,
-            'email' => null
-        ];
-    } else {
-        $pdo->prepare('UPDATE webchat_visitors SET last_seen_at=NOW(),origin_domain=? WHERE id=?')
-            ->execute([$originHost, $v['id']]);
+        $visitor = ZynkoVisitorTokens::create($pdo, $tid, $wid, $visitorOrigin);
+        $v = ZynkoVisitorTokens::find($pdo, $visitor, $tid, $wid);
+    } elseif ($v['current_token'] && (!$v['token_rotated_at'] || strtotime($v['token_rotated_at'].' UTC') < time()-604800)) {
+        $visitor = ZynkoVisitorTokens::rotate($pdo, $v, true) ?? $visitor;
+        $v = ZynkoVisitorTokens::find($pdo, $visitor, $tid, $wid);
     }
+    if (!$v) out(false, 'Sesión del visitante inválida.', [], 401);
+    $pdo->prepare('UPDATE webchat_visitors SET last_seen_at=NOW(),origin_domain=? WHERE id=? AND tenant_id=?')
+        ->execute([$visitorOrigin, $v['id'], $tid]);
 
     $messages = [];
-    $cid = (int) ($v['conversation_id'] ?? 0);
+    $cid = ZynkoVisitorTokens::recoverConversation($pdo, $v, (int)$w['channel_id']);
 
     if ($cid) {
-        $conversationQuery = $pdo->prepare('SELECT status,archived_at,deleted_at,last_message_at FROM conversations WHERE id=? AND tenant_id=? LIMIT 1');
+        $conversationQuery = $pdo->prepare('SELECT status,archived_at,deleted_at,UNIX_TIMESTAMP(last_message_at) AS last_message_epoch FROM conversations WHERE id=? AND tenant_id=? LIMIT 1');
         $conversationQuery->execute([$cid, $tid]);
         $conversation = $conversationQuery->fetch();
 
         $closeMinutes = max(2, min(1440, (int) ($experience['inactivity_close_minutes'] ?? 30)));
-        $lastMessageAt = !empty($conversation['last_message_at']) ? strtotime((string) $conversation['last_message_at']) : 0;
+        $lastMessageAt = (int)($conversation['last_message_epoch']??0);
         $serverExpired = $conversation
             && in_array((string) ($conversation['status'] ?? ''), ['open','pending'], true)
             && $lastMessageAt > 0
@@ -843,27 +797,18 @@ if ($action === 'bootstrap') {
         }
     }
 
-    $env = envc(zynkoEnvFile($root));
-    $host = $env['WS_PUBLIC_HOST'] ?? ($_SERVER['HTTP_HOST'] ?? 'localhost');
-    $host = preg_replace('/:\d+$/', '', $host);
-    $scheme = strtolower(trim((string) ($env['WS_PUBLIC_SCHEME'] ?? '')));
-    if (!in_array($scheme, ['ws', 'wss'], true)) {
-        $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'wss' : 'ws';
+    $ws=ZynkoTransport::realtimeUrl($_SERVER,$env);
+    $ticket = null;
+    if ($v['current_token']) {
+        try {
+            $ticket = ZynkoRealtimeTicket::issue($env, [
+                'aud'=>'webchat','tenant_id'=>$tid,'visitor_id'=>(int)$v['id'],'widget_id'=>$wid,
+                'installation_id'=>(int)$installation['id'],'generation'=>(int)$v['token_generation']
+            ]);
+        } catch (RuntimeException $error) {
+            // HTTP reconciliation remains available when realtime signing is unavailable.
+        }
     }
-    $payload = [
-        'tenant_id' => $tid,
-        'visitor_id' => (int) $v['id'],
-        'conversation_id' => $cid,
-        'exp' => time() + 43200,
-        'aud' => 'webchat'
-    ];
-    $encoded = b64u(json_encode($payload));
-    $signature = preg_match('/^[a-f0-9]{64}$/i', $env['APP_KEY'] ?? '')
-        ? hash_hmac('sha256', $encoded, hex2bin($env['APP_KEY']), true)
-        : '';
-    $publicWs = trim((string) ($env['WS_PUBLIC_URL'] ?? ''));
-    $publicPort = (int) ($env['WS_PUBLIC_PORT'] ?? ($env['WS_PORT'] ?? 8080));
-    $ws = $publicWs !== '' ? rtrim($publicWs, '/') : (($scheme === 'wss') ? ('wss://' . $host . '/ws') : ('ws://' . $host . ':' . $publicPort));
     $aiEnabled = false;
 
     try {
@@ -876,7 +821,7 @@ if ($action === 'bootstrap') {
     // El Web Chat intenta recuperar el daemon si una sustitución manual/deploy dejó el proceso detenido.
     // Si el hosting bloquea exec/shell_exec o el daemon no arranca, no anunciamos WSS al navegador:
     // el widget entra en reconciliación HTTP sin inundar la consola con reconexiones fallidas.
-    $wsRuntimeReady = nivoEnsureWebSocketRuntime($root, $env);
+    $wsRuntimeReady = $ticket !== null && $ws !== null && nivoEnsureWebSocketRuntime($root, $env);
 
     $profileName = trim((string) ($v['name'] ?? ''));
     if (mb_strtolower($profileName, 'UTF-8') === 'visitante web') {
@@ -884,7 +829,7 @@ if ($action === 'bootstrap') {
     }
 
     out(true, 'NIVO Web Chat listo.', [
-        'visitor_token' => $visitor,
+        'visitor_token' => $v['current_token'] ? $visitor : null,
         'conversation_id' => $cid,
         'conversation_status' => $conversationStatus,
         'conversation_closed' => in_array($conversationStatus, ['resolved','closed'], true),
@@ -933,12 +878,12 @@ if ($action === 'bootstrap') {
         ],
         'messages' => $messages,
         'ws_url' => $wsRuntimeReady ? $ws : null,
-        'ws_token' => $wsRuntimeReady ? ($encoded . '.' . b64u($signature)) : null,
+        'ws_token' => $wsRuntimeReady ? $ticket : null,
         'realtime_mode' => $wsRuntimeReady ? 'websocket' : 'http_reconciliation'
     ]);
 }
 
-if (!$v) {
+if (!$v || (!$v['current_token'] && $action !== 'messages')) {
     out(false, 'Sesión del visitante inválida.', [], 401);
 }
 
@@ -1014,7 +959,10 @@ if ($action === 'close') {
         throw $error;
     }
 
+    $nextToken = ZynkoVisitorTokens::rotate($pdo, $v);
+
     out(true, 'Chat finalizado.', [
+        'visitor_token' => $nextToken,
         'conversation_id' => $cid,
         'conversation_status' => 'resolved',
         'message' => $closingMessage,
@@ -1029,25 +977,29 @@ if ($action === 'survey') {
     $nivoHelpful = array_key_exists('nivo_helpful',$input) ? ((int)$input['nivo_helpful']===1?1:0) : null;
     $comment = mb_substr(trim((string) ($input['comment'] ?? '')), 0, 1000);
     $q = $pdo->prepare('SELECT c.id FROM conversations c WHERE c.id=? AND c.tenant_id=? AND c.contact_id=? LIMIT 1');
+    if ($cid !== (int)$v['conversation_id']) out(false, 'No fue posible validar esta encuesta.', [], 403);
     $q->execute([$cid, $tid, (int) ($v['contact_id'] ?? 0)]);
     if (!$q->fetchColumn()) {
         out(false, 'No fue posible validar esta encuesta.', [], 403);
     }
     $pdo->prepare("INSERT INTO conversation_surveys(tenant_id,conversation_id,visitor_id,rating,resolved,nivo_helpful,comment,requested_at,responded_at) VALUES(?,?,?,?,?,?,?,NOW(),NOW()) ON DUPLICATE KEY UPDATE visitor_id=VALUES(visitor_id),rating=VALUES(rating),resolved=VALUES(resolved),nivo_helpful=VALUES(nivo_helpful),comment=VALUES(comment),responded_at=NOW()")
         ->execute([$tid, $cid, (int) $v['id'], $rating, $resolved, $nivoHelpful, $comment ?: null]);
-    $pdo->prepare('UPDATE webchat_visitors SET conversation_id=NULL,name=NULL,email=NULL,last_seen_at=NOW() WHERE id=? AND tenant_id=?')->execute([$v['id'],$tid]);
-    out(true, 'Gracias por tu opinión.', ['conversation_id'=>$cid,'rating'=>$rating,'profile_reset'=>true]);
+    $pdo->prepare('UPDATE webchat_visitors SET conversation_id=NULL,contact_id=NULL,name=NULL,email=NULL,last_seen_at=NOW() WHERE id=? AND tenant_id=?')->execute([$v['id'],$tid]);
+    $nextToken = ZynkoVisitorTokens::rotate($pdo, $v);
+    out(true, 'Gracias por tu opinión.', ['conversation_id'=>$cid,'rating'=>$rating,'profile_reset'=>true,'visitor_token'=>$nextToken]);
 }
 
 if ($action === 'survey_skip') {
     $cid = max(1, (int) ($input['conversation_id'] ?? 0));
     $q = $pdo->prepare('SELECT c.id FROM conversations c WHERE c.id=? AND c.tenant_id=? AND c.contact_id=? LIMIT 1');
+    if ($cid !== (int)$v['conversation_id']) out(false, 'No fue posible validar esta encuesta.', [], 403);
     $q->execute([$cid, $tid, (int) ($v['contact_id'] ?? 0)]);
     if (!$q->fetchColumn()) out(false, 'No fue posible validar esta encuesta.', [], 403);
     $pdo->prepare("INSERT INTO conversation_surveys(tenant_id,conversation_id,visitor_id,rating,resolved,nivo_helpful,comment,requested_at,responded_at) VALUES(?,?,?,NULL,NULL,NULL,NULL,NOW(),NOW()) ON DUPLICATE KEY UPDATE visitor_id=VALUES(visitor_id),rating=NULL,resolved=NULL,nivo_helpful=NULL,comment=NULL,responded_at=NOW()")
         ->execute([$tid,$cid,(int)$v['id']]);
-    $pdo->prepare('UPDATE webchat_visitors SET conversation_id=NULL,name=NULL,email=NULL,last_seen_at=NOW() WHERE id=? AND tenant_id=?')->execute([$v['id'],$tid]);
-    out(true,'Encuesta omitida.',['conversation_id'=>$cid,'profile_reset'=>true]);
+    $pdo->prepare('UPDATE webchat_visitors SET conversation_id=NULL,contact_id=NULL,name=NULL,email=NULL,last_seen_at=NOW() WHERE id=? AND tenant_id=?')->execute([$v['id'],$tid]);
+    $nextToken = ZynkoVisitorTokens::rotate($pdo, $v);
+    out(true,'Encuesta omitida.',['conversation_id'=>$cid,'profile_reset'=>true,'visitor_token'=>$nextToken]);
 }
 
 if ($action === 'new_chat') {
@@ -1063,8 +1015,9 @@ if ($action === 'new_chat') {
     // Una conversación nueva comienza con identidad limpia. La identidad se conserva
     // mientras el chat siga activo (incluyendo recargas), pero después del cierre/encuesta
     // no se reutiliza automáticamente el nombre o correo de la conversación anterior.
-    $pdo->prepare('UPDATE webchat_visitors SET conversation_id=NULL,name=NULL,email=NULL,last_seen_at=NOW() WHERE id=? AND tenant_id=?')->execute([$v['id'],$tid]);
-    out(true,'Nueva conversación lista.',['conversation_id'=>0,'profile_reset'=>true]);
+    $pdo->prepare('UPDATE webchat_visitors SET conversation_id=NULL,contact_id=NULL,name=NULL,email=NULL,last_seen_at=NOW() WHERE id=? AND tenant_id=?')->execute([$v['id'],$tid]);
+    $nextToken = ZynkoVisitorTokens::rotate($pdo, $v);
+    out(true,'Nueva conversación lista.',['conversation_id'=>0,'profile_reset'=>true,'visitor_token'=>$nextToken]);
 }
 
 if ($action === 'inactivity_nudge') {
@@ -1177,7 +1130,10 @@ if ($action === 'expire') {
 
     }
 
+    $nextToken = ZynkoVisitorTokens::rotate($pdo, $v);
+
     out(true, 'Sesión finalizada por inactividad.', [
+        'visitor_token' => $nextToken,
         'conversation_id' => $cid,
         'conversation_status' => 'closed',
         'message' => $closeMessage,
@@ -1213,9 +1169,8 @@ if ($action === 'send') {
         register_shutdown_function(static function () use($pdo,$lockName): void {
             try{$pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$lockName]);}catch(Throwable $ignore){}
         });
-        $visitor = $pdo->prepare('SELECT * FROM webchat_visitors WHERE id=? AND tenant_id=? AND widget_id=?');
-        $visitor->execute([$visitorId,$tid,$wid]);
-        $v=$visitor->fetch()?:$v;
+        $v=ZynkoVisitorTokens::find($pdo,$visitor,$tid,$wid);
+        if(!$v || !$v['current_token'] || (int)$v['id']!==$visitorId) out(false,'Sesión del visitante inválida.',[],401);
         $externalMessageId='webchat:'.hash('sha256',$wid.'|'.$visitorId.'|'.$clientMessageId);
         $receipt=$pdo->prepare("SELECT m.id,m.conversation_id,m.body,c.status,c.assigned_user_id
             FROM messages m JOIN conversations c ON c.tenant_id=m.tenant_id AND c.id=m.conversation_id
@@ -1242,6 +1197,8 @@ if ($action === 'send') {
             ]);
         }
     }
+
+    if ($v) ZynkoVisitorTokens::recoverConversation($pdo, $v, (int)$w['channel_id']);
 
     $rate = max(2, min(30, (int) ($experience['rate_limit_per_minute'] ?? 12)));
     if ($v) {
@@ -1730,7 +1687,7 @@ if ($action === 'send') {
 }
 
 if ($action === 'messages') {
-    $cid = (int) ($v['conversation_id'] ?? 0);
+    $cid = ZynkoVisitorTokens::recoverConversation($pdo, $v, (int)$w['channel_id']);
     $messages = [];
     $conversationStatus = $cid ? 'open' : 'new';
     $survey = null;
