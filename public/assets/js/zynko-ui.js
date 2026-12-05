@@ -26,12 +26,12 @@
   window.Swal=window.Swal||{};
   const dialogActionIcon=(label='',confirmed=true,kind='')=>{
     const t=String(label||'').toLowerCase();
-    if(!confirmed||/cancelar|cerrar ventana|volver|no,/.test(t))return 'fa-solid fa-xmark';
-    if(/eliminar|borrar/.test(t))return 'fa-solid fa-trash-can';
-    if(/revocar|desautorizar|cerrar sesi|salir/.test(t))return 'fa-solid fa-right-from-bracket';
-    if(/enviar|correo|enlace/.test(t))return 'fa-solid fa-paper-plane';
-    if(/guardar|actualizar/.test(t))return 'fa-solid fa-floppy-disk';
-    if(/crear|agregar|añadir/.test(t))return 'fa-solid fa-plus';
+    if(!confirmed||/cancelar|cerrar ventana|volver|no,|cancel|^close$|^back$/.test(t))return 'fa-solid fa-xmark';
+    if(/eliminar|borrar|delete/.test(t))return 'fa-solid fa-trash-can';
+    if(/revocar|desautorizar|cerrar sesi|salir|revoke|sign out/.test(t))return 'fa-solid fa-right-from-bracket';
+    if(/enviar|correo|enlace|^send\b/.test(t))return 'fa-solid fa-paper-plane';
+    if(/guardar|actualizar|^save\b|^update\b/.test(t))return 'fa-solid fa-floppy-disk';
+    if(/crear|agregar|añadir|^create\b|^add\b/.test(t))return 'fa-solid fa-plus';
     if(/aprobar|publicar|continuar|confirmar|sí/.test(t))return 'fa-solid fa-check';
     if(/entendido|aceptar/.test(t))return 'fa-solid fa-check';
     return kind==='warning'?'fa-solid fa-check':'fa-solid fa-check';
@@ -123,18 +123,32 @@
     const r=el.getBoundingClientRect();
     return r.width>0&&r.height>0;
   };
+  const zynkoVisibleControl=field=>{
+    if(field.matches('select.select2-hidden-accessible')){
+      if(field.matches(':disabled'))return null;
+      return field.nextElementSibling?.querySelector('.select2-selection')||null;
+    }
+    return field;
+  };
+  const pendingInvalid=new WeakSet();
+  document.addEventListener('invalid',event=>{
+    const field=event.target,form=field.form;
+    if(!form)return;
+    if(field.matches('select.select2-hidden-accessible'))event.preventDefault();
+    if(pendingInvalid.has(form))return;
+    pendingInvalid.add(form);
+    requestAnimationFrame(()=>{
+      pendingInvalid.delete(form);
+      window.ZynkoFocusFirst(form,{invalid:true,onlyIfIdle:false});
+    });
+  },true);
   window.ZynkoFocusFirst=(container=document,options={})=>{
     const root=typeof container==='string'?document.querySelector(container):container;
     if(!root)return null;
     const selector='input, textarea, select, [contenteditable="true"]';
-    const visibleControl=field=>{
-      if(field.matches('select.select2-hidden-accessible')){
-        if(field.matches(':disabled'))return null;
-        return field.nextElementSibling?.querySelector('.select2-selection')||null;
-      }
-      return field;
-    };
-    const first=[...root.querySelectorAll(selector)].map(visibleControl).find(zynkoFieldIsUsable);
+    const first=[...root.querySelectorAll(selector)]
+      .filter(field=>!options.invalid||field.matches(':invalid,[aria-invalid="true"],.is-invalid'))
+      .map(zynkoVisibleControl).find(zynkoFieldIsUsable);
     if(!first)return null;
     if(options.onlyIfIdle!==false){
       const active=document.activeElement;
@@ -241,7 +255,7 @@
   });
   document.addEventListener('submit',async e=>{
     const form=e.target;if(!(form instanceof HTMLFormElement)||!form.matches('[data-confirm]'))return;e.preventDefault();
-    const r=await Swal.fire({title:form.dataset.confirmTitle||'¿Confirmar?',text:form.dataset.confirm||'',icon:form.dataset.confirmIcon||'warning',showCancelButton:true,confirmButtonText:form.dataset.confirmOk||'Sí, continuar',confirmButtonIcon:form.dataset.confirmOkIcon||undefined,cancelButtonText:form.dataset.confirmCancel||'Cancelar',cancelButtonIcon:form.dataset.confirmCancelIcon||undefined,allowOutsideClick:false});
+    const r=await Swal.fire({title:form.dataset.confirmTitle||(document.documentElement.lang==='en'?'Confirm?':'¿Confirmar?'),text:form.dataset.confirm||'',icon:form.dataset.confirmIcon||'warning',showCancelButton:true,confirmButtonText:form.dataset.confirmOk||(document.documentElement.lang==='en'?'Yes, continue':'Sí, continuar'),confirmButtonIcon:form.dataset.confirmOkIcon||undefined,cancelButtonText:form.dataset.confirmCancel||(document.documentElement.lang==='en'?'Cancel':'Cancelar'),cancelButtonIcon:form.dataset.confirmCancelIcon||undefined,allowOutsideClick:false});
     if(r.isConfirmed)form.submit();
   });
 })();
@@ -266,6 +280,8 @@
 
 /* ZYNKO · RTE universal seguro: conserva el valor plano de backend para no romper lógica existente. */
 (()=>{
+ const english=document.documentElement.lang==='en';
+ const uiText=(es,en)=>english?en:es;
  const EXCLUDE='[hidden],.legal-html-source,[data-no-rte],.swal2-textarea,.select2-search__field,.select2-search textarea';
  const esc=s=>String(s??'').replace(/[&<>\"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[m]||m));
  const enhance=ta=>{
@@ -273,15 +289,21 @@
   if(ta.type==='hidden'||getComputedStyle(ta).display==='none')return;
   ta.dataset.zynkoRteReady='1';
   const shell=document.createElement('div');shell.className='zynko-rte-shell';
-  const toolbar=document.createElement('div');toolbar.className='zynko-rte-toolbar';toolbar.setAttribute('role','toolbar');toolbar.innerHTML='<select class="zynko-rte-format no-select2" aria-label="Formato"><option value="div">Párrafo</option><option value="h4">Título corto</option></select><span></span><button type="button" data-rte-cmd="bold" title="Negrita"><i class="fa-solid fa-bold"></i></button><button type="button" data-rte-cmd="italic" title="Cursiva"><i class="fa-solid fa-italic"></i></button><button type="button" data-rte-cmd="underline" title="Subrayado"><i class="fa-solid fa-underline"></i></button><span></span><button type="button" data-rte-cmd="insertUnorderedList" title="Lista"><i class="fa-solid fa-list-ul"></i></button><button type="button" data-rte-cmd="insertOrderedList" title="Lista numerada"><i class="fa-solid fa-list-ol"></i></button><button type="button" data-rte-link title="Agregar enlace"><i class="fa-solid fa-link"></i></button><span></span><button type="button" data-rte-align="left" title="Alinear izquierda"><i class="fa-solid fa-align-left"></i></button><button type="button" data-rte-align="center" title="Centrar"><i class="fa-solid fa-align-center"></i></button><button type="button" data-rte-align="justify" title="Justificar"><i class="fa-solid fa-align-justify"></i></button><button type="button" data-rte-cmd="removeFormat" title="Limpiar formato"><i class="fa-solid fa-eraser"></i></button>';
-  const more=document.createElement('button');more.type='button';more.className='zynko-rte-more';more.title='Más formato';more.setAttribute('aria-label','Más formato');more.setAttribute('aria-expanded','false');more.innerHTML='<i class="fa-solid fa-ellipsis"></i>';const extras=document.createElement('div');extras.className='zynko-rte-extra';toolbar.querySelectorAll('[data-rte-cmd]:not([data-rte-cmd="bold"]):not([data-rte-cmd="italic"]):not([data-rte-cmd="underline"]),[data-rte-link],[data-rte-align]').forEach(b=>{b.classList.add('zynko-rte-secondary')});toolbar.append(more,extras);toolbar.querySelectorAll('.zynko-rte-secondary').forEach(original=>{const item=document.createElement('button');item.type='button';item.className='rte-menu-item';item.innerHTML=original.innerHTML;const label=document.createElement('span');label.textContent=original.title||original.dataset.zynkoTooltip||original.dataset.rteCmd||original.dataset.rteAlign||'Enlace';item.append(label);item.addEventListener('mousedown',e=>e.preventDefault());item.addEventListener('click',()=>{toolbar.classList.remove('rte-extra-open');more.setAttribute('aria-expanded','false');original.click()});extras.append(item)});more.addEventListener('mousedown',e=>e.preventDefault());more.addEventListener('click',()=>{const on=toolbar.classList.toggle('rte-extra-open');more.setAttribute('aria-expanded',String(on));if(on){const r=more.getBoundingClientRect();const popupHeight=Math.min(extras.scrollHeight,320,innerHeight*.6);const roomBelow=innerHeight-r.bottom-8;const roomAbove=r.top-8;const above=roomBelow<popupHeight&&roomAbove>roomBelow;extras.style.maxHeight=Math.max(80,Math.min(popupHeight,above?roomAbove:roomBelow))+'px';extras.style.left=Math.max(8,Math.min(r.right-220,innerWidth-228))+'px';extras.style.top=(above?Math.max(8,r.top-extras.getBoundingClientRect().height-6):r.bottom+6)+'px';}});toolbar.addEventListener('mousedown',e=>{if(e.target.closest('button'))e.preventDefault()});toolbar.addEventListener('click',e=>{if(e.target.closest('.zynko-rte-secondary')){toolbar.classList.remove('rte-extra-open');more.setAttribute('aria-expanded','false')}});
-  const editor=document.createElement('div');editor.className='zynko-rte-editor';editor.contentEditable='true';editor.spellcheck=true;editor.setAttribute('role','textbox');editor.setAttribute('aria-multiline','true');editor.dataset.placeholder=ta.placeholder||'Escribe aquí…';
-  const status=document.createElement('div');status.className='zynko-rte-status';status.innerHTML='<span><i class="fa-solid fa-pen-nib"></i> Editor de texto enriquecido</span><span class="zynko-rte-count">0 caracteres</span>';
+  const toolbar=document.createElement('div');toolbar.className='zynko-rte-toolbar';toolbar.setAttribute('role','toolbar');toolbar.innerHTML=`<select class="zynko-rte-format no-select2" aria-label="${uiText('Formato','Format')}"><option value="div">${uiText('Párrafo','Paragraph')}</option><option value="h4">${uiText('Título corto','Short heading')}</option></select><span></span><button type="button" data-rte-cmd="bold" title="${uiText('Negrita','Bold')}"><i class="fa-solid fa-bold"></i></button><button type="button" data-rte-cmd="italic" title="${uiText('Cursiva','Italic')}"><i class="fa-solid fa-italic"></i></button><button type="button" data-rte-cmd="underline" title="${uiText('Subrayado','Underline')}"><i class="fa-solid fa-underline"></i></button><span></span><button type="button" data-rte-cmd="insertUnorderedList" title="${uiText('Lista','Bulleted list')}"><i class="fa-solid fa-list-ul"></i></button><button type="button" data-rte-cmd="insertOrderedList" title="${uiText('Lista numerada','Numbered list')}"><i class="fa-solid fa-list-ol"></i></button><button type="button" data-rte-link title="${uiText('Agregar enlace','Add link')}"><i class="fa-solid fa-link"></i></button><span></span><button type="button" data-rte-align="left" title="${uiText('Alinear izquierda','Align left')}"><i class="fa-solid fa-align-left"></i></button><button type="button" data-rte-align="center" title="${uiText('Centrar','Center')}"><i class="fa-solid fa-align-center"></i></button><button type="button" data-rte-align="justify" title="${uiText('Justificar','Justify')}"><i class="fa-solid fa-align-justify"></i></button><button type="button" data-rte-cmd="removeFormat" title="${uiText('Limpiar formato','Clear formatting')}"><i class="fa-solid fa-eraser"></i></button>`;
+  const more=document.createElement('button');more.type='button';more.className='zynko-rte-more';more.title=uiText('Más formato','More formatting');more.setAttribute('aria-label',more.title);more.setAttribute('aria-expanded','false');more.innerHTML='<i class="fa-solid fa-ellipsis"></i>';const extras=document.createElement('div');extras.className='zynko-rte-extra';toolbar.querySelectorAll('[data-rte-cmd]:not([data-rte-cmd="bold"]):not([data-rte-cmd="italic"]):not([data-rte-cmd="underline"]),[data-rte-link],[data-rte-align]').forEach(b=>{b.classList.add('zynko-rte-secondary')});toolbar.append(more,extras);toolbar.querySelectorAll('.zynko-rte-secondary').forEach(original=>{const item=document.createElement('button');item.type='button';item.className='rte-menu-item';item.innerHTML=original.innerHTML;const label=document.createElement('span');label.textContent=original.title||original.dataset.zynkoTooltip||original.dataset.rteCmd||original.dataset.rteAlign||uiText('Enlace','Link');item.append(label);item.addEventListener('mousedown',e=>e.preventDefault());item.addEventListener('click',()=>{toolbar.classList.remove('rte-extra-open');more.setAttribute('aria-expanded','false');original.click()});extras.append(item)});more.addEventListener('mousedown',e=>e.preventDefault());more.addEventListener('click',()=>{const on=toolbar.classList.toggle('rte-extra-open');more.setAttribute('aria-expanded',String(on));if(on){const r=more.getBoundingClientRect();const popupHeight=Math.min(extras.scrollHeight,320,innerHeight*.6);const roomBelow=innerHeight-r.bottom-8;const roomAbove=r.top-8;const above=roomBelow<popupHeight&&roomAbove>roomBelow;extras.style.maxHeight=Math.max(80,Math.min(popupHeight,above?roomAbove:roomBelow))+'px';extras.style.left=Math.max(8,Math.min(r.right-220,innerWidth-228))+'px';extras.style.top=(above?Math.max(8,r.top-extras.getBoundingClientRect().height-6):r.bottom+6)+'px';}});toolbar.addEventListener('mousedown',e=>{if(e.target.closest('button'))e.preventDefault()});toolbar.addEventListener('click',e=>{if(e.target.closest('.zynko-rte-secondary')){toolbar.classList.remove('rte-extra-open');more.setAttribute('aria-expanded','false')}});
+  const editor=document.createElement('div');editor.className='zynko-rte-editor';editor.contentEditable='true';editor.spellcheck=true;editor.setAttribute('role','textbox');editor.setAttribute('aria-multiline','true');editor.dataset.placeholder=ta.placeholder||uiText('Escribe aquí…','Write here…');
+  const status=document.createElement('div');status.className='zynko-rte-status';status.innerHTML=`<span><i class="fa-solid fa-pen-nib"></i> ${uiText('Editor de texto enriquecido','Rich text editor')}</span><span class="zynko-rte-count"></span>`;
   ta.parentNode.insertBefore(shell,ta);shell.append(toolbar,editor,status,ta);ta.classList.add('zynko-rte-native');
   const render=()=>{editor.innerHTML='';const lines=String(ta.value||'').split(/\r?\n/);lines.forEach((line,i)=>{const d=document.createElement('div');if(!line&&i===lines.length-1)d.innerHTML='<br>';else d.textContent=line;editor.appendChild(d)});updateCount()};
-  const updateCount=()=>{const c=shell.querySelector('.zynko-rte-count');if(c)c.textContent=new Intl.NumberFormat('es-HN').format((ta.value||'').length)+' caracteres'};
+  const count=shell.querySelector('.zynko-rte-count');
+  const formatter=new Intl.NumberFormat(english?'en-US':'es-HN');
+  const updateCount=()=>{
+    const length=ta.value.length;
+    const label=length===1?uiText('carácter','character'):uiText('caracteres','characters');
+    count.textContent=formatter.format(length)+' '+label;
+  };
   const sync=()=>{let val=(editor.innerText||'').replace(/\u00a0/g,' ');if(!val.trim()&&!editor.querySelector('img,video,iframe'))val='';const max=parseInt(ta.getAttribute('maxlength')||'0',10);if(max>0&&val.length>max){val=val.slice(0,max);ta.value=val;render();return}ta.value=val;ta.dispatchEvent(new Event('input',{bubbles:true}));updateCount()};
-  editor.addEventListener('input',sync);toolbar.querySelectorAll('[data-rte-cmd]').forEach(b=>b.addEventListener('click',()=>{editor.focus();document.execCommand(b.dataset.rteCmd,false,null);sync()}));toolbar.querySelectorAll('[data-rte-align]').forEach(b=>b.addEventListener('click',()=>{editor.focus();document.execCommand({left:'justifyLeft',center:'justifyCenter',justify:'justifyFull'}[b.dataset.rteAlign]||'justifyLeft',false,null);sync()}));toolbar.querySelector('.zynko-rte-format')?.addEventListener('change',e=>{editor.focus();document.execCommand('formatBlock',false,e.target.value==='h4'?'H4':'DIV');sync()});toolbar.querySelector('[data-rte-link]')?.addEventListener('click',async()=>{const r=await Swal.fire({title:'Agregar enlace',input:'url',inputPlaceholder:'https://ejemplo.com',showCancelButton:true,confirmButtonText:'Agregar',cancelButtonText:'Cancelar',allowOutsideClick:false});if(r.isConfirmed&&r.value){editor.focus();document.execCommand('createLink',false,r.value);sync()}});
+  editor.addEventListener('input',sync);toolbar.querySelectorAll('[data-rte-cmd]').forEach(b=>b.addEventListener('click',()=>{editor.focus();document.execCommand(b.dataset.rteCmd,false,null);sync()}));toolbar.querySelectorAll('[data-rte-align]').forEach(b=>b.addEventListener('click',()=>{editor.focus();document.execCommand({left:'justifyLeft',center:'justifyCenter',justify:'justifyFull'}[b.dataset.rteAlign]||'justifyLeft',false,null);sync()}));toolbar.querySelector('.zynko-rte-format')?.addEventListener('change',e=>{editor.focus();document.execCommand('formatBlock',false,e.target.value==='h4'?'H4':'DIV');sync()});toolbar.querySelector('[data-rte-link]')?.addEventListener('click',async()=>{const r=await Swal.fire({title:uiText('Agregar enlace','Add link'),input:'url',inputPlaceholder:uiText('https://ejemplo.com','https://example.com'),showCancelButton:true,confirmButtonText:uiText('Agregar','Add'),cancelButtonText:uiText('Cancelar','Cancel'),allowOutsideClick:false});if(r.isConfirmed&&r.value){editor.focus();document.execCommand('createLink',false,r.value);sync()}});
   ta.addEventListener('invalid',()=>{setTimeout(()=>editor.focus(),0)});ta.form?.addEventListener('submit',sync,true);render();
  };
  const scan=root=>root.querySelectorAll?.('textarea:not(.legal-html-source):not([hidden]):not([data-no-rte])').forEach(enhance);

@@ -17,13 +17,15 @@ function zynkoHandleIncidentPost(): void
         exit('No autorizado.');
     }
     $id=0;
+    $action=(string)($_POST['action']??'');
+    $retry=[];
     try{
         assertAuthCsrf();
         $tenant=(int)$_SESSION['user']['tenant_id'];
         $db=appDb();
         $center=new IncidentCenter($db,$tenant,zynkoSecurityTimezone($db,$tenant));
         $actor=(int)$_SESSION['user']['id'];
-        switch($_POST['action']??''){
+        switch($action){
             case 'incident_save':$id=$center->save($_POST,$actor);break;
             case 'incident_service_save':$center->saveService($_POST);break;
             case 'incident_link':
@@ -34,9 +36,14 @@ function zynkoHandleIncidentPost(): void
         }
         $_SESSION['zynko_incident_notice']='Cambios registrados.';
     }catch(Throwable $error){
+        if($action==='incident_save'){
+            $id=max(0,(int)($_POST['incident_id']??0));
+            $retry=$id?['edit'=>1]:['new'=>1];
+        }elseif($action==='incident_service_save')$retry=['service_edit'=>1];
         $_SESSION['zynko_incident_notice']=$error instanceof RuntimeException&&!$error instanceof PDOException?$error->getMessage():'No se pudieron guardar los cambios.';
         if($error instanceof PDOException)error_log('ZYNKO: error al guardar una incidencia.');
     }
-    header('Location: ?page=incidents'.($id>0?'&id='.$id:''));
+    $target=['page'=>'incidents','monitor_tab'=>'incidents']+($id>0?['id'=>$id]:[])+$retry;
+    header('Location: ?'.http_build_query($target),true,303);
     exit;
 }

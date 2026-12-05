@@ -18,11 +18,28 @@ try {
     if ($tenantId <= 0) throw new RuntimeException('No existe empresa principal para monitoreo.');
     require_once $root . '/app/Services/ServiceMonitor.php';
     $result = (new ZynkoServiceMonitor($pdo, $root, $env, $tenantId))->run(true, true);
+    $infrastructureOk=true;
+    try{
+        require_once $root.'/app/Services/InfrastructureMonitor.php';
+        $infrastructure=new ZynkoInfrastructureMonitor($pdo,$env,$tenantId,$root);
+        $infrastructure->runDue(true);
+    }catch(Throwable $error){
+        $infrastructureOk=false;
+        error_log('ZYNKO infrastructure monitor: '.get_class($error));
+    }
+    if($infrastructureOk&&file_put_contents($root.'/storage/service-monitor.heartbeat',gmdate('c').PHP_EOL,LOCK_EX)===false){
+        error_log('ZYNKO: no se pudo registrar el heartbeat del monitor.');
+    }
     try { require_once $root.'/app/Support/ChannelSchema.php'; require_once $root.'/app/Services/ChannelProviderGateway.php'; ChannelSchema::ensure($pdo); (new ChannelProviderGateway($pdo,$root))->processQueue(5); } catch (Throwable $e) { error_log('ZYNKO channel queue monitor: '.get_class($e)); }
     try {require_once $root.'/app/Services/ChannelMetrics.php';require_once $root.'/app/Services/ChannelXOAuth.php';ChannelMetrics::markExpired($pdo);(new ChannelXOAuth($pdo,$root))->poll(3);} catch (Throwable $e) {error_log('ZYNKO channel authorization monitor: '.get_class($e));}
+    if($infrastructureOk){
+        try{$infrastructure->deliverPending();}
+        catch(Throwable $error){error_log('ZYNKO infrastructure mail: '.get_class($error));}
+    }
+    if(!$infrastructureOk){fwrite(STDERR,'ZYNKO_MONITOR_ERROR InfrastructureMonitor'.PHP_EOL);exit(1);}
     echo 'ZYNKO_MONITOR_OK ' . json_encode($result['counts'], JSON_UNESCAPED_UNICODE) . ' ' . $result['checked_at'] . PHP_EOL;
     exit(0);
 } catch (Throwable $e) {
-    fwrite(STDERR, 'ZYNKO_MONITOR_ERROR ' . $e->getMessage() . PHP_EOL);
+    fwrite(STDERR, 'ZYNKO_MONITOR_ERROR ' . get_class($e) . PHP_EOL);
     exit(1);
 }

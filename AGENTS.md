@@ -9,9 +9,13 @@
 
 ## Base de datos
 
-- Centralizar actualizaciones en database/upgrade-omnichannel.sql. El instalador debe dejar disponible el mismo conjunto de estructuras.
-- Conservar actualizaciones anteriores y asegurar reejecución segura con datos y configuraciones existentes. No borrar datos ni estructuras sin autorización.
-- Probar el SQL oficial en una base aislada antes de preparar paquetes. Documentar cualquier eliminación de archivos.
+- Mantener database/schema.sql como esquema completo de instalación nueva, con tablas, columnas, índices, restricciones y relaciones definitivas.
+- Centralizar en database/upgrade-omnichannel.sql los cambios necesarios para actualizar instalaciones existentes. Conservar las actualizaciones anteriores, la compatibilidad y la reejecución segura con datos y configuraciones existentes. Evitar duplicaciones innecesarias y migraciones independientes.
+- Excluir empresas, usuarios, conversaciones, mensajes, monitores, incidencias, flujos, credenciales y cualquier dato sintético de ambos scripts SQL. Incluir únicamente los datos iniciales oficiales indispensables.
+- Validar en bases aisladas la instalación nueva, la actualización de una base anterior, la reejecución del SQL oficial y la preservación de datos existentes. Documentar cualquier eliminación de archivos.
+- Identificar los registros sintéticos mediante evidencia de origen. Respaldarlos de forma privada y verificar el respaldo y las dependencias antes de eliminarlos definitivamente. Preservar ES MULTISERVICIOS, su propietario, los datos reales y los registros de origen ambiguo.
+- Ejecutar escrituras de prueba en una base aislada. Si Laragon real es indispensable, reutilizar una sola empresa y una sola cuenta de prueba. Registrar sus identificadores y la ruta de limpieza antes de comenzar para retirar las filas temporales y sus dependencias incluso después de errores o interrupciones.
+- Verificar al finalizar que Empresas y Usuarios estén libres de registros sintéticos confirmados. Aplicar estas reglas en el proyecto local de ZYNKO. La entrega local no incluye ZIP, commit, push ni despliegue.
 
 ## Diseño
 
@@ -19,6 +23,8 @@
 - Usar Input Group con segmentos reales, campo de 42–44 px y padding de 12 px. Separar iconos de texto, mantener etiquetas visibles y marcar campos requeridos con asterisco rojo.
 - Usar Select2 con búsqueda habilitada y dropdownParent del modal cuando aplique. Validar ancho, foco, scroll, teclado, búsqueda y estados.
 - Usar botones sólidos con icono y texto, colores semánticos y estados de foco, carga y deshabilitado. Evitar botones blancos y acciones decorativas. Agrupar operaciones relacionadas bajo Acciones.
+- Reutilizar el switch corporativo para activar y desactivar configuraciones. Mantener el texto junto al control y comprobar su foco, estado persistido y comportamiento responsive.
+- Ajustar las acciones administrativas al ancho de su contenido. Reservar el ancho completo para diseños aprobados o necesidades específicas en móvil. Mantener fondos sólidos e iconografía semántica. Probar el ancho calculado de las acciones y evitar que clases de formulario o de cuadrícula estiren sus botones.
 - Usar los componentes ZYNKO de notificación y confirmación. Preservar traducciones, accesibilidad y diseño responsive.
 
 - Definir dimensiones iniciales por tipo de modal y adaptarlas al viewport. Mantenerlas al abrir listas, mostrar validaciones o avanzar pasos. Los formularios breves deben caber en escritorio.
@@ -26,11 +32,13 @@
 - Mantener buscador, paginación y acciones principales visibles cuando se desplace un listado largo. Evitar iconos nativos duplicados sin desactivar autocompletado ni gestores de contraseñas.
 
 - Reutilizar las clases, marcado e interacción del menú Acciones de Usuarios. Las opciones deben tener título y subtítulo útiles e iconos con color y fondo suave. Reservar los botones sólidos para acciones directas o de confirmación.
-- Al abrir un modal o avanzar de etapa, enfocar el primer campo visible, habilitado y editable. En un Select2 enfocar el control visible sin abrirlo. En ausencia de campos, usar un cierre o un punto de foco seguro. Mantener aislada la capa inferior y devolver el foco al cerrar la superior.
+- Al abrir un modal o avanzar de etapa, enfocar el primer campo visible, habilitado y editable. En un Select2 enfocar el control visible sin abrirlo. En ausencia de campos, usar un cierre o un punto de foco seguro. Mantener aislada la capa inferior y devolver el foco al cerrar la superior. Usar el controlador central de foco, sin desplazar la página ni abrir desplegables. Ante una validación fallida, enfocar el primer campo inválido, incluido el control visible de Select2.
+- Mantener el desplazamiento natural de la página en todas las pestañas de Incidencias y monitoreo. Paginar listados extensos y conservar el scroll interno de los modales. Mantener el layout operativo propio de la Bandeja.
 - Mantener la paginación visible fuera del área desplazable de los modales con listados paginados. Evitar añadir páginas a listados que no las requieren.
 - Antes de modificar un componente compartido, identificar los módulos que lo usan y verificar en un navegador real los recorridos afectados. Conservar sus dimensiones al abrir menús o mostrar errores.
 
 - Usar iconos semánticos en todos los submenús, la navegación lateral y el menú de usuario. Verificar contraste y nitidez en claro y oscuro, incluido el estado activo.
+- Abrir los submenús laterales desde el primer movimiento del cursor sobre la opción, con la barra expandida o colapsada. Conservar el recorrido hacia el submenú, el cierre al salir, la apertura por pulsación táctil y la navegación por teclado con Escape. Aplicar el mismo componente a los módulos nuevos.
 - Compartir el idioma efectivo entre el portal público y el administrador. Aplicar en orden la selección manual, el perfil, la preferencia del visitante, el navegador compatible y español.
 
 - Conservar tarjetas de sesión alineadas arriba con altura natural. Mantener fija la paginación de sesiones e independientes los indicadores, buscador y pie. Preservar dimensiones, búsqueda, página válida y foco al confirmar o cancelar acciones sensibles.
@@ -41,5 +49,31 @@
 
 - Limitar el cambio al alcance aprobado, identificar causas raíz y comprobar permisos, CSRF y aislamiento multiempresa.
 - Revisar el diff y las eliminaciones. Validar funcionalidad y diseño en navegador, incluyendo móvil, tableta y escritorio. Documentar evidencia, límites y pruebas pendientes.
-- Conservar el punto de recuperación, la base estable y un registro de continuidad. Guardar ZIP versionados en C:/Users/CLINICARE/Documents/Codex/ZYNKO, sin carpetas por fecha, y entregar su ruta completa.
+- Conservar el punto de recuperación, la base estable y el registro de continuidad existente. Trabajar y entregar directamente sobre el proyecto. No generar ZIP, archivos para descargar, paquetes de evidencias ni copias redundantes. Entregar un informe breve de cambios, pruebas y resultados comprobados.
+- Ejecutar las pruebas de escritura en una base aislada y reutilizar una única empresa de prueba con el mínimo de cuentas. Para validar Laragon, registrar los IDs de los datos de prueba, verificar dependencias y respaldo privado antes de eliminarlos y mantener una ruta de limpieza tras interrupciones. Conservar los registros ambiguos y las restricciones de integridad.
 
+
+### Correcciones de nitidez
+
+- En una corrección visual sin rediseño, conservar posición, anchura, altura, espaciado, bordes, radios, paleta, iconos, botones, estructura, responsive y comportamiento de los componentes aprobados. Capturar antes y después en navegador y comprobar geometría, duplicaciones e interacción.
+- Corregir sombras de texto, pesos heredados, contraste y estilos en conflicto únicamente en los componentes afectados. Comprobar si existe una inicialización duplicada antes de modificar Select2. Conservar el peso y tratamiento de los componentes sanos.
+
+## Instalación y operación
+
+- Mantener los diagnósticos y la guía de instalación dentro de Salud del sistema. Usar comprobaciones reales para la web, CLI, Composer, esquema, dependencias, reloj y servicios. Distinguir requisitos obligatorios, opcionales y externos. Informar causa, efecto y resolución sin revelar credenciales.
+- Proteger diagnósticos y operaciones técnicas con autorización de plataforma, CSRF y auditoría. No aceptar comandos arbitrarios o destinos de monitoreo libres desde el navegador.
+- Usar PHP CLI para WebSocket. Verificar PID, propietario y ruta del servicio antes de finalizar procesos. Confirmar la identidad de ZYNKO mediante el handshake del protocolo y distinguir el estado interno de la salud del proxy público.
+- Ejecutar el preflight obligatorio en un candidato separado antes de activar una versión. Preservar los manejadores PHP de cPanel, VirtualHosts, configuración privada y claves. Mantener respaldo verificable y ruta de reversión. No automatizar cambios globales del servidor.
+- Mantener la recepción, persistencia e idempotencia de webhooks independientes de WebSocket. Validar el refresco alternativo de la Bandeja.
+- Acotar los monitoreos a destinos autorizados, métricas tipadas y tiempos definidos. Validar firmas, vigencia y aislamiento de agentes. Deduplicar incidencias y alertas por transición. Mantener un supervisor y un canal de alerta independientes para detectar la caída total de WEB01.
+
+- Integrar la administración de monitoreo en la navegación de Incidencias. Una lista externa vacía debe permitir abrir el formulario y configurar hosts autorizados. Conservar el registro manual en su pestaña y comprobar acceso con el administrador de plataforma sin plan comercial.
+- Separar autorización de destinos, sondeo y entrega de alertas. Volver a validar el host antes de conectar, fijar la IP aprobada, conservar TLS y evitar redirecciones. Registrar entrega aceptada, rechazada o incierta según el resultado real.
+- Comprobar persistencia de mensajes y avisos en funcionamiento degradado. Los navegadores reconocidos se vinculan mediante un secreto aleatorio separado de Recordarme. El reconocimiento no altera la exigencia del 2FA.
+
+## Criterios del cierre r12 y del diseñador NIVO
+
+- Mantener un solo catálogo ES/EN para los textos compartidos. Traducir etiquetas, acciones y mensajes técnicos en su punto de uso. Conservar valores de filtros, códigos de opciones, nombres de clientes y contenido generado por empresas.
+- Una acción pausada por reautenticación debe permanecer en memoria, presentar el diálogo oficial y reanudarse una sola vez si el servidor confirma la identidad. Validar protección CSRF, rol y empresa antes de cambiar datos. Los supervisores conservan la gestión de sus departamentos sin asumir administración de cuentas.
+- Acotar la resolución DNS del Centro de monitoreo igual que las conexiones. Validar las direcciones antes de iniciar la conexión y preservar el pin de IP. Los agentes deben omitir o identificar las métricas a las que su cuenta no tiene acceso.
+- Conservar r12 y el punto de recuperación antes de incorporar r13. El Flow Builder debe usar el motor NIVO y las integraciones autorizadas existentes. Mantener borradores separados de versiones publicadas, ejecución persistente por conversación, deduplicación de eventos y simulaciones aisladas de los canales y sistemas externos.

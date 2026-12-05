@@ -1,0 +1,261 @@
+#nivo-flow-builder { margin:0 0 16px; padding:clamp(12px,1.6vw,22px); }
+#nivo-flow-builder > .panel-head { padding:0 0 14px; border:0; min-height:0; }
+#nivo-flow-builder > .panel-head h2 { margin:0 0 4px; font-size:1.2rem; }
+#nivo-flow-builder [data-flow-status] { margin:0 0 10px; }
+#nivo-flow-builder [data-flow-status]:empty { display:none; }
+.nivo-flow-empty {
+  display:grid; justify-items:center; align-content:center; gap:10px;
+  text-align:center; min-height:270px; padding:24px 14px;
+  border:1px solid var(--line); border-radius:14px;
+  background:color-mix(in srgb,var(--accent) 8%,var(--surface));
+}
+.nivo-flow-empty h3 { margin:5px 0 0; font-size:clamp(1.1rem,2vw,1.5rem); }
+.nivo-flow-empty p { margin:0 0 7px; color:var(--muted); }
+.nivo-flow-empty > .premium-card-head-icon { width:62px; height:62px; font-size:25px; }
+#nivo-flow-builder .nivo-flow-top { align-items:center; }
+#nivo-flow-builder .nivo-flow-top .field { flex:1 1 200px; margin:0; }
+.nivo-flow-actions { display:flex; flex-wrap:wrap; gap:7px; }
+#nivo-flow-builder .nivo-flow-tabs {
+  display:flex; gap:4px; overflow-x:auto; border-bottom:1px solid var(--line);
+  margin:8px 0 10px; padding:0;
+}
+.nivo-flow-tabs button {
+  flex:0 0 auto; min-height:42px; padding:6px 12px; color:var(--text);
+  background:transparent; border:0; border-bottom:3px solid transparent;
+  border-radius:9px 9px 0 0; font:inherit; font-weight:600; cursor:pointer;
+}
+.nivo-flow-tabs [aria-selected=true] { background:color-mix(in srgb,var(--accent) 13%,var(--surface)); border-bottom-color:var(--accent); }
+#nivo-flow-builder .nivo-flow-library { margin:0; padding:0; border:0; min-width:0; flex:1; }
+.nivo-flow-library summary { padding:7px 12px; }
+#nivo-flow-builder .nivo-flow-board-wrap { height:var(--nivo-work-height); }
+#nivo-flow-builder .nivo-flow-node { background:var(--surface); }
+.nivo-flow-card { margin:0 0 10px; min-width:0; padding:12px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+.nivo-flow-card :is(h3,p,ul) { margin:0; }
+.nivo-flow-card h3 { margin:0 0 7px; font-size:1rem; }
+.nivo-flow-card p { color:var(--muted); }
+.nivo-flow-card legend { font-weight:700; padding:0 4px; }
+.nivo-flow-card li + li { margin-top:6px; }
+.nivo-flow-card fieldset { min-width:0; }
+#nivo-flow-builder [data-flow-channels] label { display:flex; align-items:center; gap:7px; border:1px solid var(--line); padding:8px 10px; border-radius:9px; }
+#nivo-flow-builder [data-flow-channels] input { width:17px; height:17px; margin:0; }
+#nivo-flow-builder .zynko-rte-editor { min-height:100px; }
+#nivo-flow-builder .zynko-rte-shell { position:relative; }
+#nivo-flow-builder [data-flow-properties] textarea { width:100%; resize:vertical; }
+#zynkoSectionNavigator[data-zynko-fold=nivo-explore] .zynko-fold-content[hidden] { display:none!important; }
+
+
+#nivo-flow-builder > .panel-head {
+  min-height:0!important;
+  margin:0 0 12px!important;
+  padding:0!important;
+  border:none!important;
+  box-shadow:none!important;
+  background:transparent!important;
+}
+main:has(#nivo-flow-builder:not([hidden])) [data-zynko-fold]:is([data-zynko-fold=nivo-explore],[data-zynko-fold=nivo-kpis],[data-zynko-fold=nivo-flow]).zynko-fold-closed {
+  padding:0!important;
+  margin-block:0 12px!important;
+}
+main:has(#nivo-flow-builder:not([hidden])) :is([data-zynko-fold=nivo-explore],[data-zynko-fold=nivo-kpis],[data-zynko-fold=nivo-flow]).zynko-fold-closed > .panel-head {
+  margin:0!important;
+  padding:8px 13px!important;
+  min-height:55px!important;
+  border:0!important;
+  box-shadow:none!important;
+  background:transparent!important;
+}
+main:has(#nivo-flow-builder:not([hidden])) :is([data-zynko-fold=nivo-explore],[data-zynko-fold=nivo-kpis],[data-zynko-fold=nivo-flow]).zynko-fold-closed > .panel-head small { display:none; }
+
+#zynkoSectionNavigator[data-section-page=chatbot] .nivo-section-picker { max-width:500px; padding-block:10px 0; }
+.nivo-section-choice { display:inline-flex; gap:9px; align-items:center; }
+.nivo-section-choice i { color:var(--nivo-section-color,#256391); }
+.nivo-section-choice[data-tone=teal] { --nivo-section-color:#087667; }
+.nivo-section-choice[data-tone=amber] { --nivo-section-color:#94500d; }
+.nivo-section-choice[data-tone=purple] { --nivo-section-color:#6a48a2; }
+.nivo-section-choice[data-tone=sky] { --nivo-section-color:#127285; }
+.theme-dark .nivo-section-choice { --nivo-section-color:#86c9fd; }
+.theme-dark .nivo-section-choice[data-tone=teal] { --nivo-section-color:#70ddc5; }
+.theme-dark .nivo-section-choice[data-tone=amber] { --nivo-section-color:#f6c276; }
+.theme-dark .nivo-section-choice[data-tone=purple] { --nivo-section-color:#d5b1ff; }
+.theme-dark .nivo-section-choice[data-tone=sky] { --nivo-section-color:#93e2ef; }
+.select2-results__option--highlighted .nivo-section-choice i { color:#cff9f1; }
+#nivo-flow-builder .nivo-flow-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+#nivo-flow-builder .nivo-flow-tool-mode { min-height:36px; padding:6px 9px; width:auto; margin:0; font-weight:700; }
+#nivo-flow-builder .nivo-flow-tool-mode[aria-pressed=false] { background:#1e4665!important; }
+#nivo-flow-builder [data-flow-tools] { flex:1; display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+#nivo-flow-builder [data-flow-tools] button { min-height:36px; padding:6px 9px; width:auto; }
+
+#nivo-flow-builder [data-flow-canvas-status] { margin:0 0 6px; color:var(--muted); }
+#nivo-flow-builder .nivo-flow-designer { grid-template-columns:minmax(125px,16%) minmax(0,1fr) minmax(238px,24%); }
+.nivo-flow-objects { min-width:0; padding:10px; border:1px solid var(--line); border-radius:12px; background:var(--surface2); }
+.nivo-flow-objects input { width:100%; }
+.nivo-flow-objects [data-flow-objects] { display:grid; gap:5px; max-height:420px; overflow:auto; padding:3px; }
+.nivo-flow-objects [data-flow-objects] button { justify-content:flex-start; cursor:grab; white-space:normal; text-align:left; }
+#nivo-flow-builder .nivo-flow-board { overflow:hidden; }
+#nivo-flow-builder [data-flow-nodes] { inset:0 auto auto 0; transform-origin:0 0; }
+#nivo-flow-builder .nivo-flow-properties h3 { margin:0; font-size:1rem; }
+#nivo-flow-builder [data-flow-properties] button { width:auto; margin:0 0 8px; }
+@media(max-width:1050px) {
+  #nivo-flow-builder .nivo-flow-designer { grid-template-columns:minmax(0,1fr) minmax(200px,29%); }
+  .nivo-flow-objects { grid-column:1/-1; }
+  .nivo-flow-objects [data-flow-objects] { display:flex; overflow:auto; }
+  .nivo-flow-objects [data-flow-objects] button { flex:none; }
+}
+@media(max-width:630px) {
+  #nivo-flow-builder .nivo-flow-designer { grid-template-columns:minmax(0,1fr); }
+  #nivo-flow-builder .nivo-flow-objects { grid-column:auto; }
+}
+
+#nivo-flow-builder [data-flow-channels] label span { display:grid; min-width:0; }
+#nivo-flow-builder [data-flow-channels] label small { color:var(--muted); }
+
+.nivo-flow-anchor { position:absolute; top:0; left:0; width:1px; height:1px; pointer-events:none; }
+body.nivo-flow-entry:not(.zynko-section-ready) main #nivo-flow-builder { display:block!important; }
+body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!important; }
+#nivo-flow-builder {
+  --nivo-work-height:clamp(350px,54vh,620px);
+  --nivo-icon-teal:#08796b;
+  --nivo-icon-blue:#205da0;
+  --nivo-icon-sky:#146983;
+  --nivo-icon-purple:#6942b6;
+  --nivo-icon-amber:#92520a;
+  --nivo-icon-slate:#526985;
+  --nivo-icon-red:#b3223b;
+  --nivo-button-teal:#086559;
+  --nivo-button-blue:#23558b;
+  --nivo-button-purple:#584093;
+  --nivo-button-amber:#83480f;
+  --nivo-button-slate:#364d65;
+  --nivo-button-red:#a52239;
+}
+:is(.theme-dark,[data-theme=dark]) #nivo-flow-builder {
+  --nivo-icon-teal:#62dbc2;
+  --nivo-icon-blue:#9bbfff;
+  --nivo-icon-sky:#8ed5ee;
+  --nivo-icon-purple:#c6adff;
+  --nivo-icon-amber:#ffc07f;
+  --nivo-icon-slate:#b7cce3;
+  --nivo-icon-red:#ffa8b5;
+}
+#nivo-flow-builder [data-tone=teal] { --nivo-ink:var(--nivo-icon-teal); --nivo-button:var(--nivo-button-teal); --nivo-button-icon:#a7ffe9; }
+#nivo-flow-builder [data-tone=blue] { --nivo-ink:var(--nivo-icon-blue); --nivo-button:var(--nivo-button-blue); --nivo-button-icon:#bbd9ff; }
+#nivo-flow-builder [data-tone=sky] { --nivo-ink:var(--nivo-icon-sky); --nivo-button:var(--nivo-button-blue); --nivo-button-icon:#aaecff; }
+#nivo-flow-builder [data-tone=purple] { --nivo-ink:var(--nivo-icon-purple); --nivo-button:var(--nivo-button-purple); --nivo-button-icon:#e2ceff; }
+#nivo-flow-builder [data-tone=amber] { --nivo-ink:var(--nivo-icon-amber); --nivo-button:var(--nivo-button-amber); --nivo-button-icon:#ffd6a3; }
+#nivo-flow-builder [data-tone=slate] { --nivo-ink:var(--nivo-icon-slate); --nivo-button:var(--nivo-button-slate); --nivo-button-icon:#c9dff5; }
+#nivo-flow-builder [data-tone=red] { --nivo-ink:var(--nivo-icon-red); --nivo-button:var(--nivo-button-red); --nivo-button-icon:#ffc8d2; }
+#nivo-flow-builder .secondary-action[data-tone] {
+  width:auto!important;
+  background:var(--nivo-button)!important;
+  color:#fff!important;
+  border-color:var(--nivo-button)!important;
+}
+#nivo-flow-builder .secondary-action[data-tone]:not(:disabled):hover { filter:brightness(1.15); }
+#nivo-flow-builder .secondary-action[data-tone] > i { color:var(--nivo-button-icon)!important; }
+#nivo-flow-builder :is([data-flow-action=save],[data-flow-action=simulate]) {
+  background:var(--nivo-button-blue)!important; color:#fff!important;
+}
+#nivo-flow-builder [data-flow-action=simulate] { background:var(--nivo-button-purple)!important; }
+#nivo-flow-builder [data-flow-action=save] i { color:#bbd9ff!important; }
+#nivo-flow-builder [data-flow-action=simulate] i { color:#e2ceff!important; }
+#nivo-flow-builder .primary i { color:#afffdf!important; }
+#nivo-flow-builder .danger i { color:#ffc8d2!important; }
+#nivo-flow-builder :is(.nivo-flow-tabs,.nivo-flow-type-heading,.nivo-flow-tool-mode,.nivo-flow-symbol,.nivo-flow-table) i { color:var(--nivo-ink,var(--nivo-icon-teal))!important; }
+#nivo-flow-builder [data-flow-tab=settings] i { --nivo-ink:var(--nivo-icon-blue); }
+#nivo-flow-builder [data-flow-tab=history] i { --nivo-ink:var(--nivo-icon-purple); }
+#nivo-flow-builder .nivo-flow-node {
+  border-inline-start-color:var(--nivo-ink);
+  background:color-mix(in srgb,var(--nivo-ink) 8%,var(--surface))!important;
+}
+#nivo-flow-builder .nivo-flow-node i { color:var(--nivo-ink)!important; }
+#nivo-flow-builder .nivo-flow-tool-mode i { color:#afffdf!important; }
+#nivo-flow-builder .nivo-flow-zoom-tools { display:flex; width:max-content; margin-inline-start:auto; border-radius:9px; overflow:hidden; border:1px solid var(--line); }
+#nivo-flow-builder .nivo-flow-zoom-tools button { margin:0; border:0; border-radius:0; min-width:36px; }
+#nivo-flow-builder .nivo-flow-zoom-tools button[data-canvas-action=zoomReset] { background:#23558b!important; min-width:62px; }
+#nivo-flow-builder [data-flow-zoom] { color:#dbeafe; font-weight:750; font-variant-numeric:tabular-nums; }
+.nivo-flow-tool-menu [data-tone=blue] { --nivo-menu-ink:#2271ac; }
+.nivo-flow-tool-menu [data-tone=teal] { --nivo-menu-ink:#087f71; }
+.nivo-flow-tool-menu [data-tone=purple] { --nivo-menu-ink:#754bb0; }
+.nivo-flow-tool-menu [data-tone=amber] { --nivo-menu-ink:#a25a16; }
+.nivo-flow-tool-menu [data-tone=red] { --nivo-menu-ink:#bc2844; }
+.nivo-flow-tool-menu button[data-tone] > i { color:var(--nivo-menu-ink)!important; background:color-mix(in srgb,var(--nivo-menu-ink) 14%,var(--surface)); }
+.theme-dark .nivo-flow-tool-menu [data-tone=blue] { --nivo-menu-ink:#8dc9ff; }
+.theme-dark .nivo-flow-tool-menu [data-tone=teal] { --nivo-menu-ink:#7de6ce; }
+.theme-dark .nivo-flow-tool-menu [data-tone=purple] { --nivo-menu-ink:#d3b3ff; }
+.theme-dark .nivo-flow-tool-menu [data-tone=amber] { --nivo-menu-ink:#f4bd7b; }
+.theme-dark .nivo-flow-tool-menu [data-tone=red] { --nivo-menu-ink:#ffabb9; }
+#nivo-flow-builder .nivo-flow-directory {
+  width:100%; margin:0 0 12px; padding:10px; border:1px solid var(--line); border-radius:12px;
+}
+.nivo-flow-directory-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; }
+.nivo-flow-directory-head button { width:auto!important; padding-inline:10px; margin:0!important; }
+#nivo-flow-builder .nivo-flow-library summary { display:flex; align-items:center; gap:8px; padding:4px; }
+.nivo-flow-library summary::after { content:'⌄'; margin-inline-start:3px; color:var(--nivo-icon-blue); }
+.nivo-flow-library[open] summary::after { transform:rotate(180deg); }
+.nivo-flow-count,.nivo-flow-symbol { display:inline-grid; place-items:center; min-width:27px; padding:4px; border-radius:8px; background:var(--surface2); color:var(--nivo-icon-teal); }
+.nivo-flow-library-content { display:grid; gap:8px; padding:10px 0 0; }
+.nivo-flow-table { width:100%; border-collapse:collapse; table-layout:auto; }
+.nivo-flow-table :is(th,td) { text-align:start; padding:6px 4px; border-bottom:1px solid var(--line); }
+.nivo-flow-table tbody th { font-weight:600; overflow-wrap:anywhere; }
+.nivo-flow-table td { width:1%; white-space:nowrap; }
+.nivo-flow-table [aria-current=true] { background:var(--surface2); }
+.nivo-flow-table .user-action-toggle { width:auto!important; min-width:0!important; padding:6px 8px; }
+#nivo-flow-builder .nivo-flow-table .user-action-toggle i { color:#b8dbff!important; }
+.nivo-flow-action-menu button:first-child i { color:#205da0!important; background:#dcecff!important; }
+.nivo-flow-action-menu button:nth-child(2) i { color:#6942b6!important; background:#eee3ff!important; }
+.nivo-flow-list-state { font-size:.76rem; font-weight:700; color:var(--nivo-icon-amber); }
+.nivo-flow-list-state[data-state=published] { color:var(--nivo-icon-teal); }
+#nivo-flow-builder .nivo-flow-list-state i { color:currentColor!important; font-size:.52rem; }
+.nivo-flow-pagination { display:flex; align-items:center; justify-content:flex-end; gap:8px; }
+.nivo-flow-pagination button { width:auto!important; }
+.nivo-flow-pagination i { color:#bbd9ff!important; }
+#nivo-flow-builder :is(.nivo-flow-properties,.nivo-flow-objects) { height:var(--nivo-work-height); min-height:0; overflow:auto; align-content:start; }
+.nivo-flow-type-heading { display:flex; align-items:center; gap:7px; margin-bottom:6px; }
+#nivo-flow-builder .nivo-flow-type-heading i { color:var(--nivo-ink)!important; }
+#nivo-flow-builder .nivo-flow-connection {
+  display:flex; align-items:stretch; gap:0; width:100%; min-width:0;
+}
+.nivo-flow-connection > :is(select,.select2-container) { flex:1; min-width:0; width:auto!important; }
+#nivo-flow-builder .nivo-flow-connection > select,
+#nivo-flow-builder .nivo-flow-connection > .select2-container .select2-selection {
+  height:42px; border-start-end-radius:0!important; border-end-end-radius:0!important;
+}
+#nivo-flow-builder .nivo-flow-icon-button { width:42px!important; min-width:42px!important; padding:0!important; height:42px; justify-content:center; }
+#nivo-flow-builder .nivo-flow-connection .nivo-flow-icon-button {
+  flex:none; margin:0; border-start-start-radius:0!important; border-end-start-radius:0!important;
+}
+.nivo-flow-remove { display:flex; justify-content:flex-end; padding-top:10px; margin-top:10px; border-top:1px solid var(--line); }
+.nivo-flow-option { min-width:0; margin:0 0 8px; padding:8px; border:1px solid var(--line); border-radius:9px; }
+.nivo-flow-option-actions { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; }
+#nivo-flow-builder .nivo-flow-option-actions button { margin:0; }
+#nivo-flow-builder .nivo-flow-option-grip { touch-action:none; cursor:grab; color:var(--text); background:transparent!important; border:0; padding:4px; min-height:34px; }
+#nivo-flow-builder .nivo-flow-option-grip i { color:var(--nivo-icon-slate)!important; }
+#nivo-flow-builder .nivo-flow-option-actions .nivo-flow-icon-button { min-width:34px!important; width:34px!important; height:34px; }
+#nivo-flow-builder .nivo-flow-option-actions [data-tone=red] { background:color-mix(in srgb,var(--nivo-icon-red) 10%,var(--surface))!important; }
+#nivo-flow-builder .nivo-flow-option-actions [data-tone=red] i { color:var(--nivo-icon-red)!important; }
+.nivo-flow-option-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.nivo-flow-option-fields label,.nivo-flow-option-fields input { min-width:0; width:100%; }
+.nivo-flow-visually-hidden { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+.nivo-flow-menu-preview { padding:8px; border-radius:9px; background:var(--surface2); }
+.nivo-flow-menu-preview :is(h4,p,ol) { margin:0 0 5px; }
+.nivo-flow-menu-preview ol { padding-inline-start:22px; }
+.nivo-flow-menu-preview small { color:var(--muted); }
+#nivo-flow-builder .nivo-flow-presets-trigger { margin-inline-start:auto; width:auto; min-width:max-content; }
+.nivo-flow-presets { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,176px),1fr)); gap:8px; max-height:min(48dvh,440px); overflow:auto; padding:4px; }
+.nivo-flow-presets [data-tone] { display:flex; align-items:flex-start; justify-content:flex-start; gap:10px; text-align:start; min-height:70px; padding:9px 11px; color:#fff!important; background:var(--preset-fill,#23558b)!important; }
+.nivo-flow-presets button i { margin-top:2px; color:var(--preset-ink,#b6dcff)!important; }
+.nivo-flow-presets button[data-tone=teal] { --preset-fill:#086559; --preset-ink:#a7ffe9; }
+.nivo-flow-presets button[data-tone=purple] { --preset-fill:#584093; --preset-ink:#e2ceff; }
+.nivo-flow-presets button[data-tone=amber] { --preset-fill:#83480f; --preset-ink:#ffd6a3; }
+.nivo-flow-presets button[data-tone=sky] { --preset-fill:#145b70; --preset-ink:#aaecff; }
+.nivo-flow-presets button[data-tone=slate] { --preset-fill:#354761; --preset-ink:#daebff; }
+.nivo-flow-presets button strong,.nivo-flow-presets button small { display:block; white-space:normal; line-height:1.35; }
+.nivo-flow-presets button small { margin-top:3px; color:#f4f8ff; }
+@media(max-width:1050px) {
+  #nivo-flow-builder .nivo-flow-objects { height:auto; }
+}
+@media(max-width:630px) {
+  #nivo-flow-builder { --nivo-work-height:315px; }
+  #nivo-flow-builder .nivo-flow-table .user-action-toggle span { display:none; }
+  #nivo-flow-builder .nivo-flow-option-actions .nivo-flow-icon-button { min-width:36px!important; width:36px!important; }
+}

@@ -2,9 +2,7 @@
 
 ## 1. Qué archivo contiene la configuración
 
-ZYNKO lee la configuración real desde `.env` en la raíz del proyecto. Ese archivo contiene credenciales y valores propios del servidor, por eso **no se distribuye dentro de los ZIP**.
-
-El ZIP incluye `.env.example` únicamente como plantilla. En instalaciones nuevas, `public/install.php` crea el `.env`. En una instalación existente, el propietario de la plataforma puede editar los valores permitidos desde **Configuración**.
+ZYNKO lee la configuración real desde el `.env` externo indicado por el despliegue. Preserva el archivo y las claves existentes fuera del DocumentRoot. La [guía de WEB01](WEB01-ZYNKO-2.31.165-r12.md) reúne el procedimiento vigente para PHP CLI, EasyApache 4, preflight, migraciones y recuperación.
 
 Valores relacionados con WebSocket:
 

@@ -1,0 +1,166 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/Environment.php';
+
+final class ZynkoRuntimeRequirements
+{
+    public static function inspect(string $root,array $env,?PDO $db=null,bool $schema=true): array
+    {
+        $items=[];
+        $add=static function(string $id,string $requirement,string $detected,?bool $pass,string $action,string $type='required') use(&$items):void {
+            $items[$id]=[
+                'requirement'=>$requirement,'detected'=>$detected,'status'=>$pass===null?'unverified':($pass?'ok':'error'),
+                'action'=>$action,'type'=>$type,
+            ];
+        };
+        $add('php','PHP ≥ 8.1',PHP_VERSION.' / '.PHP_SAPI,PHP_VERSION_ID>=80100,'Selecciona PHP 8.1 o superior en MultiPHP Manager y verifica también el binario CLI.');
+        foreach(['pdo_mysql','curl','openssl','mbstring','xmlwriter','json','session','fileinfo'] as $extension){
+            $present=extension_loaded($extension);
+            $add($extension,'PHP ext-'.$extension,$present?'Disponible':'No cargada',$present,'Habilita ext-'.$extension.' para la versión de PHP que sirve ZYNKO y para CLI.');
+        }
+        $argon=defined('PASSWORD_ARGON2ID')&&(bool)password_hash('zynko-runtime-check',PASSWORD_ARGON2ID,['memory_cost'=>8192,'time_cost'=>1,'threads'=>1]);
+        $add('argon','Argon2id',$argon?'Disponible':'No disponible',$argon,'Instala un PHP construido con Argon2id. Es obligatorio para cambiar credenciales.');
+        $aes=function_exists('openssl_get_cipher_methods')&&in_array('aes-256-gcm',openssl_get_cipher_methods(),true);
+        $add('aes','AES-256-GCM',$aes?'Disponible':'No disponible',$aes,'Habilita OpenSSL con AES-256-GCM. Sin este cifrado los secretos 2FA no se pueden administrar.');
+        $autoload=$root.'/vendor/autoload.php';
+        $lockFile=$root.'/composer.lock';
+        $lock=is_file($lockFile)?json_decode((string)file_get_contents($lockFile),true):null;
+        $missing=[];
+        $loaded=false;
+        if(is_file($autoload)&&is_array($lock)){
+            try{
+                require_once $autoload;
+                $loaded=class_exists(\OTPHP\TOTP::class)&&class_exists(\BaconQrCode\Writer::class)&&class_exists(\Composer\InstalledVersions::class);
+                foreach($lock['packages']??[] as $package){
+                    $name=$package['name'];
+                    if(!$loaded||!\Composer\InstalledVersions::isInstalled($name)||\Composer\InstalledVersions::getPrettyVersion($name)!==$package['version'])$missing[]=$name;
+                }
+            }catch(Throwable $e){$loaded=false;}
+        }
+        $add('composer_lock','Autoloader y versiones de composer.lock',
+            $loaded&&$missing===[]?count($lock['packages']??[]).' paquetes verificados':($missing?implode(', ',$missing):'Autoloader o lock no verificable'),
+            $loaded&&$missing===[],'Ejecuta composer install --no-dev --prefer-dist --no-interaction y composer check-platform-reqs --no-dev en staging.');
+        $cli=self::cliBinary($env);
+        $composer=self::findExecutable(PHP_OS_FAMILY==='Windows'?['composer.exe','composer.bat']:['composer'],['/usr/local/bin/composer',$root.'/composer.phar']);
+        $cliVersion=$cli?self::probeCommand([$cli,'-r','echo PHP_SAPI," ",PHP_VERSION;']):'';
+        $cliOk=preg_match('/^cli (\d+\.\d+\.\d+)/D',$cliVersion,$versions)===1&&version_compare($versions[1],'8.1.0','>=');
+        $composerVersion='';
+        if($composer&&str_ends_with(strtolower($composer),'.bat')&&is_file(dirname($composer).'/composer.phar'))$composer=dirname($composer).'/composer.phar';
+        if($composer&&$cli&&!str_ends_with(strtolower($composer),'.bat')){
+            $command=str_ends_with(strtolower($composer),'.phar')?[$cli,$composer]:[$composer];
+            $answer=self::probeCommand([...$command,'--version','--no-ansi']);
+            if(preg_match('/Composer version [0-9.]+(?:[-a-z0-9.]*)?/i',$answer,$matches))$composerVersion=$matches[0];
+        }
+        $add('composer','Composer (instalación)',$composerVersion!==''?$composerVersion.' · '.$composer:($composer??'No localizado'),$composerVersion!==''?true:null,'Comprueba composer --version o instala composer.phar mediante el instalador verificado. En CLI puedes usar php -d allow_url_fopen=1 composer-setup.php.','optional');
+        $add('cli','PHP CLI',$cliOk?$cliVersion.' · '.$cli:($cli??'No localizado'),$cliOk?true:(PHP_SAPI==='cli'?false:null),'Comprueba php bin/security-preflight.php con el binario de despliegue.');
+        $cliFopen=PHP_SAPI==='cli'?(ini_get('allow_url_fopen')?'1':'0'):($cli?self::probeCommand([$cli,'-r','echo ini_get("allow_url_fopen") ? "1" : "0";']):'');
+        $add('url_fopen','allow_url_fopen (instalador CLI)',match($cliFopen){'1'=>'Activo en CLI','0'=>'Desactivado en CLI',default=>'No verificable'},$cliFopen==='1'?true:null,'Usa php -d allow_url_fopen=1 únicamente al ejecutar el instalador CLI verificado.','optional');
+        $envPath=zynkoEnvFile($root);
+        $readable=is_file($envPath)&&$env!==[];
+        $secureMode=PHP_OS_FAMILY==='Windows'||!$readable||(fileperms($envPath)&0077)===0;
+        $add('env','Configuración externa privada',$readable?$envPath.' · '.(PHP_OS_FAMILY==='Windows'?'revisar ACL':sprintf('%04o',fileperms($envPath)&0777)):'Archivo externo no legible',$readable&&$secureMode,
+            'Mantén credenciales fuera del DocumentRoot. En Linux aplica chmod 600 al archivo externo bajo el usuario de la aplicación.');
+        $missingKeys=[];
+        foreach(['DB_DATABASE','DB_USERNAME','APP_URL'] as $name)if(trim((string)($env[$name]??''))==='')$missingKeys[]=$name;
+        foreach(['APP_KEY','ZYNKO_TOTP_KEY'] as $name)if(!preg_match('/^[a-f0-9]{64}$/iD',(string)($env[$name]??'')))$missingKeys[]=$name;
+        $add('config','Variables y formato de claves',$missingKeys?implode(', ',$missingKeys):'Presentes; valores protegidos',!$missingKeys,'Recupera la configuración del respaldo protegido. Conserva las claves existentes.');
+        $disk=disk_free_space($root);
+        $add('disk','Espacio disponible',$disk===false?'No medido':sprintf('%.2f GiB',$disk/1073741824),$disk!==false&&$disk>=134217728,'Libera espacio antes de copiar dependencias, migrar o restaurar un respaldo. El umbral mínimo es 128 MiB.');
+        $storage=$root.'/storage';
+        $storageOk=self::verifyWritableStorage($storage);
+        $add('storage','Permisos de storage',$storageOk?'Escritura y limpieza comprobadas':'Sin escritura verificable',$storageOk,'Corrige propietario y permisos de storage para el usuario que ejecuta ZYNKO.');
+        $ntp=is_executable('/usr/bin/timedatectl')?self::probeCommand(['/usr/bin/timedatectl','show','--property=NTPSynchronized','--value']):'';
+        $add('ntp','Sincronización NTP',$ntp==='yes'?'Confirmada por el sistema':($ntp==='no'?'Sistema sin sincronizar':'No verificable desde este proceso'),
+            in_array($ntp,['yes','no'],true)?$ntp==='yes':null,'Consulta timedatectl show -p NTPSynchronized --value en Linux o w32tm /query /status en Windows.','optional');
+        if($db!==null){
+            $add('db','Conexión de base de datos','Consulta PDO verificada',(int)$db->query('SELECT 1')->fetchColumn()===1,'Comprueba que el usuario de ZYNKO puede consultar su base de datos.');
+            $version=$db->query("SELECT setting_value FROM system_settings WHERE setting_key='app_version'")->fetchColumn();
+            $add('version','Versión registrada de ZYNKO',$version?(string)$version:'Sin registro',$version!==false,'Compara la versión y el manifiesto con el paquete que instalaste.');
+            $lag=abs(time()-(int)$db->query('SELECT UNIX_TIMESTAMP()')->fetchColumn());
+            $add('clock','Desfase PHP/MySQL ≤ 2 s',$lag.' s',$lag<=2,'Comprueba reloj y estado NTP del host. Esta medición no certifica sincronía con una fuente externa.');
+            if($schema){
+                $expected=['account_authenticators'=>['secret_envelope','last_step'],'account_recovery_codes'=>['consumed_at'],
+                    'account_recognized_devices'=>['token_hash','expires_at'],'channel_webhook_health'=>['last_received_at','last_reason'],
+                    'service_incidents'=>['started_at','tenant_id'],'user_sessions'=>['last_active_epoch'],
+                    'realtime_events'=>['tenant_id'],'infrastructure_monitors'=>['next_check_at','target_config','notify_up','incident_alerts'],'infrastructure_monitor_catalog'=>['kind','archived_at','description','enabled','recipient_user_ids'],'infrastructure_monitor_mail'=>['state','next_attempt_at'],'infrastructure_monitor_results'=>['checked_at'],'infrastructure_agent_status'=>['reported_epoch','metrics_json']];
+                $q=$db->prepare('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
+                $missing=[];
+                foreach($expected as $table=>$columns){
+                    $q->execute([$table]);$found=$q->fetchAll(PDO::FETCH_COLUMN);
+                    foreach(array_diff($columns,$found) as $name)$missing[]=$table.'.'.$name;
+                }
+                $q=$db->query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitors' AND INDEX_NAME='idx_monitor_due'");
+                if(!(int)$q->fetchColumn())$missing[]='infrastructure_monitors.idx_monitor_due';
+                $add('schema','Estructuras verificadas de la versión',$missing?implode(', ',$missing):'Tablas, columnas e índice presentes',!$missing,'Respalda y aplica database/upgrade-omnichannel.sql antes de activar el código.');
+            }
+        }else{
+            $add('db','Conexión de base de datos','Sin conexión de verificación',$schema?false:null,'Comprueba la configuración externa y la conectividad del usuario MySQL.');
+        }
+        $heartbeat=$storage.'/service-monitor.heartbeat';
+        $age=is_file($heartbeat)?max(0,time()-filemtime($heartbeat)):null;
+        $add('cron','Última ejecución exitosa del monitor',$age===null?'Sin registro':$age.' s atrás',$age===null?null:$age<=180,
+            'Ejecuta crontab -l, confirma una sola tarea por minuto y revisa storage/logs/service-monitor.log.','optional');
+        return ['checked_at'=>gmdate('c'),'items'=>$items];
+    }
+
+    private static function verifyWritableStorage(string $directory):bool
+    {
+        if(!is_dir($directory))return false;
+        $path=$directory.'/.preflight-'.bin2hex(random_bytes(8));
+        $file=@fopen($path,'x+b');
+        if(!$file)return false;
+        $written=fwrite($file,'zynko')===5;
+        fclose($file);
+        $removed=@unlink($path);
+        return $written&&$removed;
+    }
+
+    public static function cliBinary(array $env): ?string
+    {
+        $candidate=trim((string)($env['ZYNKO_PHP_CLI']??''));
+        $binary=PHP_OS_FAMILY==='Windows'?'php.exe':'php';
+        $preferred=[];
+        if($candidate!=='')$preferred[]=$candidate;
+        if(PHP_SAPI==='cli')$preferred[]=PHP_BINARY;
+        $preferred[]=dirname(PHP_BINARY).'/'.$binary;
+        if(PHP_OS_FAMILY!=='Windows'){
+            $preferred[]='/opt/cpanel/ea-php'.PHP_MAJOR_VERSION.PHP_MINOR_VERSION.'/root/usr/bin/php';
+            $preferred[]='/usr/local/bin/php';
+        }
+        return self::findExecutable([$binary],$preferred);
+    }
+
+    /** Fixed argument probes with bounded output and no shell. */
+    public static function probeCommand(array $command,int $maxOutput=512,int $timeoutMs=1000):string
+    {
+        if(!function_exists('proc_open'))return '';
+        $pipe=[];
+        try{
+            $process=proc_open($command,[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipe,null,null,['bypass_shell'=>true]);
+            if(!is_resource($process))return '';
+            fclose($pipe[0]);
+            $limit=hrtime(true)+$timeoutMs*1000000;
+            do{
+                $running=proc_get_status($process)['running'];
+                if(!$running)break;
+                usleep(10000);
+            }while(hrtime(true)<$limit);
+            if($running)proc_terminate($process);
+            $output=$running?'':(string)stream_get_contents($pipe[1],$maxOutput);
+            fclose($pipe[1]);fclose($pipe[2]);proc_close($process);
+            return trim($output);
+        }catch(Throwable $error){
+            return '';
+        }
+    }
+
+    private static function findExecutable(array $names,array $preferred): ?string
+    {
+        foreach(explode(PATH_SEPARATOR,(string)getenv('PATH')) as $dir){
+            if($dir==='')continue;
+            foreach($names as $name)$preferred[]=rtrim($dir,'/\\').'/'.$name;
+        }
+        foreach($preferred as $file)if(is_file($file))return $file;
+        return null;
+    }
+}

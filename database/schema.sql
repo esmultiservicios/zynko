@@ -65,7 +65,7 @@ CREATE TABLE outgoing_webhooks (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, t
 CREATE TABLE webhook_events (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NULL, provider VARCHAR(40) NOT NULL, event_key VARCHAR(190) NOT NULL, payload_json JSON NOT NULL, signature_valid TINYINT(1) NOT NULL DEFAULT 0, status ENUM('received','processing','processed','failed') NOT NULL DEFAULT 'received', attempts INT NOT NULL DEFAULT 0, received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, processed_at DATETIME NULL, UNIQUE KEY uq_event(provider,event_key), INDEX(status,received_at));
 CREATE TABLE branding_settings (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL UNIQUE, app_title VARCHAR(120), logo_path VARCHAR(255), logo_dark_path VARCHAR(255), favicon_path VARCHAR(255), login_image_path VARCHAR(255), primary_color VARCHAR(20), secondary_color VARCHAR(20), surface_radius SMALLINT NOT NULL DEFAULT 14, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
 CREATE TABLE audit_logs (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NULL, user_id BIGINT UNSIGNED NULL, action VARCHAR(120) NOT NULL, entity_type VARCHAR(80), entity_id VARCHAR(190), ip_address VARCHAR(64), user_agent VARCHAR(500), metadata_json JSON NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX(tenant_id,created_at));
-CREATE TABLE user_sessions (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, token_hash VARCHAR(255) NOT NULL UNIQUE, remember_me TINYINT(1) NOT NULL DEFAULT 0, ip_address VARCHAR(64), user_agent VARCHAR(500), expires_at DATETIME NOT NULL, revoked_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE user_sessions (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL, token_hash VARCHAR(255) NOT NULL UNIQUE, remember_me TINYINT(1) NOT NULL DEFAULT 0, ip_address VARCHAR(64), user_agent VARCHAR(500), expires_at DATETIME NOT NULL, revoked_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, last_active_epoch BIGINT UNSIGNED NULL);
 
 INSERT IGNORE INTO plans(code,name,monthly_price,currency,max_users,max_channels,features_json) VALUES
 ('starter','Starter',0,'HNL',3,1,JSON_OBJECT('inbox',true,'bot','rules')),
@@ -912,4 +912,330 @@ CREATE TABLE IF NOT EXISTS department_routes (
  routing_mode ENUM('least_load','manual') NOT NULL DEFAULT 'least_load',
  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  PRIMARY KEY(tenant_id,team_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Account security, incidents and infrastructure for fresh installations.
+CREATE TABLE account_authenticators (
+    user_id BIGINT UNSIGNED PRIMARY KEY,
+    secret_envelope VARBINARY(255) NOT NULL,
+    last_step BIGINT UNSIGNED NOT NULL,
+    enrolled_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_account_authenticator_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE account_recovery_codes (
+    user_id BIGINT UNSIGNED NOT NULL,
+    digest BINARY(32) NOT NULL,
+    consumed_at DATETIME NULL,
+    PRIMARY KEY (user_id,digest),
+    CONSTRAINT fk_account_recovery_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE account_security_events (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NULL,
+    tenant_id BIGINT UNSIGNED NULL,
+    event VARCHAR(48) NOT NULL,
+    outcome VARCHAR(16) NOT NULL,
+    ip_address VARCHAR(45) NOT NULL,
+    user_agent VARCHAR(255) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_account_security_user (user_id,id),
+    INDEX idx_account_security_tenant (tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE account_auth_attempts (
+    scope BINARY(32) PRIMARY KEY,
+    window_number BIGINT UNSIGNED NOT NULL,
+    attempts INT UNSIGNED NOT NULL,
+    INDEX idx_account_attempts_window (window_number)
+) ENGINE=InnoDB;
+
+CREATE TABLE account_security_policies (
+    tenant_id BIGINT UNSIGNED PRIMARY KEY,
+    required_roles JSON NOT NULL,
+    CONSTRAINT fk_security_policy_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id)
+) ENGINE=InnoDB;
+
+CREATE TABLE account_security_recoveries (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    actor_id BIGINT UNSIGNED NOT NULL,
+    case_reference VARCHAR(255) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_security_recovery_user (user_id,created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE incident_services (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    product VARCHAR(100) NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    confirmed_state ENUM('unknown','operational','degraded','partial','outage','maintenance') NOT NULL DEFAULT 'unknown',
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_incident_service_name(tenant_id,product,name),
+    UNIQUE KEY uniq_incident_service_scope(tenant_id,id),
+    CONSTRAINT fk_incident_service_tenant FOREIGN KEY(tenant_id) REFERENCES tenants(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE service_incidents (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    title VARCHAR(160) NOT NULL,
+    description TEXT NOT NULL,
+    severity ENUM('info','low','medium','high','critical') NOT NULL,
+    state ENUM('draft','investigating','confirmed','fixing','recovering','monitoring','resolved','closed') NOT NULL DEFAULT 'draft',
+    owner_id BIGINT UNSIGNED NOT NULL,
+    customer_message TEXT NOT NULL,
+    resolution_message TEXT NOT NULL,
+    cause TEXT NOT NULL,
+    diagnosis TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    started_at DATETIME NOT NULL,
+    resolved_at DATETIME NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_incident_scope(tenant_id,id),
+    INDEX idx_incident_state(tenant_id,state,started_at),
+    CONSTRAINT fk_incident_tenant FOREIGN KEY(tenant_id) REFERENCES tenants(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE service_incident_impacts (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    incident_id BIGINT UNSIGNED NOT NULL,
+    service_id BIGINT UNSIGNED NOT NULL,
+    impact ENUM('operational','degraded','partial','outage','maintenance') NOT NULL,
+    PRIMARY KEY(tenant_id,incident_id,service_id),
+    INDEX idx_incident_impact_service(tenant_id,service_id),
+    CONSTRAINT fk_impact_incident FOREIGN KEY(tenant_id,incident_id) REFERENCES service_incidents(tenant_id,id),
+    CONSTRAINT fk_impact_service FOREIGN KEY(tenant_id,service_id) REFERENCES incident_services(tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE service_incident_conversations (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    incident_id BIGINT UNSIGNED NOT NULL,
+    conversation_id BIGINT UNSIGNED NOT NULL,
+    source ENUM('manual','nivo') NOT NULL,
+    actor_id BIGINT UNSIGNED NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(tenant_id,incident_id,conversation_id),
+    INDEX idx_incident_conversation_reverse(tenant_id,conversation_id),
+    CONSTRAINT fk_incident_conversation_incident FOREIGN KEY(tenant_id,incident_id) REFERENCES service_incidents(tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE service_incident_history (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    incident_id BIGINT UNSIGNED NOT NULL,
+    actor_id BIGINT UNSIGNED NULL,
+    event VARCHAR(48) NOT NULL,
+    details JSON NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_incident_history(tenant_id,incident_id,id),
+    CONSTRAINT fk_history_incident FOREIGN KEY(tenant_id,incident_id) REFERENCES service_incidents(tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE infrastructure_monitors (
+    id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    owner_id BIGINT UNSIGNED NOT NULL,
+    product VARCHAR(100) NOT NULL,
+    label VARCHAR(100) NOT NULL,
+    description VARCHAR(500) NOT NULL DEFAULT '',
+    target_code VARCHAR(64) NOT NULL,
+    method ENUM('GET','HEAD') NOT NULL DEFAULT 'GET',
+    expected_http SMALLINT UNSIGNED NOT NULL DEFAULT 200,
+    expected_text VARCHAR(160) NOT NULL DEFAULT '',
+    interval_seconds INT UNSIGNED NOT NULL DEFAULT 60,
+    timeout_ms INT UNSIGNED NOT NULL DEFAULT 1500,
+    degradation_ms INT UNSIGNED NOT NULL DEFAULT 1000,
+    failure_threshold TINYINT UNSIGNED NOT NULL DEFAULT 2,
+    recovery_threshold TINYINT UNSIGNED NOT NULL DEFAULT 2,
+    failures TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    successes TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    severity ENUM('info','low','medium','high','critical') NOT NULL DEFAULT 'high',
+    recipients VARCHAR(600) NOT NULL DEFAULT '',
+    maintenance_until DATETIME NULL,
+    state VARCHAR(20) NOT NULL DEFAULT 'pending',
+    enabled TINYINT NOT NULL DEFAULT 1,
+    notify TINYINT NOT NULL DEFAULT 1,
+    create_incident TINYINT NOT NULL DEFAULT 1,
+    incident_id BIGINT UNSIGNED NULL,
+    retired_at DATETIME NULL,
+    next_check_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    target_config JSON NULL,
+    category_id BIGINT UNSIGNED NULL,
+    group_id BIGINT UNSIGNED NULL,
+    notify_down TINYINT NOT NULL DEFAULT 1,
+    notify_degraded TINYINT NOT NULL DEFAULT 1,
+    notify_up TINYINT NOT NULL DEFAULT 1,
+    state_changed_at DATETIME NULL,
+    incident_alerts JSON NULL,
+    INDEX idx_monitor_due(tenant_id,enabled,next_check_at,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE infrastructure_monitor_results (
+    id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    monitor_id BIGINT UNSIGNED NOT NULL,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    state VARCHAR(20) NOT NULL,
+    response_ms INT UNSIGNED NOT NULL,
+    reason VARCHAR(80) NOT NULL,
+    checked_at DATETIME NOT NULL,
+    INDEX idx_monitor_history(tenant_id,monitor_id,checked_at,id),
+    INDEX idx_monitor_expiry(tenant_id,checked_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE infrastructure_agent_status (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    agent_code VARCHAR(64) NOT NULL,
+    reported_epoch BIGINT UNSIGNED NOT NULL,
+    received_at DATETIME NOT NULL,
+    metrics_json JSON NOT NULL,
+    PRIMARY KEY (tenant_id,agent_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE infrastructure_monitor_catalog (
+    id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    kind ENUM('product','category','group') NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    recipients VARCHAR(600) NOT NULL DEFAULT '',
+    archived_at DATETIME NULL,
+    description VARCHAR(500) NOT NULL DEFAULT '',
+    enabled TINYINT(1) NOT NULL DEFAULT 1,
+    recipient_user_ids JSON NULL,
+    UNIQUE KEY uq_infra_catalog_name(tenant_id,kind,name),
+    KEY idx_infra_catalog_active(tenant_id,kind,archived_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE channel_webhook_health (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    channel_id BIGINT UNSIGNED NOT NULL,
+    last_received_at DATETIME NOT NULL,
+    last_processed_at DATETIME NULL,
+    last_http SMALLINT UNSIGNED NOT NULL,
+    last_reason VARCHAR(48) NOT NULL,
+    accepted_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    skipped_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    rejected_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY(tenant_id,channel_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE account_recognized_devices (
+    user_id BIGINT UNSIGNED NOT NULL,
+    token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    created_at DATETIME NOT NULL,
+    last_seen_at DATETIME NOT NULL,
+    expires_at DATETIME NOT NULL,
+    PRIMARY KEY (user_id,token_hash),
+    INDEX idx_recognized_expiry(expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE infrastructure_monitor_mail (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    monitor_id BIGINT UNSIGNED NOT NULL,
+    result_id BIGINT UNSIGNED NOT NULL,
+    recipient VARCHAR(190) NOT NULL,
+    payload_json JSON NOT NULL,
+    state ENUM('queued','sending','accepted','failed','uncertain') NOT NULL DEFAULT 'queued',
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    next_attempt_at DATETIME NOT NULL,
+    claimed_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_infra_transition_recipient(tenant_id,monitor_id,result_id,recipient),
+    KEY idx_infra_mail_due(tenant_id,state,next_attempt_at,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- NIVO Flow Builder: draft, immutable versions, channel routing and durable execution.
+CREATE TABLE nivo_flows (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    draft_json JSON NOT NULL,
+    revision INT UNSIGNED NOT NULL DEFAULT 1,
+    archived_at DATETIME NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_nivo_flow_tenant (tenant_id,id),
+    KEY idx_nivo_flow_list (tenant_id,archived_at,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE nivo_flow_versions (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    flow_id BIGINT UNSIGNED NOT NULL,
+    number INT UNSIGNED NOT NULL,
+    graph_json JSON NOT NULL,
+    published_by BIGINT UNSIGNED NOT NULL,
+    published_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tenant_id,flow_id,number),
+    CONSTRAINT fk_nivo_version_flow FOREIGN KEY (tenant_id,flow_id) REFERENCES nivo_flows (tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE nivo_flow_channels (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    channel_id BIGINT UNSIGNED NOT NULL,
+    flow_id BIGINT UNSIGNED NOT NULL,
+    version INT UNSIGNED NOT NULL,
+    PRIMARY KEY (tenant_id,channel_id),
+    KEY idx_nivo_flow_channel_version (tenant_id,flow_id,version),
+    CONSTRAINT fk_nivo_channel_version FOREIGN KEY (tenant_id,flow_id,version) REFERENCES nivo_flow_versions (tenant_id,flow_id,number)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE nivo_flow_runs (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    conversation_id BIGINT UNSIGNED NOT NULL,
+    flow_id BIGINT UNSIGNED NOT NULL,
+    version INT UNSIGNED NOT NULL,
+    node_id VARCHAR(36) NULL,
+    variables_json JSON NOT NULL,
+    state ENUM('waiting','completed','handoff','limited') NOT NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (tenant_id,conversation_id),
+    KEY idx_nivo_run_version (tenant_id,flow_id,version),
+    CONSTRAINT fk_nivo_run_version FOREIGN KEY (tenant_id,flow_id,version) REFERENCES nivo_flow_versions (tenant_id,flow_id,number)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE nivo_flow_turns (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    message_id BIGINT UNSIGNED NOT NULL,
+    conversation_id BIGINT UNSIGNED NOT NULL,
+    flow_id BIGINT UNSIGNED NOT NULL,
+    version INT UNSIGNED NOT NULL,
+    day DATE NOT NULL,
+    steps SMALLINT UNSIGNED NOT NULL,
+    outcome ENUM('waiting','completed','handoff','limited') NOT NULL,
+    trace_json JSON NOT NULL,
+    PRIMARY KEY (tenant_id,message_id),
+    KEY idx_nivo_flow_turn_history (tenant_id,flow_id,message_id),
+    KEY idx_nivo_turn_version (tenant_id,flow_id,version),
+    CONSTRAINT fk_nivo_turn_version FOREIGN KEY (tenant_id,flow_id,version) REFERENCES nivo_flow_versions (tenant_id,flow_id,number)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE nivo_flow_usage (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    flow_id BIGINT UNSIGNED NOT NULL,
+    day DATE NOT NULL,
+    turns INT UNSIGNED NOT NULL DEFAULT 0,
+    steps INT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (tenant_id,flow_id,day),
+    CONSTRAINT fk_nivo_usage_flow FOREIGN KEY (tenant_id,flow_id) REFERENCES nivo_flows (tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE nivo_flow_jobs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    api_key_id BIGINT UNSIGNED NOT NULL,
+    conversation_id BIGINT UNSIGNED NOT NULL,
+    message_id BIGINT UNSIGNED NOT NULL,
+    node_id VARCHAR(36) NOT NULL,
+    input_text VARCHAR(2000) NOT NULL,
+    result_text VARCHAR(2000) NULL,
+    status ENUM('pending','completed','failed') NOT NULL DEFAULT 'pending',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at DATETIME NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_nivo_api_turn (tenant_id,message_id,node_id),
+    KEY idx_nivo_api_inbox (tenant_id,api_key_id,status,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

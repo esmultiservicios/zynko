@@ -6,6 +6,7 @@ require_once __DIR__.'/ChannelWebhookEvents.php';
 require_once __DIR__.'/ChannelProviderGateway.php';
 require_once __DIR__.'/AutomationEngine.php';
 require_once __DIR__.'/NivoEngine.php';
+require_once __DIR__.'/NivoFlowRuntime.php';
 require_once __DIR__.'/../Support/ChannelSecurity.php';
 require_once __DIR__.'/../Support/ChannelIdentity.php';
 require_once __DIR__.'/../Support/AccessPolicy.php';
@@ -35,10 +36,36 @@ final class ChannelIngress
     {
         try{$this->pdo->prepare('INSERT INTO system_event_logs(tenant_id,level,module,message,context_json) VALUES(?,?,?,?,?)')->execute([(int)$ch['tenant_id'],$level,'channel_provider',$message,json_encode(['channel_id'=>(int)$ch['id'],'provider'=>(string)$ch['type']])]);}catch(Throwable $e){}
     }
+    public function recordWebhook(array $channel,int $code,string $reason,int $received,int $processed):void
+    {
+        try{
+            $q=$this->pdo->prepare('INSERT INTO channel_webhook_health(
+                tenant_id,channel_id,last_received_at,last_processed_at,last_http,last_reason,accepted_count,skipped_count,rejected_count
+              ) VALUES(?,?,UTC_TIMESTAMP(),IF(? > 0,UTC_TIMESTAMP(),NULL),?,?,?,?,?)
+              ON DUPLICATE KEY UPDATE last_received_at=VALUES(last_received_at),
+                last_processed_at=COALESCE(VALUES(last_processed_at),last_processed_at),last_http=VALUES(last_http),last_reason=VALUES(last_reason),
+                accepted_count=accepted_count+VALUES(accepted_count),skipped_count=skipped_count+VALUES(skipped_count),
+                rejected_count=rejected_count+VALUES(rejected_count)');
+            $q->execute([(int)$channel['tenant_id'],(int)$channel['id'],$processed,$code,$reason,$processed,
+                $code<400&&$reason!=='ambiguous_asset'?max(0,$received-$processed):0,$code>=400||$reason==='ambiguous_asset'?max(1,$received):0]);
+        }catch(Throwable $error){
+            error_log('ZYNKO webhook diagnostics unavailable: '.get_class($error));
+        }
+    }
+
     public function handle(array $ch,array $events): int
     {
         ZynkoAccessPolicy::ensureTables($this->pdo);$count=0;$tid=(int)$ch['tenant_id'];$id=(int)$ch['id'];$type=(string)$ch['type'];$plan=zynkoPlanContext($this->pdo,$tid,false);$apiOnlyTenant=($plan['plan_code']??'')==='api_only';
-        foreach($events as $ev){$kind=(string)($ev['kind']??'');if(!empty(ChannelSecurity::settings($ch)['phone_conflict']))continue;if($kind==='watermark'){$this->gateway->applyWatermark($ch,(string)($ev['from']??''),(int)($ev['watermark']??0),(string)($ev['status']??'read'));$count++;continue;}if($kind==='status'){$this->gateway->applyStatus($ch,(string)($ev['external']??''),(string)($ev['status']??''),(string)($ev['from']??''),(int)($ev['error_code']??0));$count++;continue;}
+        foreach($events as $ev){$kind=(string)($ev['kind']??'');if(!empty(ChannelSecurity::settings($ch)['phone_conflict']))continue;
+            // Observe the provider's handover without taking control or invoking automation.
+            if($kind==='handover'){
+                $action=(string)($ev['handover']??'');
+                if(in_array($action,['pass_thread_control','take_thread_control','request_thread_control'],true)){
+                    $this->audit($ch,'info','Meta · '.$action);$count++;
+                }
+                continue;
+            }
+            if($kind==='watermark'){$this->gateway->applyWatermark($ch,(string)($ev['from']??''),(int)($ev['watermark']??0),(string)($ev['status']??'read'));$count++;continue;}if($kind==='status'){$this->gateway->applyStatus($ch,(string)($ev['external']??''),(string)($ev['status']??''),(string)($ev['from']??''),(int)($ev['error_code']??0));$count++;continue;}
             if(!zynkoPlanAllowsChannel($plan,$type))continue;
             $from=trim((string)($ev['from']??''));if($from===''||strlen($from)>190)continue;$external=trim((string)($ev['external']??''));if($kind!=='contact'&&$external==='')continue;
             // A single transaction serializes contact/conversation creation and receipt claim per channel.
@@ -69,12 +96,12 @@ final class ChannelIngress
                 if($media){foreach($media as $i=>&$f){if(!empty($f['provider_id'])&&$type==='whatsapp'&&ChannelSecurity::mode($ch)!=='qr_bridge')$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;elseif(!empty($f['provider_id'])&&in_array($type,['telegram','whatsapp','messenger','instagram'],true))$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;else unset($f['url']);}unset($f);$this->pdo->prepare('UPDATE messages SET media_json=? WHERE tenant_id=? AND id=?')->execute([json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$tid,$mid]);}
                 if($historical)$this->pdo->prepare('UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?) WHERE id=? AND tenant_id=?')->execute([$sentAt,$sentAt,$cid,$tid]);
                 else{$this->pdo->prepare("UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?),unread_count=unread_count+?,archived_at=NULL WHERE id=? AND tenant_id=?")->execute([$sentAt,$sentAt,$echo?0:1,$cid,$tid]);}
-                zynkoRealtimePublishMessage($this->pdo,$tid,$mid,['channel'=>$type,'sender'=>$sender]);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$type,'reason'=>$historical?'history_import':'provider_message','message_id'=>$mid],'conversation',(string)$cid);
+                zynkoRealtimePublishMessage($this->pdo,$tid,$mid,['channel'=>$type,'sender'=>$sender,'historical'=>$historical]);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$type,'reason'=>$historical?'history_import':'provider_message','message_id'=>$mid],'conversation',(string)$cid);
                 $this->pdo->commit();$count++;
             }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $e;}
             // Never respond to a historical message, an echo, a reaction, or media without a text caption.
-            if($echo||$historical||!$mid||$kind!=='message'||in_array($ev['message_type']??'text',['reaction','location','contacts'],true)||(!empty($ev['media'])&&preg_match('/^\[[^\]]+\]$/D',$text)))continue;
-            if(!$apiOnlyTenant)$this->automate($ch,$cid,$text,$name);
+            if($echo||$historical||!empty($ev['passive'])||!$mid||$kind!=='message'||in_array($ev['message_type']??'text',['reaction','location','contacts'],true)||(!empty($ev['media'])&&preg_match('/^\[[^\]]+\]$/D',$text)))continue;
+            if(!$apiOnlyTenant)$this->automate($ch,$cid,$mid,$text,$name);
         }
         $this->pdo->prepare('UPDATE channels SET last_event_at=NOW() WHERE id=? AND tenant_id=?')->execute([$id,$tid]);return $count;
     }
@@ -85,15 +112,23 @@ final class ChannelIngress
         if(!$contact){$this->pdo->prepare('INSERT INTO contacts(tenant_id,uuid,name,phone) VALUES(?,?,?,?)')->execute([$tid,self::uuid(),$name,$phone]);$contact=(int)$this->pdo->lastInsertId();}
         $this->pdo->prepare('INSERT INTO contact_identities(tenant_id,contact_id,channel_id,external_id,profile_json) VALUES(?,?,?,?,JSON_OBJECT())')->execute([$tid,$contact,$id,$from]);return $contact;
     }
-    private function automate(array $ch,int $cid,string $text,string $name): void
+    private function automate(array $ch,int $cid,int $mid,string $text,string $name): void
     {
         $tid=(int)$ch['tenant_id'];$mode=(string)(ChannelSecurity::settings($ch)['attention_mode']??'nivo');if($mode!=='nivo'||$ch['status']!=='connected')return;
         try{
-            // Serializes automation evaluation within one conversation. A manual assignment is rechecked before enqueue.
+            $company=$this->pdo->prepare('SELECT name FROM tenants WHERE id=?');
+            $company->execute([$tid]);
+            $companyName=(string)($company->fetchColumn()?:'la empresa');
+            $flow=(new NivoFlowRuntime($this->pdo,$this->root))->receive($tid,$cid,$mid,$name,$companyName);
+            if($flow!==null){
+                foreach($flow['outputs'] as $output)$this->gateway->dispatchQueued($tid,$output,$cid);
+                return;
+            }
+            // Serializes legacy automation within one conversation. Assignment is rechecked before enqueue.
             $key='zynko_auto_'.$tid.'_'.$cid;$q=$this->pdo->prepare('SELECT GET_LOCK(?,2)');$q->execute([$key]);if((int)$q->fetchColumn()!==1)return;
             try{
                 $q=$this->pdo->prepare('SELECT assigned_user_id,deleted_at FROM conversations WHERE id=? AND tenant_id=?');$q->execute([$cid,$tid]);$r=$q->fetch();if(!$r||!empty($r['assigned_user_id'])||!empty($r['deleted_at']))return;
-                $company=$this->pdo->prepare('SELECT name FROM tenants WHERE id=?');$company->execute([$tid]);$companyName=(string)($company->fetchColumn()?:'la empresa');$auto=AutomationEngine::evaluate($this->pdo,$tid,$cid,(string)$ch['type'],$text);$engine=($auto&&(!empty($auto['stop'])||!empty($auto['reply'])))?$auto:NivoEngine::evaluate($this->pdo,$tid,$cid,$text,(string)$ch['type'],$name,$companyName);$reply=trim((string)($engine['reply']??''));if($reply==='')return;
+                $auto=AutomationEngine::evaluate($this->pdo,$tid,$cid,(string)$ch['type'],$text);$engine=($auto&&(!empty($auto['stop'])||!empty($auto['reply'])))?$auto:NivoEngine::evaluate($this->pdo,$tid,$cid,$text,(string)$ch['type'],$name,$companyName);$reply=trim((string)($engine['reply']??''));if($reply==='')return;
                 $this->pdo->beginTransaction();$q=$this->pdo->prepare('SELECT assigned_user_id,deleted_at FROM conversations WHERE id=? AND tenant_id=? FOR UPDATE');$q->execute([$cid,$tid]);$r=$q->fetch();if(!$r||!empty($r['assigned_user_id'])||!empty($r['deleted_at'])){$this->pdo->rollBack();return;}
                 $this->pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'out','bot','text',?,'queued',NOW())")->execute([$tid,$cid,self::uuid(),$reply]);$out=(int)$this->pdo->lastInsertId();$this->gateway->enqueue($tid,$cid,$out);$this->pdo->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$cid,$tid]);zynkoRealtimePublishMessage($this->pdo,$tid,$out,['channel'=>$ch['type'],'sender'=>'bot']);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'message_id'=>$out],'conversation',(string)$cid);$this->pdo->commit();$this->gateway->dispatchQueued($tid,$out,$cid);
             }finally{$this->pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$key]);}

@@ -250,11 +250,45 @@ try{
   db()->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'in','contact','text',?,'received',NOW())")->execute([$tid,$cid,uuid4(),$text]);$inboundMessageId=(int)db()->lastInsertId();db()->prepare("UPDATE conversations SET unread_count=unread_count+1,last_message_at=NOW(),status=IF(assigned_user_id IS NULL,'open',status),archived_at=NULL WHERE id=? AND tenant_id=?")->execute([$cid,$tid]);zynkoRealtimePublishMessage(db(),$tid,$inboundMessageId,['channel'=>$ch['type'],'sender'=>'contact']);zynkoRealtimePublish(db(),$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$ch['type'],'reason'=>'inbound_message','message_id'=>$inboundMessageId],'conversation',(string)$cid);
   $ownership=db()->prepare('SELECT status,assigned_user_id FROM conversations WHERE id=? AND tenant_id=? LIMIT 1');$ownership->execute([$cid,$tid]);$ownerState=$ownership->fetch()?:[];$assignedUserId=(int)($ownerState['assigned_user_id']??0);
   $company=(string)(db()->query('SELECT name FROM tenants WHERE id='.(int)$tid)->fetchColumn()?:'la empresa');
-  if($assignedUserId>0){$engine=['reply'=>null,'handoff'=>true,'source'=>'handoff:assigned','sources'=>[],'reason'=>'human_assigned'];}
+  $flow=null;
+  if(!$assignedUserId&&(ChannelSecurity::settings($ch)['attention_mode']??'nivo')==='nivo'){
+   try{
+    require_once $root.'/app/Services/NivoFlowRuntime.php';
+    $flow=(new NivoFlowRuntime(db(),$root))->receive($tid,$cid,$inboundMessageId,$name,$company);
+   }catch(Throwable $error){
+    error_log('ZYNKO published API flow failed: '.get_class($error));
+    $flow=['reply'=>null,'handoff'=>true,'source'=>'nivo:flow-error','outputs'=>[]];
+   }
+  }
+  if($flow!==null){$engine=$flow;}
+  elseif($assignedUserId>0){$engine=['reply'=>null,'handoff'=>true,'source'=>'handoff:assigned','sources'=>[],'reason'=>'human_assigned'];}
   else{$automation=AutomationEngine::evaluate(db(),$tid,$cid,(string)$ch['type'],$text);$engine=($automation&&(!empty($automation['stop'])||!empty($automation['reply'])))?$automation:NivoEngine::evaluate(db(),$tid,$cid,$text,(string)$ch['type'],$name,$company);}
   $reply=$engine['reply']??null;$replyDelivery=null;if(!empty($engine['handoff'])&&$assignedUserId===0)db()->prepare("UPDATE conversations SET status='pending' WHERE id=? AND tenant_id=?")->execute([$cid,$tid]);
-  if($reply&&$assignedUserId===0&&(ChannelSecurity::settings($ch)['attention_mode']??'nivo')==='nivo'){db()->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'out','bot','text',?,'queued',NOW())")->execute([$tid,$cid,uuid4(),$reply]);$replyMessageId=(int)db()->lastInsertId();$replyDelivery=(new ChannelProviderGateway(db(),$root))->dispatch($ch,$from,$reply,[],$replyMessageId);db()->prepare("UPDATE messages SET status=? WHERE id=? AND tenant_id=?")->execute([$replyDelivery[2]['delivery_state']??($replyDelivery[0]?'sent':'failed'),$replyMessageId,$tid]);db()->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$cid,$tid]);zynkoRealtimePublishMessage(db(),$tid,$replyMessageId,['channel'=>$ch['type'],'sender'=>'bot']);zynkoRealtimePublish(db(),$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$ch['type'],'reason'=>'bot_reply','message_id'=>$replyMessageId],'conversation',(string)$cid);}
+  if($flow!==null){
+   $gateway=new ChannelProviderGateway(db(),$root);
+   foreach($flow['outputs'] as $output)$replyDelivery=$gateway->dispatchQueued($tid,$output,$cid);
+  }
+  if($flow===null&&$reply&&$assignedUserId===0&&(ChannelSecurity::settings($ch)['attention_mode']??'nivo')==='nivo'){db()->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'out','bot','text',?,'queued',NOW())")->execute([$tid,$cid,uuid4(),$reply]);$replyMessageId=(int)db()->lastInsertId();$replyDelivery=(new ChannelProviderGateway(db(),$root))->dispatch($ch,$from,$reply,[],$replyMessageId);db()->prepare("UPDATE messages SET status=? WHERE id=? AND tenant_id=?")->execute([$replyDelivery[2]['delivery_state']??($replyDelivery[0]?'sent':'failed'),$replyMessageId,$tid]);db()->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$cid,$tid]);zynkoRealtimePublishMessage(db(),$tid,$replyMessageId,['channel'=>$ch['type'],'sender'=>'bot']);zynkoRealtimePublish(db(),$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$ch['type'],'reason'=>'bot_reply','message_id'=>$replyMessageId],'conversation',(string)$cid);}
   $resp=['ok'=>true,'message'=>'Mensaje recibido por ZYNKO.','data'=>['conversation_id'=>$cid,'channel'=>$ch['type'],'nivo'=>['reply'=>$reply,'handoff'=>(bool)($engine['handoff']??false),'source'=>$engine['source']??null,'sources'=>$engine['sources']??[],'reason'=>$engine['reason']??null],'delivery_note'=>$reply?($replyDelivery&&$replyDelivery[0]?'La respuesta de NIVO fue despachada por el canal conectado.':'La respuesta quedó registrada, pero el proveedor reportó un fallo de entrega.'):($assignedUserId>0?'La conversación está bajo atención humana; NIVO no respondió automáticamente.':null)]];$json=json_encode($resp,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);if($idem!=='')db()->prepare('INSERT INTO api_idempotency(tenant_id,idempotency_key,response_json,http_status,created_at) VALUES(?,?,?,?,NOW())')->execute([$tid,$idem,$json,200]);logReq($tid,(int)$key['id'],'v1/messages/receive',$idem,200,$j);http_response_code(200);echo $json;exit;
+ }
+ if($path==='v1/nivo/flow-jobs'&&in_array($method,['GET','POST'],true)){
+  hasScope($key,'nivo:context');
+  if($apiOnly||!zynkoPlanAllowsModule(zynkoPlanContext(db(),$tid,false),'chatbot'))out(403,false,'NIVO no está disponible para esta clave.');
+  if($method==='GET'){
+   $q=db()->prepare("SELECT id,input_text,created_at FROM nivo_flow_jobs WHERE tenant_id=? AND api_key_id=? AND status='pending' AND created_at>DATE_SUB(NOW(),INTERVAL 15 MINUTE) ORDER BY id LIMIT 25");
+   $q->execute([$tid,(int)$key['id']]);
+   out(200,true,'Solicitudes disponibles.',['jobs'=>$q->fetchAll(PDO::FETCH_ASSOC)]);
+  }
+  $input=body();$id=filter_var($input['id']??0,FILTER_VALIDATE_INT);$status=$input['status']??'';$value=$input['value']??'';
+  if(!$id||!in_array($status,['completed','failed'],true)||!is_string($value)||mb_strlen($value)>2000)out(422,false,'Resultado inválido.');
+  $q=db()->prepare("UPDATE nivo_flow_jobs SET status=?,result_text=?,completed_at=NOW() WHERE tenant_id=? AND api_key_id=? AND id=? AND status='pending' AND created_at>DATE_SUB(NOW(),INTERVAL 15 MINUTE)");
+  $q->execute([$status,$value,$tid,(int)$key['id'],$id]);
+  if(!$q->rowCount()){
+   $q=db()->prepare('SELECT status,result_text FROM nivo_flow_jobs WHERE tenant_id=? AND api_key_id=? AND id=?');
+   $q->execute([$tid,(int)$key['id'],$id]);$stored=$q->fetch();
+   if(!$stored||$stored['status']!==$status||$stored['result_text']!==$value)out(409,false,'Solicitud no disponible para completar.');
+  }
+  out(200,true,'Resultado guardado.');
  }
  if($method==='POST'&&$path==='v1/nivo/context'){
   hasScope($key,'nivo:context');

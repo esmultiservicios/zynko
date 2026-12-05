@@ -346,3 +346,246 @@ CREATE TABLE IF NOT EXISTS service_incident_history (
     INDEX idx_incident_history(tenant_id,incident_id,id),
     CONSTRAINT fk_history_incident FOREIGN KEY(tenant_id,incident_id) REFERENCES service_incidents(tenant_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- r12: platform infrastructure monitors and bounded history.
+CREATE TABLE IF NOT EXISTS infrastructure_monitors (
+    id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    owner_id BIGINT UNSIGNED NOT NULL,
+    product VARCHAR(100) NOT NULL,
+    label VARCHAR(100) NOT NULL,
+    description VARCHAR(500) NOT NULL DEFAULT '',
+    target_code VARCHAR(64) NOT NULL,
+    method ENUM('GET','HEAD') NOT NULL DEFAULT 'GET',
+    expected_http SMALLINT UNSIGNED NOT NULL DEFAULT 200,
+    expected_text VARCHAR(160) NOT NULL DEFAULT '',
+    interval_seconds INT UNSIGNED NOT NULL DEFAULT 60,
+    timeout_ms INT UNSIGNED NOT NULL DEFAULT 1500,
+    degradation_ms INT UNSIGNED NOT NULL DEFAULT 1000,
+    failure_threshold TINYINT UNSIGNED NOT NULL DEFAULT 2,
+    recovery_threshold TINYINT UNSIGNED NOT NULL DEFAULT 2,
+    failures TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    successes TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    severity ENUM('info','low','medium','high','critical') NOT NULL DEFAULT 'high',
+    recipients VARCHAR(600) NOT NULL DEFAULT '',
+    maintenance_until DATETIME NULL,
+    state VARCHAR(20) NOT NULL DEFAULT 'pending',
+    enabled TINYINT NOT NULL DEFAULT 1,
+    notify TINYINT NOT NULL DEFAULT 1,
+    create_incident TINYINT NOT NULL DEFAULT 1,
+    incident_id BIGINT UNSIGNED NULL,
+    retired_at DATETIME NULL,
+    next_check_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_monitor_due(tenant_id,enabled,next_check_at,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS infrastructure_monitor_results (
+    id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    monitor_id BIGINT UNSIGNED NOT NULL,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    state VARCHAR(20) NOT NULL,
+    response_ms INT UNSIGNED NOT NULL,
+    reason VARCHAR(80) NOT NULL,
+    checked_at DATETIME NOT NULL,
+    INDEX idx_monitor_history(tenant_id,monitor_id,checked_at,id),
+    INDEX idx_monitor_expiry(tenant_id,checked_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS infrastructure_agent_status (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    agent_code VARCHAR(64) NOT NULL,
+    reported_epoch BIGINT UNSIGNED NOT NULL,
+    received_at DATETIME NOT NULL,
+    metrics_json JSON NOT NULL,
+    PRIMARY KEY (tenant_id,agent_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- r12: monitor administration metadata and tenant catalogs.
+CREATE TABLE IF NOT EXISTS infrastructure_monitor_catalog (
+    id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    kind ENUM('product','category','group') NOT NULL,
+    name VARCHAR(100) NOT NULL,
+    recipients VARCHAR(600) NOT NULL DEFAULT '',
+    archived_at DATETIME NULL,
+    UNIQUE KEY uq_infra_catalog_name(tenant_id,kind,name),
+    KEY idx_infra_catalog_active(tenant_id,kind,archived_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitor_catalog' AND COLUMN_NAME='description'), 'SELECT 1', 'ALTER TABLE infrastructure_monitor_catalog ADD COLUMN description VARCHAR(500) NOT NULL DEFAULT ''''');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitor_catalog' AND COLUMN_NAME='enabled'), 'SELECT 1', 'ALTER TABLE infrastructure_monitor_catalog ADD COLUMN enabled TINYINT(1) NOT NULL DEFAULT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitor_catalog' AND COLUMN_NAME='recipient_user_ids'), 'SELECT 1', 'ALTER TABLE infrastructure_monitor_catalog ADD COLUMN recipient_user_ids JSON NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitors' AND COLUMN_NAME='target_config'), 'SELECT 1', 'ALTER TABLE infrastructure_monitors ADD COLUMN target_config JSON NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitors' AND COLUMN_NAME='category_id'), 'SELECT 1', 'ALTER TABLE infrastructure_monitors ADD COLUMN category_id BIGINT UNSIGNED NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitors' AND COLUMN_NAME='group_id'), 'SELECT 1', 'ALTER TABLE infrastructure_monitors ADD COLUMN group_id BIGINT UNSIGNED NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitors' AND COLUMN_NAME='notify_down'), 'SELECT 1', 'ALTER TABLE infrastructure_monitors ADD COLUMN notify_down TINYINT NOT NULL DEFAULT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitors' AND COLUMN_NAME='notify_degraded'), 'SELECT 1', 'ALTER TABLE infrastructure_monitors ADD COLUMN notify_degraded TINYINT NOT NULL DEFAULT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitors' AND COLUMN_NAME='notify_up'), 'SELECT 1', 'ALTER TABLE infrastructure_monitors ADD COLUMN notify_up TINYINT NOT NULL DEFAULT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitors' AND COLUMN_NAME='state_changed_at'), 'SELECT 1', 'ALTER TABLE infrastructure_monitors ADD COLUMN state_changed_at DATETIME NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+-- r12: aggregate authorized webhook diagnostics without retaining private payloads.
+CREATE TABLE IF NOT EXISTS channel_webhook_health (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    channel_id BIGINT UNSIGNED NOT NULL,
+    last_received_at DATETIME NOT NULL,
+    last_processed_at DATETIME NULL,
+    last_http SMALLINT UNSIGNED NOT NULL,
+    last_reason VARCHAR(48) NOT NULL,
+    accepted_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    skipped_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    rejected_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY(tenant_id,channel_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- r12: recognized browsers use independent random tokens, never login credentials.
+CREATE TABLE IF NOT EXISTS account_recognized_devices (
+    user_id BIGINT UNSIGNED NOT NULL,
+    token_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    created_at DATETIME NOT NULL,
+    last_seen_at DATETIME NOT NULL,
+    expires_at DATETIME NOT NULL,
+    PRIMARY KEY (user_id,token_hash),
+    INDEX idx_recognized_expiry(expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- r12: monitored state transitions leave a durable, deduplicated notification.
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitors' AND COLUMN_NAME='incident_alerts'), 'SELECT 1', 'ALTER TABLE infrastructure_monitors ADD COLUMN incident_alerts JSON NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+CREATE TABLE IF NOT EXISTS infrastructure_monitor_mail (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    monitor_id BIGINT UNSIGNED NOT NULL,
+    result_id BIGINT UNSIGNED NOT NULL,
+    recipient VARCHAR(190) NOT NULL,
+    payload_json JSON NOT NULL,
+    state ENUM('queued','sending','accepted','failed','uncertain') NOT NULL DEFAULT 'queued',
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    next_attempt_at DATETIME NOT NULL,
+    claimed_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_infra_transition_recipient(tenant_id,monitor_id,result_id,recipient),
+    KEY idx_infra_mail_due(tenant_id,state,next_attempt_at,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- NIVO Flow Builder: draft, immutable versions, channel routing and durable execution.
+CREATE TABLE IF NOT EXISTS nivo_flows (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    draft_json JSON NOT NULL,
+    revision INT UNSIGNED NOT NULL DEFAULT 1,
+    archived_at DATETIME NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_nivo_flow_tenant (tenant_id,id),
+    KEY idx_nivo_flow_list (tenant_id,archived_at,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS nivo_flow_versions (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    flow_id BIGINT UNSIGNED NOT NULL,
+    number INT UNSIGNED NOT NULL,
+    graph_json JSON NOT NULL,
+    published_by BIGINT UNSIGNED NOT NULL,
+    published_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tenant_id,flow_id,number),
+    CONSTRAINT fk_nivo_version_flow FOREIGN KEY (tenant_id,flow_id) REFERENCES nivo_flows (tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS nivo_flow_channels (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    channel_id BIGINT UNSIGNED NOT NULL,
+    flow_id BIGINT UNSIGNED NOT NULL,
+    version INT UNSIGNED NOT NULL,
+    PRIMARY KEY (tenant_id,channel_id),
+    KEY idx_nivo_flow_channel_version (tenant_id,flow_id,version),
+    CONSTRAINT fk_nivo_channel_version FOREIGN KEY (tenant_id,flow_id,version) REFERENCES nivo_flow_versions (tenant_id,flow_id,number)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS nivo_flow_runs (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    conversation_id BIGINT UNSIGNED NOT NULL,
+    flow_id BIGINT UNSIGNED NOT NULL,
+    version INT UNSIGNED NOT NULL,
+    node_id VARCHAR(36) NULL,
+    variables_json JSON NOT NULL,
+    state ENUM('waiting','completed','handoff','limited') NOT NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (tenant_id,conversation_id),
+    KEY idx_nivo_run_version (tenant_id,flow_id,version),
+    CONSTRAINT fk_nivo_run_version FOREIGN KEY (tenant_id,flow_id,version) REFERENCES nivo_flow_versions (tenant_id,flow_id,number)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS nivo_flow_turns (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    message_id BIGINT UNSIGNED NOT NULL,
+    conversation_id BIGINT UNSIGNED NOT NULL,
+    flow_id BIGINT UNSIGNED NOT NULL,
+    version INT UNSIGNED NOT NULL,
+    day DATE NOT NULL,
+    steps SMALLINT UNSIGNED NOT NULL,
+    outcome ENUM('waiting','completed','handoff','limited') NOT NULL,
+    trace_json JSON NOT NULL,
+    PRIMARY KEY (tenant_id,message_id),
+    KEY idx_nivo_flow_turn_history (tenant_id,flow_id,message_id),
+    KEY idx_nivo_turn_version (tenant_id,flow_id,version),
+    CONSTRAINT fk_nivo_turn_version FOREIGN KEY (tenant_id,flow_id,version) REFERENCES nivo_flow_versions (tenant_id,flow_id,number)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS nivo_flow_usage (
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    flow_id BIGINT UNSIGNED NOT NULL,
+    day DATE NOT NULL,
+    turns INT UNSIGNED NOT NULL DEFAULT 0,
+    steps INT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (tenant_id,flow_id,day),
+    CONSTRAINT fk_nivo_usage_flow FOREIGN KEY (tenant_id,flow_id) REFERENCES nivo_flows (tenant_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS nivo_flow_jobs (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    api_key_id BIGINT UNSIGNED NOT NULL,
+    conversation_id BIGINT UNSIGNED NOT NULL,
+    message_id BIGINT UNSIGNED NOT NULL,
+    node_id VARCHAR(36) NOT NULL,
+    input_text VARCHAR(2000) NOT NULL,
+    result_text VARCHAR(2000) NULL,
+    status ENUM('pending','completed','failed') NOT NULL DEFAULT 'pending',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at DATETIME NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_nivo_api_turn (tenant_id,message_id,node_id),
+    KEY idx_nivo_api_inbox (tenant_id,api_key_id,status,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

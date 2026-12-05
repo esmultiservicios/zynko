@@ -159,3 +159,11 @@ Por eso el Web Chat de una empresa utiliza exactamente el motor NIVO IA y la bas
 - Se mantiene la resolución contextual y tolerante a variaciones ortográficas introducida en versiones anteriores.
 - Las respuestas de satisfacción del Web Chat se presentan en un módulo administrativo dedicado para evaluar resolución y utilidad de NIVO.
 - La documentación de capacidades e historial se publica de forma versionada.
+
+## Flujos de conversación
+
+Desde **NIVO IA → Flujos de conversación**, los propietarios y administradores pueden conectar bloques, guardar borradores, simular varios mensajes y publicar en un canal autorizado para NIVO. Las conversaciones en curso conservan su versión. Restaurar una versión copia su grafo al borrador. La publicación posterior actualiza los canales que seleccione el operador. Archivar retira las asignaciones para conversaciones nuevas.
+
+El bloque de conocimiento lee fuentes aprobadas de la empresa. Las instrucciones acotan la búsqueda y los datos del visitante se insertan mediante variables. El límite de turnos se renueva a medianoche UTC. El historial identifica el turno, la versión, el resultado y los bloques ejecutados. Las plantillas se validan con el proveedor durante el envío y requieren WhatsApp Cloud API o Coexistence.
+
+Una integración API usa una clave vigente de la misma empresa con permiso `nivo:context` y un plan con acceso a API. El sistema autorizado puede consultar las solicitudes pendientes con `GET /api.php?r=v1/nivo/flow-jobs`. Para registrar un resultado, envía a esa misma ruta un POST JSON con `id`, `status` (`completed` o `failed`) y `value` (texto de hasta 2000 caracteres). La conversación recoge el resultado al recibir el siguiente mensaje. El bloque puede mostrar un mensaje mientras espera. Tras 15 minutos, una solicitud pendiente sigue la salida de fallo. El simulador usa esa salida sin contactar al sistema externo.

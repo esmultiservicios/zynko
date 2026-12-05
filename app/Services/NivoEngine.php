@@ -338,6 +338,19 @@ final class NivoEngine
         }
     }
 
+    public static function flowRequiresHuman(string $message,array $policy,array $settings,array $hours,?DateTimeImmutable $now=null): bool
+    {
+        if(mb_strlen($message)>max(200,min(10000,(int)($policy['max_input_chars']??3000))))return true;
+        if(!empty($policy['business_hours_only'])&&!self::inBusinessHours($hours,$now))return true;
+        $normalized=self::norm($message);
+        foreach(preg_split('/[,\n]+/u',(string)($policy['blocked_keywords']??''))?:[] as $entry){
+            $word=self::norm($entry);
+            if($word!==''&&str_contains($normalized,$word))return true;
+        }
+        $keywords=array_filter(array_map([self::class,'norm'],explode(',',(string)($settings['handoff_keywords']??'agente, asesor, persona, humano, representante'))));
+        return self::explicitHandoffRequested($message,$keywords);
+    }
+
     public static function evaluate(PDO $pdo,int $tenantId,int $conversationId,string $message,string $channelType,string $contactName,string $companyName): array
     {
         $result=['enabled'=>false,'reply'=>null,'handoff'=>false,'source'=>null,'sources'=>[],'confidence'=>'none','channel'=>$channelType,'reason'=>'inactive'];
@@ -589,8 +602,8 @@ final class NivoEngine
         $result['reply']=$reply;$result['source']=$source;$result['confidence']=$confidence;$result['handoff']=$handoff;$result['reason']='reply';return $result;
     }
 
-    private static function inBusinessHours(array $hours): bool
+    public static function inBusinessHours(array $hours,?DateTimeImmutable $now=null): bool
     {
-        if(empty($hours['enabled']))return true;$now=new DateTimeImmutable('now');$day=(int)$now->format('N');$hm=$now->format('H:i');$days=array_map('intval',$hours['days']??[]);$start=$day===6?($hours['saturday_start']??($hours['start']??'08:00')):($hours['start']??'08:00');$end=$day===6?($hours['saturday_end']??($hours['end']??'17:00')):($hours['end']??'17:00');$ok=in_array($day,$days,true)&&$hm>=$start&&$hm<=$end;$today=$now->format('Y-m-d');foreach(($hours['special_dates']??[]) as $special){if(($special['date']??'')!==$today)continue;if(($special['type']??'closed')==='closed')return false;$ss=$special['start']??'';$se=$special['end']??'';return $ss!==''&&$se!==''&&$hm>=$ss&&$hm<=$se;}return $ok;
+        if(empty($hours['enabled']))return true;$now??=new DateTimeImmutable('now');$day=(int)$now->format('N');$hm=$now->format('H:i');$days=array_map('intval',$hours['days']??[]);$start=$day===6?($hours['saturday_start']??($hours['start']??'08:00')):($hours['start']??'08:00');$end=$day===6?($hours['saturday_end']??($hours['end']??'17:00')):($hours['end']??'17:00');$ok=in_array($day,$days,true)&&$hm>=$start&&$hm<=$end;$today=$now->format('Y-m-d');foreach(($hours['special_dates']??[]) as $special){if(($special['date']??'')!==$today)continue;if(($special['type']??'closed')==='closed')return false;$ss=$special['start']??'';$se=$special['end']??'';return $ss!==''&&$se!==''&&$hm>=$ss&&$hm<=$se;}return $ok;
     }
 }

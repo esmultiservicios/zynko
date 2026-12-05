@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/Environment.php';
+require_once __DIR__.'/WebSocketProbe.php';
 
 
 final class ZynkoServerHealth
@@ -64,32 +65,38 @@ final class ZynkoServerHealth
             :  'Dirección interna usada por el servicio WebSocket. El servicio es el proceso que mantiene abierta la comunicación en tiempo real.';
         $add($items,'ws_host','WS_HOST',$wsHostStatus,$wsHost,$wsHostDetail,'Tiempo real');
 
-        $tcp = $this->tcp($wsHost,$wsPort,0.7);
-        $add($items,'ws_internal','WebSocket interno',$tcp?'ok':'error',$wsHost.':'.$wsPort,$tcp?'El puerto interno acepta conexiones TCP.': 'El servicio WebSocket no está aceptando conexiones en esta dirección y puerto.','Tiempo real');
+        $checkHost=match($wsHost){'localhost'=>'127.0.0.1','::1'=>'[::1]',default=>$wsHost};
+        $key=(string)($this->env['APP_KEY']??'');
+        $loopback=in_array($checkHost,['127.0.0.1','[::1]'],true);
+        $internal=$loopback?ZynkoWebSocketProbe::check('ws://'.$checkHost.':'.$wsPort.'/',$key):['state'=>'invalid','http'=>0];
+        $tcp=$internal['state']==='authenticated';
+        $add($items,'ws_internal','WebSocket interno',$tcp?'ok':'error',$wsHost.':'.$wsPort,ZynkoWebSocketProbe::detail($internal),'Tiempo real');
 
-        $pidFile = $this->root.'/storage/websocket.pid';
-        $pid = is_file($pidFile) ? trim((string)@file_get_contents($pidFile)) : '';
-        $pidNumeric = $pid !== '' && ctype_digit($pid);
-        $pidConfirmed = false;
-        if ($pidNumeric && function_exists('posix_kill')) {
-            $pidConfirmed = @posix_kill((int)$pid,0);
+        $pidFile=$this->root.'/storage/websocket.pid';
+        $pid=is_readable($pidFile)?trim((string)file_get_contents($pidFile)):'';
+        $proc=ctype_digit($pid)?'/proc/'.$pid:'';
+        $pidConfirmed=false;
+        $executable='';
+        if($proc!==''&&function_exists('posix_geteuid')&&is_readable($proc.'/cmdline')&&fileowner($proc)===posix_geteuid()){
+            $command=explode("\0",rtrim((string)file_get_contents($proc.'/cmdline'),"\0"));
+            $pidConfirmed=count($command)===2&&realpath($command[1])===realpath($this->root.'/websocket/server.php')
+                && preg_match('/^(?:ea-php[0-9]+|php(?:-cgi)?[0-9.]*)$/D',basename($command[0]))===1;
+            if($pidConfirmed)$executable=basename($command[0]);
         }
-        // En hosting compartido posix_kill puede no estar disponible aun cuando el daemon está vivo.
-        // Si el puerto interno responde, consideramos el runtime activo y dejamos el PID como dato informativo.
-        $pidOk = $pidConfirmed || $tcp;
-        $pidDetail = $pidConfirmed
-            ?  'Proceso confirmado. PID es el identificador numérico que el servidor asigna al servicio WebSocket.'
-            : ($tcp ?  'El puerto interno responde. El hosting no permitió comprobar el identificador del proceso desde PHP, pero el servicio está accesible.' :  'No se pudo confirmar el proceso y el puerto interno tampoco responde.');
-        $add($items,'ws_pid','Proceso WebSocket',$pidOk?'ok':'warning',$pid ?: 'Sin PID',$pidDetail,'Tiempo real');
+        $add($items,'ws_pid','Proceso WebSocket',$pidConfirmed?'ok':'warning',$pidConfirmed?$pid.' · '.$executable:'Identidad no comprobada',
+            $pidConfirmed?'Confirmado por PID, propietario y ruta de ejecución.':'Comprueba el proceso como usuario cPanel con bash bin/manage-websocket.sh status.','Tiempo real');
 
         $disabledFns=array_filter(array_map('trim',explode(',',strtolower((string)ini_get('disable_functions')))));
         $controlFns=['exec','proc_open','shell_exec','system','passthru','popen'];
         $availableControl=array_values(array_filter($controlFns,static fn(string $fn): bool => function_exists($fn) && !in_array($fn,$disabledFns,true)));
-        $controlOk=!empty($availableControl);
-        $add($items,'ws_runtime_control','Control desde panel',$controlOk?'ok':'warning',$controlOk?implode(', ',$availableControl):'Bloqueado por hosting',$controlOk? 'El panel dispone de al menos un método permitido por el hosting para iniciar, detener o reiniciar el servicio WebSocket.': 'El hosting bloquea la administración de procesos desde PHP. El Update/Deploy de Git/cPanel puede seguir reiniciando WebSocket automáticamente, pero el panel no puede saltarse esa política.','Tiempo real');
+        $controlOk=PHP_OS_FAMILY!=='Windows'&&is_executable('/bin/bash')&&!empty($availableControl);
+        $add($items,'ws_runtime_control','Control desde panel',$controlOk?'ok':'warning',$controlOk?implode(', ',$availableControl):'Bloqueado por hosting',$controlOk? 'El panel dispone de al menos un método permitido por el hosting para iniciar, detener o reiniciar el servicio WebSocket.': 'PHP web no dispone de control de procesos persistentes. Ejecuta bash bin/manage-websocket.sh desde Terminal de cPanel como usuario del servicio.','Tiempo real');
 
         $marker = $this->root.'/storage/websocket.restart.marker';
         $markerTime = is_file($marker) ? (int)@filemtime($marker) : 0;
+        $add($items,'ws_last_restart','Último arranque WebSocket',$markerTime?'ok':'warning',
+            $markerTime?gmdate('Y-m-d H:i:s',$markerTime).' UTC':'Sin registro',
+            'El marcador se actualiza al confirmar un inicio nuevo. Para revisar errores operativos consulta storage/logs/websocket.log.','Tiempo real');
         $watched = [$this->root.'/websocket/server.php',$this->root.'/app/Support/Realtime.php',$this->root.'/.htaccess',zynkoEnvFile($this->root)];
         $latestChange = 0;
         foreach ($watched as $watchedFile) { if (is_file($watchedFile)) $latestChange=max($latestChange,(int)@filemtime($watchedFile)); }
@@ -109,31 +116,17 @@ final class ZynkoServerHealth
             $port = (int)($this->env['WS_PUBLIC_PORT'] ?? $wsPort);
             $publicUrl = $scheme.'://'.$host.($scheme==='ws'?':'.$port:'').'/ws';
         }
-        $publicCheck = $this->publicWebSocket($publicUrl);
-        $publicStatus = $publicCheck['ok'] ? 'ok' : 'error';
-        $add($items,'ws_public','WebSocket público',$publicStatus,$publicUrl,$publicCheck['detail'],'Tiempo real');
-
-        $wsRunning = $tcp && $publicCheck['ok'];
-        $add(
-            $items,
-            'ws_state',
-            'Estado WebSocket',
-            $wsRunning ? 'ok' : 'error',
-            $wsRunning ? 'Ejecutándose' : 'Detenido / no disponible',
-            $wsRunning
-                ? 'La comunicación en tiempo real está disponible tanto internamente como desde la URL pública.'
-                : 'El tiempo real no está completamente operativo. Revisa WebSocket interno, proceso y WebSocket público en esta misma sección.',
-            'Tiempo real'
-        );
-
-        $proxyHost='';$proxyPort=0;$htaccess=$this->root.'/.htaccess';
-        if(is_file($htaccess)){
-            $raw=(string)@file_get_contents($htaccess);
-            if(preg_match('#RewriteRule\s+\^ws/\?\$\s+ws://([^/:\s]+):(\d+)/#i',$raw,$m)){$proxyHost=(string)$m[1];$proxyPort=(int)$m[2];}
-        }
-        $proxyCompatible = $proxyHost!=='' && $proxyPort>0 && $proxyHost===$wsHost && $proxyPort===$wsPort;
-        $proxyValue=$proxyHost!==''?('Apache → '.$proxyHost.':'.$proxyPort):'Regla /ws no detectada';
-        $add($items,'ws_proxy_alignment', 'Ruta Apache / servicio',$proxyCompatible?'ok':'error',$proxyValue,$proxyCompatible? 'La ruta pública /ws de Apache y el servicio WebSocket usan exactamente la misma dirección y puerto.': 'La ruta /ws de Apache y WS_HOST/WS_PORT no coinciden. El navegador puede fallar aunque el servicio esté activo.','Tiempo real');
+        $publicCheck=ZynkoWebSocketProbe::check($publicUrl,$key);
+        $publicStatus=$publicCheck['state']==='authenticated'?'ok':($publicCheck['state']==='auth_required'?'warning':'error');
+        $publicValue=$publicCheck['http']?'HTTP '.$publicCheck['http']:$publicCheck['state'];
+        $publicDetail=ZynkoWebSocketProbe::detail($publicCheck);
+        $add($items,'ws_public','WebSocket público',$publicStatus,$publicValue,$publicDetail,'Tiempo real');
+        $add($items,'ws_state','Estado WebSocket',$tcp?$publicStatus:'error',
+            $tcp?($publicStatus==='ok'?'Operativo':'Proxy público sin confirmar'):'Handshake interno sin confirmar',
+            $tcp?$publicDetail:ZynkoWebSocketProbe::detail($internal),'Tiempo real');
+        $proxyStatus=$publicCheck['state']==='authenticated'?'ok':($publicCheck['state']==='auth_required'?'warning':'error');
+        $add($items,'ws_proxy_alignment','Ruta Apache / servicio',$proxyStatus,$publicValue,
+            $publicDetail.' Se sondea la ruta efectiva, incluido un proxy de VirtualHost externo al repositorio.','Tiempo real');
 
         $storage = $this->root.'/storage';
         $storageOk = is_dir($storage) && is_writable($storage);
@@ -195,18 +188,4 @@ final class ZynkoServerHealth
         fclose($fp);return true;
     }
 
-    private function publicWebSocket(string $url): array
-    {
-        if(!preg_match('#^wss?://#i',$url)) return ['ok'=>false,'detail'=>'La URL pública no usa ws:// o wss://.'];
-        $httpUrl = preg_replace('#^wss://#i','https://',$url);
-        $httpUrl = preg_replace('#^ws://#i','http://',$httpUrl);
-        if(function_exists('curl_init')){
-            $ch=curl_init($httpUrl);
-            curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_HEADER=>false,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>2,CURLOPT_TIMEOUT=>4,CURLOPT_HTTPHEADER=>['Connection: Upgrade','Upgrade: websocket','Sec-WebSocket-Version: 13','Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==']]);
-            curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);$error=(string)curl_error($ch);curl_close($ch);
-            if(in_array($status,[101,400,401,426],true)) return ['ok'=>true,'detail'=>'El endpoint público llega al servicio WebSocket (HTTP '.$status.').'];
-            return ['ok'=>false,'detail'=>$error!==''?$error:'El endpoint respondió HTTP '.$status.'.'];
-        }
-        return ['ok'=>false,'detail'=>'cURL no está disponible para validar el endpoint público.'];
-    }
 }

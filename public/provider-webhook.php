@@ -14,7 +14,8 @@ try{
     if($uuid!==''){if(!preg_match('/^[0-9a-f-]{36}$/iD',$uuid))webhookOut(404,['ok'=>false]);$q=$pdo->prepare('SELECT * FROM channels WHERE uuid=? LIMIT 1');$q->execute([$uuid]);$hint=$q->fetch();if(!$hint)webhookOut(404,['ok'=>false]);}
     $method=$_SERVER['REQUEST_METHOD']??'GET';
     if($method==='GET'){
-        $expected=$hint?(string)(ChannelSecurity::settings($hint)['verify_token']??''):(string)($env['META_WEBHOOK_VERIFY_TOKEN']??'');
+        $defaultToken=trim((string)($env['META_WEBHOOK_VERIFY_TOKEN']??''))?:trim((string)($env['META_VERIFY_TOKEN']??''));
+        $expected=$hint?trim((string)(ChannelSecurity::settings($hint)['verify_token']??'')):$defaultToken;
         if($expected!==''&&($_GET['hub_mode']??'subscribe')==='subscribe'&&hash_equals($expected,(string)($_GET['hub_verify_token']??''))){header('Content-Type: text/plain; charset=utf-8');echo (string)($_GET['hub_challenge']??'');exit;}
         webhookOut(403,['ok'=>false]);
     }
@@ -54,8 +55,24 @@ try{
         $channels=$ingress->findMeta($batch['type'],$batch['asset'],$batch['account']);$authorized=[];
         foreach($channels as $channel){if(ChannelSecurity::verifiesMeta($raw,$signature,ChannelSecurity::metaSecret($channel,$env)))$authorized[]=$channel;}
         // Ambiguous legacy bindings are never routed to an arbitrary tenant.
-        if(count($authorized)!==1){if(count($authorized)>1)foreach($authorized as $ch)$ingress->audit($ch,'error','Activo ambiguo: webhook aislado hasta resolver conexión duplicada.');continue;}
-        $processed+=$ingress->handle($authorized[0],$batch['events']);
+        if(count($authorized)!==1){
+            if(count($authorized)>1){
+                foreach($authorized as $ch)$ingress->recordWebhook($ch,200,'ambiguous_asset',count($batch['events']),0);
+            }
+            continue;
+        }
+        $ch=$authorized[0];
+        $events=$batch['events'];
+        try{
+            $count=$ingress->handle($ch,$events);
+            $processed+=$count;
+            $reason=$count>0?'processed':($events?'ignored':'empty_batch');
+            $ingress->recordWebhook($ch,200,$reason,count($events),$count);
+        }catch(Throwable $error){
+            if($pdo->inTransaction())$pdo->rollBack();
+            $ingress->recordWebhook($ch,503,'processing_failed',count($events),0);
+            throw $error;
+        }
     }
     webhookOut(200,['ok'=>true,'processed'=>$processed]);
 }catch(Throwable $e){if(isset($pdo)&&$pdo->inTransaction())$pdo->rollBack();error_log('ZYNKO provider webhook processing failed ('.get_class($e).')');webhookOut(503,['ok'=>false,'message'=>'No se pudo procesar el evento.']);}

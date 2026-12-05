@@ -22,6 +22,7 @@ unset($_SESSION['zynko_security_notice'],$_SESSION['zynko_new_recovery_codes']);
 $setup=$_SESSION['zynko_security_setup']??null;
 if($setup && $setup['expires']<time()){unset($_SESSION['zynko_security_setup']);$setup=null;}
 $canManage=!zynkoIsImpersonating();
+$knownBrowser=$canManage&&zynkoRecognizedBrowser($db,$uid);
 $english=zynkoLanguage()==='en';
 $tr=static fn(string $es,string $en):string=>$english?$en:$es;
 $sessionZone=zynkoSecurityTimezone($db,$tid);
@@ -44,6 +45,7 @@ $sectionByAction=[
     'security_disable'=>'autenticador','security_regenerate'=>'recuperacion',
     'security_password'=>'contrasena','security_revoke_session'=>'sesiones',
     'security_revoke_others'=>'sesiones','security_policy'=>'politica',
+    'security_recognize_device'=>'reconocidos','security_forget_devices'=>'reconocidos',
     'security_admin_recovery'=>'recuperacion-administrativa',
 ];
 $requestedPanel=is_string($_GET['security_panel']??null)?$_GET['security_panel']:'';
@@ -55,7 +57,7 @@ $auditFooters=[];
 $currentDialog=[];
 $sectionStart=static function(string $id,string $icon,string $title,string $description,string $badge='',string $badgeClass='') use ($h,&$currentDialog):void {
     $tone=['recuperacion'=>'amber','contrasena'=>'blue','sesiones'=>'blue','actividad'=>'purple','alertas'=>'amber','confirmar-identidad'=>'amber'][$id]??'teal';
-    if($id!=='confirmar-identidad'){
+    if(!in_array($id,['confirmar-identidad','reconocidos'],true)){
         echo '<button type="button" class="security-center-row" data-security-open="'.$h($id).'" aria-haspopup="dialog">';
         echo '<span class="premium-card-head-icon security-tone-'.$tone.'"><i class="fa-solid '.$h($icon).'" aria-hidden="true"></i></span>';
         echo '<span class="security-center-label"><strong>'.$h($title).'</strong><small>'.$h($description).'</small></span>';
@@ -219,21 +221,37 @@ $factorField=static function() use ($inputGroup,$tr):void {
 <?php endif?>
 <?php $sectionStart('sesiones','fa-laptop',$tr('Dispositivos y sesiones','Devices and sessions'),$tr('Consulta y administra tus sesiones activas.','View and manage your active sessions.'));?>
     <div class="security-session-list" data-security-session-list>
-        <div class="security-recovery-status security-session-counts">
-            <div><i class="fa-solid fa-desktop" aria-hidden="true"></i><span><?=$tr('Sesiones activas','Active sessions')?><strong data-security-active-count><?=$sessionCount?></strong></span></div>
-            <div><i class="fa-solid fa-laptop" aria-hidden="true"></i><span><?=$tr('Otras sesiones','Other sessions')?><strong data-security-other-count><?=$otherSessions?></strong></span></div>
+        <div class="security-session-summary">
+            <span><strong data-security-active-count><?=$sessionCount?></strong> <?=$tr('sesiones activas','active sessions')?></span>
+            <span><strong data-security-other-count><?=$otherSessions?></strong> <?=$tr('otras sesiones','other sessions')?></span>
         </div>
-        <form id="securityDeviceFilters" method="get" action="./">
+        <form id="securityDeviceFilters" method="get" action="./" class="security-audit-toolbar security-session-toolbar">
             <input type="hidden" name="page" value="security">
             <input type="hidden" name="security_panel" value="sesiones">
             <label class="field"><?=$tr('Buscar dispositivo','Find a device')?>
                 <?php $inputGroup('fa-magnifying-glass','<input type="search" name="device_q" data-security-device-search maxlength="150" value="'.$h($sessionData['search']).'" placeholder="'.$h($tr('Buscar dispositivo, navegador o IP…','Search devices, browsers, or IP addresses…')).'">');?>
             </label>
+            <?php if($canManage):?>
+                <span data-security-bulk <?=$otherSessions===0?'hidden':''?>><?php $button($tr('Cerrar las demás sesiones','Sign out other sessions'),'fa-right-from-bracket','red','button','data-security-session-mode="all"');?></span>
+            <?php endif?>
         </form>
         <p class="notice" role="status" data-security-session-list-error hidden></p>
-        <?php require __DIR__.'/partials/security-session-results.php';?>
+        <?php $captureSessionPager=true;require __DIR__.'/partials/security-session-results.php';?>
     </div>
 <?php $sectionEnd();?>
+<?php if($canManage&&($enabled||$knownBrowser)):?>
+<?php $sectionStart('reconocidos','fa-shield-halved',$tr('Dispositivos reconocidos','Recognized devices'),$tr('Administra el reconocimiento del navegador.','Manage browser recognition.'));?>
+    <div class="security-callout security-tone-blue">
+        <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+        <div>
+            <strong><?=$knownBrowser?$tr('Este navegador está reconocido','This browser is recognized'):$tr('Reconocer este navegador','Recognize this browser')?></strong>
+            <p><?=$tr('El reconocimiento dura 30 días. El inicio de sesión sigue requiriendo la verificación configurada.','Recognition lasts for 30 days. Sign-in still requires the configured verification.')?></p>
+        </div>
+    </div>
+    <?php $formStart($knownBrowser?'security_forget_devices':'security_recognize_device','securityRecognizedForm');$passwordField();if($enabled)$factorField();?>
+    </form>
+<?php $sectionEnd();?>
+<?php endif?>
 <?php $sectionStart('actividad','fa-clock-rotate-left',$tr('Actividad de seguridad','Security activity'),$tr('Consulta tus últimos accesos y cambios de seguridad.','Review your recent sign-ins and security changes.'));?>
     <?php $auditMode='actividad';require __DIR__.'/partials/security-audit-list.php';?>
 <?php $sectionEnd();?>
@@ -297,8 +315,12 @@ $factorField=static function() use ($inputGroup,$tr):void {
                 <?php endif?>
             <?php else:?>
                 <?php $button(($id==='contrasena'||($id==='autenticador'&&!$enabled))?$tr('Cancelar','Cancel'):$tr('Cerrar','Close'),'fa-xmark','slate','button','data-security-close');?>
-                <?php if($id==='sesiones'&&$canManage):?>
-                    <span class="security-session-bulk" data-security-bulk <?=$otherSessions===0?'hidden':''?>><?php $button($tr('Cerrar las demás sesiones','Sign out other sessions'),'fa-right-from-bracket','red','button','data-security-session-mode="all"');?></span>
+                <?php if($id==='autenticador'&&$canManage&&($enabled||$knownBrowser)):?>
+                    <?php $button($tr('Dispositivos reconocidos','Recognized devices'),'fa-shield-halved','navy','button','data-security-open="reconocidos" aria-haspopup="dialog"');?>
+                <?php endif?>
+                <?php if($id==='reconocidos'):?>
+                    <?php $button($tr('Volver','Back'),'fa-arrow-left','navy','button','data-security-open="autenticador"');?>
+                    <?php $button($knownBrowser?$tr('Olvidar dispositivos reconocidos','Forget recognized devices'):$tr('Reconocer este navegador','Recognize this browser'),$knownBrowser?'fa-rotate-left':'fa-shield-halved','teal','submit','form="securityRecognizedForm"');?>
                 <?php endif?>
                 <?=$auditFooters[$id]??''?>
                 <?php if($id==='contrasena')$button($tr('Guardar contraseña','Save password'),'fa-floppy-disk','teal','submit','form="securityPasswordForm"');?>

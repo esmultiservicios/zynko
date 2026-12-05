@@ -51,6 +51,52 @@ function zynkoSecurityPending(array $user, string $kind, bool $remember, string 
     }
 }
 
+function zynkoRecognizedBrowser(PDO $db,int $userId,bool $touch=false):bool
+{
+    $value=(string)($_COOKIE['zynko_device']??'');
+    if(!preg_match('/^[a-f0-9]{64}$/D',$value))return false;
+    try{
+        $hash=hash('sha256',$value);
+        $query=$db->prepare('SELECT 1 FROM account_recognized_devices WHERE user_id=? AND token_hash=? AND expires_at>UTC_TIMESTAMP()');
+        $query->execute([$userId,$hash]);
+        if(!$query->fetchColumn())return false;
+        if($touch)$db->prepare('UPDATE account_recognized_devices SET last_seen_at=UTC_TIMESTAMP() WHERE user_id=? AND token_hash=?')->execute([$userId,$hash]);
+        return true;
+    }catch(Throwable $error){
+        error_log('ZYNKO recognized device: '.get_class($error));
+        return false;
+    }
+}
+
+function zynkoSetRecognizedBrowser(PDO $db,int $userId,bool $remember):void
+{
+    global $root;
+    $https=!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off';
+    $local=(envConfig(zynkoEnvFile($root))['APP_ENV']??'')==='local'
+        &&in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true);
+    if(!$https&&!$local)throw new RuntimeException('Usa HTTPS para administrar dispositivos reconocidos.');
+    $token=(string)($_COOKIE['zynko_device']??'');
+    $db->beginTransaction();
+    try{
+        $db->prepare('SELECT id FROM users WHERE id=? FOR UPDATE')->execute([$userId]);
+        if($remember){
+            $db->prepare('DELETE FROM account_recognized_devices WHERE user_id=? AND (expires_at<=UTC_TIMESTAMP() OR token_hash=?)')
+                ->execute([$userId,hash('sha256',$token)]);
+            $count=$db->prepare('SELECT COUNT(*) FROM account_recognized_devices WHERE user_id=?');
+            $count->execute([$userId]);
+            if((int)$count->fetchColumn()>=15)throw new RuntimeException('Olvida los dispositivos anteriores antes de reconocer otro.');
+            $token=bin2hex(random_bytes(32));
+            $db->prepare('INSERT INTO account_recognized_devices(user_id,token_hash,created_at,last_seen_at,expires_at) VALUES(?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 30 DAY)')
+                ->execute([$userId,hash('sha256',$token)]);
+        }else{
+            $db->prepare('DELETE FROM account_recognized_devices WHERE user_id=?')->execute([$userId]);
+            $token='';
+        }
+        $db->commit();
+    }catch(Throwable $error){$db->rollBack();throw $error;}
+    setcookie('zynko_device',$token,['expires'=>$remember?time()+30*86400:time()-3600,'path'=>'/','secure'=>$https,'httponly'=>true,'samesite'=>'Lax']);
+}
+
 function zynkoFinishAccountLogin(array $user, bool $remember, string $redirect, bool $verified, int $restoredId = 0, bool $navigate = true): void
 {
     $db=appDb();
@@ -92,6 +138,7 @@ function zynkoFinishAccountLogin(array $user, bool $remember, string $redirect, 
     setcookie('zynko_remember',$remember?$sid.'.'.$token:'',$cookie+['expires'=>$remember?$expires:time()-3600]);
     setcookie('zynko_login_email',$remember?$user['email']:'',$cookie+['expires'=>$remember?time()+31536000:time()-3600]);
     zynkoSecurityEvent($userId,$tenantId,$restoredId?'remember_login':'login','success');
+    if($verified&&zynkoRecognizedBrowser($db,$userId,true))zynkoSecurityEvent($userId,$tenantId,'login_recognized_device','success');
     if (!$restoredId) zynkoNotifyLogin($user,$sid);
     if (!$navigate) return;
     $allowed=['dashboard','inbox','channels','webchat','users','chatbot','integrations','billing','email','settings','security','incidents'];
@@ -243,7 +290,11 @@ function zynkoHandleSecuritySettings(): void
     $db=appDb();
     $notice='';
     $securityError='';
-    $returnToSessions=in_array($action,['security_revoke_session','security_revoke_others'],true);
+    $returnPanel=match($action){
+        'security_revoke_session','security_revoke_others'=>'sesiones',
+        'security_recognize_device','security_forget_devices'=>'reconocidos',
+        default=>'',
+    };
     $json=($_SERVER['HTTP_ACCEPT']??'')==='application/json';
     try {
         assertAuthCsrf();
@@ -279,6 +330,19 @@ function zynkoHandleSecuritySettings(): void
             if (!password_verify((string)($_POST['current_password']??''),$hash)) throw new RuntimeException('La contraseña actual es incorrecta.');
             $code=(string)($_POST['verification_code']??'');
             switch ($action) {
+                case 'security_recognize_device':
+                case 'security_forget_devices':
+                    if($action==='security_recognize_device'&&!$security->hasAuthenticator($id)){
+                        throw new RuntimeException('Activa la verificación en dos pasos antes de reconocer este dispositivo.');
+                    }
+                    if($security->hasAuthenticator($id)){
+                        zynkoSecurityLibraries();
+                        if($security->verify($id,$code,time())!=='totp')throw new RuntimeException('El segundo factor es incorrecto o venció.');
+                    }
+                    $rememberDevice=$action==='security_recognize_device';
+                    zynkoSetRecognizedBrowser($db,$id,$rememberDevice);
+                    $notice=$rememberDevice?'Dispositivo reconocido durante 30 días.':'Dispositivos reconocidos eliminados.';
+                    break;
                 case 'security_reauthenticate':
                     if($security->hasAuthenticator($id)){
                         zynkoSecurityLibraries();
@@ -331,10 +395,15 @@ function zynkoHandleSecuritySettings(): void
                         if ($security->verify($id,$code,time())===null) throw new RuntimeException('El segundo factor es incorrecto o venció.');
                     }
                     if (!defined('PASSWORD_ARGON2ID')) throw new RuntimeException('Argon2id no está disponible en este servidor.');
-                    $query=$db->prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?');
-                    $query->execute([password_hash($new,PASSWORD_ARGON2ID),$id,$hash]);
-                    if ($query->rowCount()!==1) throw new RuntimeException('La contraseña cambió. Inténtalo nuevamente.');
-                    zynkoRevokeOtherAccountSessions($db,$id,$sid);
+                    $db->beginTransaction();
+                    try{
+                        $query=$db->prepare('UPDATE users SET password_hash=? WHERE id=? AND password_hash=?');
+                        $query->execute([password_hash($new,PASSWORD_ARGON2ID),$id,$hash]);
+                        if($query->rowCount()!==1)throw new RuntimeException('La contraseña cambió. Inténtalo nuevamente.');
+                        zynkoRevokeOtherAccountSessions($db,$id,$sid);
+                        $security->forgetRecognizedDevices($id);
+                        $db->commit();
+                    }catch(Throwable $error){$db->rollBack();throw $error;}
                     session_regenerate_id(true);
                     unset($_SESSION['zynko_security_recent']);
                     $notice='Contraseña actualizada.';
@@ -382,11 +451,11 @@ function zynkoHandleSecuritySettings(): void
             }
         }
         zynkoSecurityEvent($id,$tenant,$action,'success');
-        if(in_array($action,['security_confirm_setup','security_disable','security_regenerate','security_password'],true)){
+        if(in_array($action,['security_confirm_setup','security_disable','security_regenerate','security_password','security_recognize_device','security_forget_devices'],true)){
             zynkoSecurityNotify($user,'Actividad de seguridad en ZYNKO',$notice);
         }
-        $location='?page=security'.($returnToSessions?'&security_panel=sesiones':'');
-        if($json&&($returnToSessions||$action==='security_cancel_setup')){
+        $location='?page=security'.($returnPanel!==''?'&security_panel='.$returnPanel:'');
+        if($json&&($returnPanel==='sesiones'||$action==='security_cancel_setup')){
             zynkoSecuritySettingsResponse(200,['ok'=>true,'message'=>zynkoSecuritySettingsText($notice),'location'=>$location]);
         }
         $_SESSION['zynko_security_notice']=$notice;
@@ -394,7 +463,7 @@ function zynkoHandleSecuritySettings(): void
         header('Location: '.$location);
         exit;
     } catch (Throwable $e) {
-        zynkoSecurityEvent($id,$tenant,in_array($action,['security_reauthenticate','security_cancel_setup','security_confirm_setup','security_begin_setup','security_begin_replace','security_admin_recovery','security_regenerate','security_disable','security_password','security_revoke_session','security_revoke_others','security_policy'],true)?$action:'security_invalid','failed');
+        zynkoSecurityEvent($id,$tenant,in_array($action,['security_reauthenticate','security_cancel_setup','security_confirm_setup','security_begin_setup','security_begin_replace','security_admin_recovery','security_regenerate','security_disable','security_password','security_revoke_session','security_revoke_others','security_policy','security_recognize_device','security_forget_devices'],true)?$action:'security_invalid','failed');
         $expected=$e instanceof RuntimeException && !$e instanceof PDOException;
         $message=$expected?$e->getMessage():'No se pudo completar la operación.';
         $badPassword=$message==='La contraseña actual es incorrecta.';
@@ -453,6 +522,11 @@ function zynkoSecuritySettingsText(string $message): string
         'Verificación en dos pasos desactivada.'=>'Two-step verification disabled.',
         'Códigos de recuperación regenerados.'=>'Recovery codes regenerated.',
         'Contraseña actualizada.'=>'Password updated.',
+        'Activa la verificación en dos pasos antes de reconocer este dispositivo.'=>'Enable two-factor authentication before recognizing this browser.',
+        'Usa HTTPS para administrar dispositivos reconocidos.'=>'Use HTTPS to manage recognized devices.',
+        'Olvida los dispositivos anteriores antes de reconocer otro.'=>'Forget previous devices before recognizing another browser.',
+        'Dispositivo reconocido durante 30 días.'=>'Browser recognized for 30 days.',
+        'Dispositivos reconocidos eliminados.'=>'Recognized devices removed.',
         'Se revocaron las sesiones seleccionadas.'=>'The selected sessions were revoked.',
         'La sesión actual no está disponible.'=>'Your current session is unavailable.',
         'La sesión ya no está disponible.'=>'This session is no longer available.',

@@ -18,7 +18,8 @@
             if (visible !== dialog) close(visible, false);
         }
         opener = trigger?.closest('.security-modal') ? null : trigger;
-        opener ??= [...document.querySelectorAll('.security-center-row')].find(row => row.dataset.securityOpen === id);
+        const openerId = id === 'reconocidos' ? 'autenticador' : id;
+        opener ??= [...document.querySelectorAll('.security-center-row')].find(row => row.dataset.securityOpen === openerId);
         window.ZynkoModal.open(dialog);
 
     }

@@ -97,9 +97,15 @@ function zynkoRealtimePublishMessage(PDO $pdo, int $tenantId, int $messageId, ar
         ? (int) $extra['visitor_id']
         : zynkoRealtimeVisitorId($pdo, $tenantId, $conversationId);
 
+    $visible=$pdo->prepare('SELECT ch.type,ct.name FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id JOIN contacts ct ON ct.id=c.contact_id AND ct.tenant_id=c.tenant_id WHERE c.tenant_id=? AND c.id=? AND c.api_only=0 AND c.archived_at IS NULL AND c.deleted_at IS NULL');
+    $visible->execute([$tenantId,$conversationId]);
+    $inbox=$visible->fetch(PDO::FETCH_ASSOC);
     $payload = array_merge([
         'conversation_id' => $conversationId,
         'visitor_id' => $visitorId,
+        'inbox_visible' => (bool)$inbox,
+        'channel_type' => $inbox['type']??null,
+        'contact_name' => $inbox['name']??null,
         'message_id' => (int) $message['id'],
         'message' => $message,
         'preview' => mb_substr(trim((string) ($message['body'] ?? '')), 0, 180)
@@ -115,13 +121,89 @@ function zynkoRealtimePublishMessage(PDO $pdo, int $tenantId, int $messageId, ar
     );
 }
 
+/**
+ * Bounded catch-up for browser notifications when socket delivery is interrupted.
+ * Use current Inbox visibility and the saved message, never a caller-supplied tenant.
+ */
+function zynkoInboxNotificationFeed(PDO $pdo, int $tenantId, ?int $after): array
+{
+    if ($after === null) {
+        $q = $pdo->prepare('SELECT COALESCE(MAX(id),0) FROM realtime_events WHERE tenant_id=?');
+        $q->execute([$tenantId]);
+        return ['cursor'=>(string)$q->fetchColumn(),'events'=>[]];
+    }
+    $q = $pdo->prepare("SELECT e.id AS event_id, m.id, m.conversation_id, m.body, ch.type AS channel_type, ct.name AS contact_name
+        FROM realtime_events e
+        JOIN messages m ON m.tenant_id=e.tenant_id AND m.id=CAST(e.entity_id AS UNSIGNED)
+        JOIN conversations c ON c.tenant_id=m.tenant_id AND c.id=m.conversation_id
+        JOIN channels ch ON ch.tenant_id=c.tenant_id AND ch.id=c.channel_id
+        JOIN contacts ct ON ct.tenant_id=c.tenant_id AND ct.id=c.contact_id
+        WHERE e.tenant_id=? AND e.id>? AND e.event_type='message.created'
+          AND e.created_at >= NOW() - INTERVAL 15 MINUTE
+          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.historical')),'false')<>'true'
+          AND c.api_only=0 AND c.deleted_at IS NULL AND c.archived_at IS NULL
+          AND m.direction='in'
+        ORDER BY e.id LIMIT 51");
+    $q->execute([$tenantId,$after]);
+    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    $events=[];
+    foreach(array_slice($rows,0,50) as $row){
+        $after=(int)$row['event_id'];
+        unset($row['event_id']);
+        $events[]=['event'=>'message.created','data'=>['contact_name'=>$row['contact_name'],'message'=>$row+['direction'=>'in']]];
+    }
+    return ['cursor'=>(string)$after,'events'=>$events,'more'=>count($rows)>50];
+}
+
+/** Reads scoped to the authenticated Inbox session. */
+function zynkoInboxConversation(PDO $pdo, int $tenant, int $conversation): ?array
+{
+    $q=$pdo->prepare('SELECT c.id,c.status,c.archived_at,c.unread_count,c.assigned_user_id,c.priority,ct.name contact_name,ch.name channel_name,ch.type channel_type,ch.status channel_status,u.name agent_name
+        FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id
+        JOIN contacts ct ON ct.id=c.contact_id AND ct.tenant_id=c.tenant_id
+        LEFT JOIN users u ON u.id=c.assigned_user_id
+        WHERE c.tenant_id=? AND c.id=? AND c.deleted_at IS NULL AND c.api_only=0');
+    $q->execute([$tenant,$conversation]);
+    return $q->fetch(PDO::FETCH_ASSOC)?:null;
+}
+
+function zynkoInboxSnapshot(PDO $pdo, int $tenant, int $conversation): ?array
+{
+    $chat=zynkoInboxConversation($pdo,$tenant,$conversation);
+    if(!$chat)return null;
+    $q=$pdo->prepare('SELECT m.id,m.direction,m.sender_type,m.sender_user_id,m.type,m.body,m.media_json,m.status,m.sent_at,u.name sender_name,o.last_error delivery_error,o.state outbox_state
+        FROM messages m LEFT JOIN users u ON u.id=m.sender_user_id
+        LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id
+        WHERE m.tenant_id=? AND m.conversation_id=? ORDER BY m.sent_at,m.id');
+    $q->execute([$tenant,$conversation]);
+    return ['conversation'=>$chat,'messages'=>$q->fetchAll(PDO::FETCH_ASSOC),'today'=>date('Y-m-d'),'yesterday'=>date('Y-m-d',strtotime('-1 day'))];
+}
+
+function zynkoInboxNotificationContext(PDO $pdo, int $tenant, int $conversation, int $message): ?array
+{
+    $chat=zynkoInboxConversation($pdo,$tenant,$conversation);
+    if(!$chat||$chat['archived_at']!==null)return null;
+    $preview=zynkoRealtimeMessage($pdo,$tenant,$message);
+    if(!$preview||$preview['direction']!=='in'||(int)$preview['conversation_id']!==$conversation)return null;
+    $chat['preview']=mb_substr(trim((string)$preview['body']),0,1000);
+    return $chat;
+}
+
+function zynkoInboxCanReply(array $chat,array $plan): bool
+{
+    $channel=$chat['channel_type'];
+    return in_array($channel,['webchat','whatsapp','messenger','instagram','telegram','x'],true)
+        && in_array($chat['status'],['open','pending'],true) && zynkoPlanAllowsChannel($plan,$channel)
+        && ($channel==='webchat'||$chat['channel_status']==='connected');
+}
+
 /** Publish without breaking non-message secondary flows when realtime storage is temporarily unavailable. */
 function zynkoRealtimePublishSafe(PDO $pdo, int $tenantId, string $eventType, array $payload = [], ?string $entityType = null, ?string $entityId = null): int
 {
     try {
         return zynkoRealtimePublish($pdo, $tenantId, $eventType, $payload, $entityType, $entityId);
     } catch (Throwable $error) {
-        error_log('ZYNKO realtime publish failed: ' . $error->getMessage());
+        error_log('ZYNKO realtime publish failed: ' . get_class($error));
         return 0;
     }
 }

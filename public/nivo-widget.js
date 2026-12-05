@@ -980,8 +980,14 @@
       const typing = experience.typing_indicator === false ? null : addTyping(shadow);
 
       try {
+        const filesToSend=[...state.attachments];
+        const previous=state.pendingSend;
+        const retry=previous?.body===body&&previous.files.length===filesToSend.length&&previous.files.every((file,index)=>file===filesToSend[index]);
+        const messageId=retry?previous.id:Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
+        state.pendingSend={id:messageId,body,files:filesToSend};
         const sendPayload={
           action: 'send',
+          client_message_id: messageId,
           body,
           name: state.profile.name,
           email: state.profile.email,
@@ -989,8 +995,8 @@
           website: shadow.querySelector('.website-hp')?.value || '',
           client_elapsed_ms: Math.max(0, Date.now() - state.bootAt)
         };
-        const filesToSend=[...state.attachments];
         const result = filesToSend.length ? await callMultipart(sendPayload,filesToSend) : await call(sendPayload);
+        state.pendingSend=null;
 
         optimisticMessage?.classList.remove('pending-send');
         state.attachments=[];renderAttachmentTray();

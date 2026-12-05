@@ -112,7 +112,10 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
   if($action==='install'){
     try{
       $d=$_SESSION['install_db']??null;if(!$d)throw new Exception('Primero configura la base de datos.');$d['database']=$d['database_full']??$d['database'];$pdo=pdoDb($d,true);
-      $sql=file_get_contents($root.'/database/schema.sql');if($sql===false)throw new Exception('No se pudo leer database/schema.sql.');$sql=preg_replace('/CREATE DATABASE IF NOT EXISTS[^;]+;/i','',$sql);$sql=preg_replace('/USE\s+[^;]+;/i','',$sql);$pdo->exec($sql);
+      $sql=file_get_contents($root.'/database/schema.sql');if($sql===false)throw new Exception('No se pudo leer database/schema.sql.');$sql=preg_replace('/^[ \t]*(?:CREATE DATABASE IF NOT EXISTS|USE)[ \t]+[^;\r\n]+;[ \t]*\r?$/mi','',$sql);
+      $schemaResult=$pdo->query($sql);
+      do { if($schemaResult->columnCount()>0)$schemaResult->fetchAll(); } while($schemaResult->nextRowset());
+      $schemaResult->closeCursor();
       $upgrade=file_get_contents($root.'/database/upgrade-omnichannel.sql');
       if($upgrade===false)throw new RuntimeException('No se pudo leer la actualización SQL oficial.');
       $upgradeResult=$pdo->query($upgrade);

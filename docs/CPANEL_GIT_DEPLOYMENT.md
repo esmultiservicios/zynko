@@ -15,41 +15,8 @@ Configuración recomendada:
 - Repositorio cPanel: `$HOME/repositories/zynko`
 - Producción / Document Root: `$HOME/public_html/zynkocloud.app`
 
-## .cpanel.yml incluido
+## Tarea de preflight
 
-El archivo de esta versión publica el checkout limpio hacia el Document Root mediante `rsync` y preserva datos propios de producción:
+La tarea cPanel usa `bin/cpanel-preflight.sh` para validar el checkout candidato, la separación del DocumentRoot, cambios locales y dependencias. Rechaza configuraciones `skip-worktree` en las reglas de acceso. La tarea no copia ni elimina archivos de producción.
 
-- `.env`
-- `.well-known/`
-- `.user.ini`
-- `php.ini`
-- `error_log`
-- `public/uploads/`
-- `storage/installed.lock`
-- `storage/logs/`
-- `storage/cache/`
-- `storage/env-backups/`
-
-El deployment usa `--delete` para retirar archivos de código eliminados del repositorio, pero los paths excluidos se conservan en producción.
-
-## Primera configuración en cPanel
-
-1. Mantén el sitio activo en `$HOME/public_html/zynkocloud.app`.
-2. En **Git Version Control**, crea/clona el repositorio en una carpeta separada, por ejemplo `$HOME/repositories/zynko`.
-3. Confirma que `.cpanel.yml` esté en la raíz del repositorio y forme parte del commit remoto.
-4. Pulsa **Update from Remote**.
-5. Cuando el working tree esté limpio, pulsa **Deploy HEAD Commit**.
-
-No edites archivos dentro del repositorio cPanel. Los cambios de producción deben quedar en el Document Root o en rutas runtime excluidas.
-
-## Diagnóstico
-
-Desde Terminal, dentro del repositorio cPanel:
-
-```bash
-git status --short
-git ls-files .cpanel.yml
-git branch --show-current
-```
-
-`git status --short` debe quedar vacío. Si muestra `.env`, `storage/installed.lock`, uploads u otro archivo runtime, ese archivo fue versionado anteriormente y debe retirarse del índice en el repositorio fuente y confirmarse en un commit; agregarlo a `.gitignore` por sí solo no deja de rastrear un archivo ya versionado.
+Para preparar dependencias, migrar, verificar Apache y activar una versión con una ruta de recuperación, sigue la [guía de WEB01](WEB01-ZYNKO-2.31.165-r12.md).

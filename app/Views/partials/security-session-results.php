@@ -59,6 +59,7 @@ $pageLink=static fn(int $page):string=>'?'.http_build_query([
     </div>
 <?php endif?>
 </div>
+<?php if(!empty($captureSessionPager))ob_start();?>
 <div data-security-session-pager data-active="<?=$sessionData['active']?>" data-others="<?=$sessionData['others']?>" data-page="<?=$sessionData['page']?>" data-size="<?=$size?>" data-search="<?=$h($search)?>">
 <?php
 $modalPager=[
@@ -73,3 +74,5 @@ $modalPager=[
 require __DIR__.'/modal-pagination.php';
 ?>
 </div>
+
+<?php if(!empty($captureSessionPager))$auditFooters['sesiones']=ob_get_clean();?>

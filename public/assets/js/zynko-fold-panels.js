@@ -16,12 +16,15 @@
     if(!head||!body||head.querySelector('.zynko-fold-button'))return;
     let open=get(id)!=='closed'&&(get(id)==='open'||defaultOpen);
     const button=el('button','zynko-fold-button');button.type='button';
-    const glyph=icon(open?'chevron-up':'chevron-down'),label=el('span','',open?'Ocultar':'Mostrar');
-    button.append(glyph,label);button.setAttribute('aria-label',(open?'Ocultar':'Mostrar')+' '+id.replace(/-/g,' '));
+    if(head.closest('[data-zynko-fold=nivo-explore]'))button.classList.add('secondary-action');
+    const action=()=>open?zynkoUiLang('Ocultar','Hide'):zynkoUiLang('Mostrar','Show');
+    const title=head.querySelector('b,strong,h2,h3')?.textContent?.trim()||'';
+    const glyph=icon(open?'chevron-up':'chevron-down'),label=el('span','',action());
+    button.append(glyph,label);
     // Accessibility: keep aria-expanded synchronized with the content state.
     const contentId='zynko-fold-'+page+'-'+id;body.id=body.id||contentId;button.setAttribute('aria-controls',body.id);
     head.append(button);
-    const apply=()=>{body.hidden=!open;button.setAttribute('aria-expanded',String(open));label.textContent=open?'Ocultar':'Mostrar';glyph.className='fa-solid fa-'+(open?'chevron-up':'chevron-down');head.closest('.zynko-fold-shell')?.classList.toggle('zynko-fold-closed',!open)};
+    const apply=()=>{body.hidden=!open;button.setAttribute('aria-expanded',String(open));label.textContent=action();button.setAttribute('aria-label',[action(),title].filter(Boolean).join(' '));glyph.className='fa-solid fa-'+(open?'chevron-up':'chevron-down');head.closest('.zynko-fold-shell')?.classList.toggle('zynko-fold-closed',!open)};
     button.addEventListener('click',()=>{open=!open;save(id,open?'open':'closed');apply()});apply();
   };
   const shell=(target,id,title,description,fa,defaultOpen=true)=>{
@@ -60,25 +63,25 @@
   if(page==='dashboard'){
     internal(document.querySelector('.dashboard-quick-actions'),'quick-actions',true);
     internal(document.querySelector('.service-center'),'critical-services',true);
-    choose('section[data-widget="kpis"]','channel-kpis','Indicadores de canales','Canales configurados y conversaciones abiertas.','chart-simple',true);
-    choose('section.dashboard-grid','activity-channels','Actividad de mensajes y canales','Últimos mensajes y estado de tus canales.','chart-column',true);
+    choose('section[data-widget="kpis"]','channel-kpis',zynkoUiLang('Indicadores de canales','Channel indicators'),zynkoUiLang('Canales configurados y conversaciones abiertas.','Configured channels and open conversations.'),'chart-simple',true);
+    choose('section.dashboard-grid','activity-channels',zynkoUiLang('Actividad de mensajes y canales','Message and channel activity'),zynkoUiLang('Últimos mensajes y estado de tus canales.','Recent messages and channel status.'),'chart-column',true);
   }
   if(page==='users'){
-    choose('.users-kpis','users-kpis','Indicadores de usuarios','Resumen actualizado de tu equipo.','users',true);
+    choose('.users-kpis','users-kpis',zynkoUiLang('Indicadores de usuarios','User indicators'),zynkoUiLang('Resumen actualizado de tu equipo.','Current overview of your team.'),'users',true);
     internal(document.querySelector('.users-filter-panel'),'users-filters',true);
   }
   if(page==='companies'){
-    choose('section.company-kpis','companies-kpis','Indicadores de empresas','Resumen de empresas y suscripciones.','building',true);
+    choose('section.company-kpis','companies-kpis',zynkoUiLang('Indicadores de empresas','Company indicators'),zynkoUiLang('Resumen de empresas y suscripciones.','Overview of companies and subscriptions.'),'building',true);
     internal(document.querySelector('.company-control-panel'),'companies-filters',true);
   }
   if(page==='billing'){
-    choose('.billing-kpis','billing-kpis','Indicadores de suscripciones','Estado general del catálogo comercial.','layer-group',true);
+    choose('.billing-kpis','billing-kpis',zynkoUiLang('Indicadores de suscripciones','Subscription indicators'),zynkoUiLang('Estado general del catálogo comercial.','Current status of the plan catalog.'),'layer-group',true);
     internal(document.querySelector('.billing-filter-panel'),'billing-filters',true);
   }
   if(page==='chatbot'){
-    choose('.nivo-kpis','nivo-kpis','Indicadores de NIVO IA','Estado, conocimiento, reglas y aprendizaje.','robot',true);
-    choose('.nivo-tabs','nivo-filters','Accesos a secciones de NIVO','Atajos de configuración y aprendizaje.','filter',true);
-    choose('.nivo-ai-explainer','nivo-flow','NIVO IA y Web Chat','Reglas, conocimiento, transferencia y bandeja.','diagram-project',true);
+    choose('#zynkoSectionNavigator .zynko-section-nav-controls','nivo-explore','','','layer-group',false);
+    choose('.nivo-kpis','nivo-kpis',zynkoUiLang('Indicadores de NIVO IA','NIVO AI indicators'),zynkoUiLang('Estado, conocimiento, reglas y aprendizaje.','Status, knowledge, rules and learning.'),'robot',location.hash!=='#conversation-flows');
+    choose('.nivo-ai-explainer','nivo-flow',zynkoUiLang('NIVO IA y Web Chat','NIVO AI and Web Chat'),zynkoUiLang('Reglas, conocimiento, transferencia y bandeja.','Rules, knowledge, handoff and inbox.'),'diagram-project',location.hash!=='#conversation-flows');
     // El explorador de secciones existente conserva su propia navegación y guardado.
   }
   if(page==='webchat'){
@@ -89,14 +92,14 @@
     if(root&&layout){
       const sections={design:layout.querySelector(':scope > section.panel'),installations:root.querySelector('#installations')};
       const kpis=root.querySelector('.webchat-kpis');
-      const entries=[['design','Diseño y comportamiento'],['installations','Instalación en sitios web']].filter(([key])=>sections[key]);
+      const entries=[['design',zynkoUiLang('Diseño y comportamiento','Appearance and behavior')],['installations',zynkoUiLang('Instalación en sitios web','Website installation')]].filter(([key])=>sections[key]);
       const navigator=root.querySelector('.zynko-webchat-nav')||el('div','panel zynko-webchat-nav');
       if(!navigator.querySelector('#zynkoWebchatSectionSelect'))navigator.innerHTML='<div class="panel-head premium-card-head"><span class="premium-card-head-icon"><i class="fa-solid fa-layer-group"></i></span><div><b>Explorar secciones</b><small>Selecciona la sección que deseas configurar; la vista previa permanece visible.</small></div></div><div class="zynko-section-nav-controls"><div class="zynko-section-search"><i class="fa-solid fa-magnifying-glass"></i><input id="zynkoWebchatSectionSearch" placeholder="Buscar sección…" autocomplete="off"><button type="button" id="zynkoWebchatSectionClear" hidden aria-label="Borrar búsqueda"><i class="fa-solid fa-xmark"></i></button></div><div class="field"><label for="zynkoWebchatSectionSelect">Sección</label><select id="zynkoWebchatSectionSelect" aria-label="Seleccionar sección"></select></div></div>';
       const select=navigator.querySelector('#zynkoWebchatSectionSelect');
       if(!select.options.length)entries.forEach(([id,title])=>{const option=el('option','',title);option.value=id;select.append(option)});
       if(!navigator.isConnected)layout.before(navigator);
       // Indicators always appear directly below the section picker, independently of the chosen section.
-      if(kpis){if(!kpis.closest('.zynko-server-fold'))navigator.after(kpis);choose('.webchat-kpis','webchat-usage','Indicadores de uso','Sitios registrados, visitantes y mensajes.','chart-column',true)}
+      if(kpis){if(!kpis.closest('.zynko-server-fold'))navigator.after(kpis);choose('.webchat-kpis','webchat-usage',zynkoUiLang('Indicadores de uso','Usage indicators'),zynkoUiLang('Sitios registrados, visitantes y mensajes.','Registered sites, visitors and messages.'),'chart-column',true)}
       const left=el('div','zynko-webchat-config-column');
       const preview=layout.querySelector(':scope > .nivo-webchat-rail');
       if(preview)layout.insertBefore(left,preview);else layout.prepend(left);

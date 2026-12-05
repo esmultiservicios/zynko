@@ -13,9 +13,20 @@ final class ChannelWebhookEvents
             if(!is_array($e))continue;$account=(string)($e['id']??'');
             if(in_array($object,['page','instagram'],true)){
                 $type=$object==='page'?'messenger':'instagram';$events=[];
-                foreach(($e['messaging']??[]) as $m){if(!is_array($m))continue;
+                $envelope=[];
+                foreach(['messaging','standby'] as $stream){
+                    foreach((array)($e[$stream]??[]) as $event){
+                        if(is_array($event))$envelope[]=[$event,$stream==='standby'];
+                    }
+                }
+                foreach($envelope as [$m,$passive]){
+                    if($type==='messenger'){
+                        foreach(['pass_thread_control','take_thread_control','request_thread_control'] as $handover){
+                            if(isset($m[$handover]))$events[]=['kind'=>'handover','handover'=>$handover];
+                        }
+                    }
                     $msg=$m['message']??[];$echo=!empty($msg['is_echo']);$from=(string)($m[$echo?'recipient':'sender']['id']??'');
-                    if(isset($msg['mid'])){$text=(string)($msg['text']??'');$media=[];foreach($msg['attachments']??[] as $a){$f=['provider_type'=>(string)($a['type']??'attachment'),'name'=>(string)($a['type']??'Adjunto')];$url=(string)($a['payload']['url']??'');if(ChannelSecurity::metaMediaUrl($url))$f['source_url']=$url;$media[]=$f;}if($text===''&&$media)$text='['.implode(', ',array_column($media,'name')).']';if($text!=='')$events[]=self::message($from,$text,(string)$msg['mid'],'',$echo,$media);}
+                    if(isset($msg['mid'])){$text=(string)($msg['text']??'');$media=[];foreach($msg['attachments']??[] as $a){$f=['provider_type'=>(string)($a['type']??'attachment'),'name'=>(string)($a['type']??'Adjunto')];$url=(string)($a['payload']['url']??'');if(ChannelSecurity::metaMediaUrl($url))$f['source_url']=$url;$media[]=$f;}if($text===''&&$media)$text='['.implode(', ',array_column($media,'name')).']';if($text!=='')$events[]=self::message($from,$text,(string)$msg['mid'],'',$echo,$media)+['passive'=>$passive];}
                     foreach(($m['delivery']['mids']??[]) as $id)$events[]=['kind'=>'status','external'=>(string)$id,'status'=>'delivered','from'=>(string)($m['sender']['id']??'')];if(!empty($m['read']['mid']))$events[]=['kind'=>'status','external'=>(string)$m['read']['mid'],'status'=>'read','from'=>(string)($m['sender']['id']??'')];if(!empty($m['read']['watermark']))$events[]=['kind'=>'watermark','status'=>'read','from'=>(string)($m['sender']['id']??''),'watermark'=>(int)$m['read']['watermark']];
                 }
                 foreach($e['changes']??[] as $c){$v=$c['value']??[];if(in_array($c['field']??'',['comments','feed'],true)&&!empty($v['id'])){$from=(string)($v['from']['id']??$v['sender_id']??'');$text=(string)($v['message']??$v['text']??'');if($from!==''&&$text!=='')$events[]=['kind'=>'comment','from'=>$from,'text'=>$text,'external'=>(string)$v['id'],'name'=>(string)($v['from']['username']??$v['from']['name']??'')];}}

@@ -58,7 +58,7 @@ final class ZynkoServiceMonitor
         $services = $this->probeServices();
         // Un sondeo puntual puede fallar por latencia del proxy/handshake.
         // Confirmar WebSocket antes de cambiar estado o ejecutar autorrecuperación.
-        // No altera el estado de API (401) ni Web Chat (403): ambos responden.
+        // El sondeo de transporte no confirma la operación funcional de API ni Web Chat.
         $wsInitialDown = false;
         foreach ($services as $svc) {
             if ($svc['key'] === 'websocket' && $svc['status'] === 'down') {
@@ -186,7 +186,10 @@ final class ZynkoServiceMonitor
         foreach (($health['items'] ?? []) as $item) $healthMap[(string)($item['key'] ?? '')] = $item;
 
         $ws = $healthMap['ws_state'] ?? [];
-        $services[] = $this->service('websocket', 'WebSocket · Tiempo real', (($ws['status'] ?? '') === 'ok') ? 'up' : 'down', (string)($ws['detail'] ?? 'Sin diagnóstico WebSocket.'));
+        $localWs=$healthMap['ws_internal']??[];
+        $services[] = $this->service('websocket', 'WebSocket · Tiempo real',
+            ($ws['status']??'')==='ok'?'up':(($localWs['status']??'')==='ok'?'degraded':'down'),
+            (string)($ws['detail']??'Sin diagnóstico WebSocket.'));
 
         $db = $healthMap['db'] ?? [];
         $services[] = $this->service('database', 'Base de datos', (($db['status'] ?? '') === 'ok') ? 'up' : 'down', (string)($db['detail'] ?? 'Sin diagnóstico de base de datos.'));
@@ -194,10 +197,10 @@ final class ZynkoServiceMonitor
         $base = rtrim((string)($this->env['APP_URL'] ?? ''), '/');
         if ($base !== '') {
             $api = $this->httpReachable($base . '/api.php');
-            $services[] = $this->service('api', 'API de ZYNKO', $api['ok'] ? 'up' : 'down', $api['detail']);
+            $services[] = $this->service('api', 'API de ZYNKO', $api['status'], $api['detail']);
             $webchatApi = $this->httpReachable($base . '/webchat-api.php');
             $widgetEnabled = $this->scalar("SELECT COUNT(*) FROM webchat_widgets WHERE tenant_id=? AND enabled=1", [$this->platformTenantId]) > 0;
-            $services[] = $this->service('nivo_webchat', 'NIVO Web Chat', !$widgetEnabled ? 'inactive' : ($webchatApi['ok'] ? 'up' : 'down'), !$widgetEnabled ? 'El Widget está desactivado por configuración.' : $webchatApi['detail']);
+            $services[] = $this->service('nivo_webchat', 'NIVO Web Chat', !$widgetEnabled ? 'inactive' : ($webchatApi['status']), !$widgetEnabled ? 'El Widget está desactivado por configuración.' : $webchatApi['detail']);
         }
 
         $nivoEnabled = $this->scalar("SELECT COUNT(*) FROM bot_profiles WHERE tenant_id=? AND enabled=1", [$this->platformTenantId]) > 0;
@@ -223,7 +226,7 @@ final class ZynkoServiceMonitor
 
     private function httpReachable(string $url): array
     {
-        if (!function_exists('curl_init')) return ['ok'=>false,'detail'=>'cURL no está disponible para comprobar ' . $url . '.'];
+        if (!function_exists('curl_init')) return ['status'=>'degraded','detail'=>'cURL no está disponible para comprobar el endpoint.'];
         $ch = curl_init($url);
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
@@ -239,8 +242,10 @@ final class ZynkoServiceMonitor
         $error = curl_error($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         curl_close($ch);
-        $ok = $errno === 0 && $code > 0 && $code < 500;
-        return ['ok'=>$ok,'detail'=>$ok ? 'Endpoint accesible. HTTP ' . $code . '.' : 'Endpoint no disponible. HTTP ' . ($code ?: 'sin respuesta') . ($error !== '' ? ' · ' . $error : '') . '.'];
+        if($errno!==0||$code===0||$code>=500||$code===404){
+            return ['status'=>'down','detail'=>'Endpoint no disponible. HTTP '.($code?:'sin respuesta').($error!==''?' · '.$error:'').'.'];
+        }
+        return ['status'=>'degraded','detail'=>'HTTP '.$code.'. La ruta responde, queda pendiente una comprobación funcional con credenciales autorizadas.'];
     }
 
     private function scalar(string $sql, array $params = []): int

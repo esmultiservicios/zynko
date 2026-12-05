@@ -64,6 +64,7 @@ final class AccountSecurity
             $query->execute([$userId]);
             if(!$query->fetchColumn()||!$this->hasAuthenticator($userId))throw new RuntimeException('No se encontró un autenticador activo para esa cuenta.');
             $this->db->prepare('UPDATE users SET mfa_enabled=1 WHERE id=?')->execute([$userId]);
+            $this->forgetRecognizedDevices($userId);
             $this->db->prepare('DELETE FROM account_authenticators WHERE user_id=?')->execute([$userId]);
             $this->db->prepare('DELETE FROM account_recovery_codes WHERE user_id=?')->execute([$userId]);
             $this->db->prepare('UPDATE user_sessions SET revoked_at=NOW() WHERE user_id=? AND revoked_at IS NULL')->execute([$userId]);
@@ -149,6 +150,11 @@ final class AccountSecurity
         });
     }
 
+    public function forgetRecognizedDevices(int $userId): void
+    {
+        $this->db->prepare('DELETE FROM account_recognized_devices WHERE user_id=?')->execute([$userId]);
+    }
+
     public function verify(int $userId, string $code, int $now): ?string
     {
         return $this->transaction(fn () => $this->consumeFactor($userId, $code, $now));
@@ -165,6 +171,7 @@ final class AccountSecurity
         return $this->transaction(function () use ($userId, $proof, $now): bool {
             if ($this->consumeFactor($userId, $proof, $now) === null) return false;
             $this->db->prepare('DELETE FROM account_recovery_codes WHERE user_id=?')->execute([$userId]);
+            $this->forgetRecognizedDevices($userId);
             $this->db->prepare('DELETE FROM account_authenticators WHERE user_id=?')->execute([$userId]);
             $this->db->prepare('UPDATE users SET mfa_enabled=0 WHERE id=?')->execute([$userId]);
             return true;

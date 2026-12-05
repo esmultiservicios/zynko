@@ -596,13 +596,18 @@ $pdo->prepare(
 )->execute([$installation['id']]);
 
 $experience = json_decode((string) ($w['experience_json'] ?? '{}'), true) ?: [];
-$tenantNameQuery = $pdo->prepare('SELECT name FROM tenants WHERE id=? LIMIT 1');
+$tenantNameQuery = $pdo->prepare('SELECT name,slug FROM tenants WHERE id=? LIMIT 1');
 $tenantNameQuery->execute([$tid]);
-$tenantCompany = trim((string) ($tenantNameQuery->fetchColumn() ?: ($w['company'] ?? '')));
+$tenantRecord = $tenantNameQuery->fetch() ?: [];
+$tenantCompany = trim((string) ($tenantRecord['name'] ?? $w['company'] ?? ''));
 if ($tenantCompany === '') {
     $tenantCompany = 'Tu empresa';
 }
 $assistantCompany = $tenantCompany;
+$platformBrand = $tenantCompany;
+$platformCode = strtolower(preg_replace('/\s+/u','',$tenantCompany) ?? '');
+$isPlatformTenant = in_array($platformCode,['esmultiservicios','esmultsiervicios'],true)
+    || preg_match('/^es-(?:multiservicios|multsiervicios)(?:-|$)/i',(string)($tenantRecord['slug']??''))===1;
 $installationLabel = trim((string) ($installation['label'] ?? ''));
 $installationDomain = strtolower(trim((string) ($installation['domain'] ?? '')));
 $contextHaystack = mb_strtolower($installationLabel . ' ' . $installationDomain, 'UTF-8');
@@ -1192,6 +1197,52 @@ if ($action === 'send') {
         out(false, 'El mensaje supera el máximo de ' . $maxMessage . ' caracteres.', [], 422);
     }
 
+    $externalMessageId = null;
+    $clientMessageId = $input['client_message_id'] ?? null;
+    if ($clientMessageId !== null && $v) {
+        if (!is_string($clientMessageId) || !preg_match('/^[a-f0-9]{32}$/D',$clientMessageId)) {
+            out(false,'Identificador de mensaje inválido.',[],422);
+        }
+        $visitorId = (int)$v['id'];
+        $lockName = 'zynko_webchat_'.$tid.'_'.$visitorId;
+        $lock = $pdo->prepare('SELECT GET_LOCK(?,3)');
+        $lock->execute([$lockName]);
+        if ((int)$lock->fetchColumn() !== 1) {
+            out(false,'Otro mensaje se está procesando. Inténtalo nuevamente.',[],409);
+        }
+        register_shutdown_function(static function () use($pdo,$lockName): void {
+            try{$pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$lockName]);}catch(Throwable $ignore){}
+        });
+        $visitor = $pdo->prepare('SELECT * FROM webchat_visitors WHERE id=? AND tenant_id=? AND widget_id=?');
+        $visitor->execute([$visitorId,$tid,$wid]);
+        $v=$visitor->fetch()?:$v;
+        $externalMessageId='webchat:'.hash('sha256',$wid.'|'.$visitorId.'|'.$clientMessageId);
+        $receipt=$pdo->prepare("SELECT m.id,m.conversation_id,m.body,c.status,c.assigned_user_id
+            FROM messages m JOIN conversations c ON c.tenant_id=m.tenant_id AND c.id=m.conversation_id
+            WHERE m.tenant_id=? AND m.external_message_id=? AND m.direction='in'
+            AND c.channel_id=? AND c.deleted_at IS NULL");
+        $receipt->execute([$tid,$externalMessageId,(int)$w['channel_id']]);
+        if ($saved=$receipt->fetch()) {
+            if ((string)$saved['body']!==$body)out(false,'El identificador corresponde a otro mensaje.',[],409);
+            $savedConversation=(int)$saved['conversation_id'];
+            if ($body!==''&&!$saved['assigned_user_id']&&zynkoPlanAllowsModule($planCtx,'chatbot')) {
+                try{
+                    require_once $root.'/app/Services/NivoFlowRuntime.php';
+                    (new NivoFlowRuntime($pdo,$root))->receive($tid,$savedConversation,(int)$saved['id'],(string)($v['name']??''),$assistantCompany,$visitorId);
+                }catch(Throwable $error){
+                    error_log('ZYNKO webchat receipt recovery failed: '.get_class($error));
+                }
+            }
+            out(true,'Mensaje recibido.',[
+                'conversation_id'=>$savedConversation,
+                'messages'=>nivoConversationMessages($pdo,$tid,$savedConversation),
+                'conversation_pending'=>$saved['status']==='pending',
+                'human_assigned'=>(int)$saved['assigned_user_id']>0,
+                'duplicate'=>true,
+            ]);
+        }
+    }
+
     $rate = max(2, min(30, (int) ($experience['rate_limit_per_minute'] ?? 12)));
     if ($v) {
         $rateQuery = $pdo->prepare(
@@ -1335,8 +1386,8 @@ if ($action === 'send') {
             $storeWebchatAttachments($cid);
 
             $pdo->prepare(
-                "INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,media_json,status,sent_at) VALUES(?,?,?,'in','contact',?,?,?,'received',NOW())"
-            )->execute([$tid, $cid, uuid4(), $media?'media':'text', $body!==''?$body:null, $media?json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE):null]);
+                "INSERT INTO messages(tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,type,body,media_json,status,sent_at) VALUES(?,?,?,?,'in','contact',?,?,?,'received',NOW())"
+            )->execute([$tid, $cid, uuid4(), $externalMessageId, $media?'media':'text', $body!==''?$body:null, $media?json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE):null]);
             $inboundMessageId = (int) $pdo->lastInsertId();
 
             $pdo->prepare(
@@ -1398,8 +1449,8 @@ if ($action === 'send') {
         $pdo->beginTransaction();
         try {
             $pdo->prepare(
-                "INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,media_json,status,sent_at) VALUES(?,?,?,'in','contact',?,?,?,'received',NOW())"
-            )->execute([$tid, $cid, uuid4(), $media?'media':'text', $body!==''?$body:null, $media?json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE):null]);
+                "INSERT INTO messages(tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,type,body,media_json,status,sent_at) VALUES(?,?,?,?,'in','contact',?,?,?,'received',NOW())"
+            )->execute([$tid, $cid, uuid4(), $externalMessageId, $media?'media':'text', $body!==''?$body:null, $media?json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE):null]);
             $inboundMessageId = (int) $pdo->lastInsertId();
 
             $pdo->prepare(
@@ -1457,7 +1508,19 @@ if ($action === 'send') {
     // Una conversación entregada a un humano nunca debe volver a ser contestada por NIVO.
     // Si estaba en cola, cada nuevo mensaje vuelve a intentar una asignación a un agente disponible.
     $humanOnly = !zynkoPlanAllowsModule($planCtx,'chatbot');
-    if ($humanOnly && $assignedUserId === 0) {
+    $publishedFlow = null;
+    if (!$humanOnly && !$assignedUserId && !$attachmentOnly) {
+        try {
+            require_once $root . '/app/Services/NivoFlowRuntime.php';
+            $publishedFlow = (new NivoFlowRuntime($pdo,$root))->receive($tid,$cid,$inboundMessageId,$rawName,$assistantCompany,$visitorId);
+        } catch (Throwable $error) {
+            error_log('ZYNKO published webchat flow failed: '.get_class($error));
+            $publishedFlow = ['reply'=>null,'handoff'=>true,'source'=>'nivo:flow-error'];
+        }
+    }
+    if ($publishedFlow !== null) {
+        $engine = $publishedFlow;
+    } elseif ($humanOnly && $assignedUserId === 0) {
         $engine = ['enabled'=>false,'reply'=>null,'handoff'=>true,'source'=>'human:plan','sources'=>[],'reason'=>'plan_human_only'];
     } elseif ($assignedUserId > 0) {
         $engine = [
@@ -1550,7 +1613,7 @@ if ($action === 'send') {
     // cada mensaje entrante debe terminar con respuesta o handoff explícito. Esta protección
     // cubre perfiles deshabilitados por datos heredados, reglas de canal, cooldowns y fallos
     // secundarios sin permitir que el visitante vea su mensaje enviado y quede en silencio.
-    if (!$alreadyHuman && trim((string)($engine['reply'] ?? '')) === '' && empty($engine['handoff'])) {
+    if ($publishedFlow === null && !$alreadyHuman && trim((string)($engine['reply'] ?? '')) === '' && empty($engine['handoff'])) {
         $engine['enabled'] = true;
         $engine['reply'] = 'Recibí tu mensaje. En este momento no pude construir una respuesta segura con el conocimiento aprobado de ' . $assistantCompany . '. Puedes reformular la pregunta y seguiré intentando ayudarte sin cerrar la conversación.';
         $engine['source'] = 'engine:non-silent-fallback';
@@ -1571,12 +1634,12 @@ if ($action === 'send') {
                 ->execute([$cid, $tid]);
         }
 
-        if (trim((string) $reply) === '' && !$humanOnly) {
+        if ($publishedFlow === null && trim((string) $reply) === '' && !$humanOnly) {
             $reply = $handoffAgent
                 ? 'Te transfiero con ' . $handoffAgent['name'] . '. Puedes seguir escribiendo aquí; la conversación continúa en tiempo real.'
                 : 'Necesito que una persona continúe contigo para ayudarte correctamente. Tu conversación quedó en cola y el próximo agente disponible podrá verla completa.';
             $replySource = $handoffAgent ? 'handoff:assigned' : 'handoff:notice';
-        } elseif ($handoffAgent && !$humanOnly) {
+        } elseif ($publishedFlow === null && $handoffAgent && !$humanOnly) {
             $reply .= ' Ya te conecté con ' . $handoffAgent['name'] . '; puedes seguir escribiendo aquí.';
         }
 
@@ -1590,7 +1653,7 @@ if ($action === 'send') {
         );
     }
 
-    if ($reply) {
+    if ($reply && $publishedFlow === null) {
         $pdo->beginTransaction();
         try {
             $pdo->prepare(

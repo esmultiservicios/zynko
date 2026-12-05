@@ -1,7 +1,12 @@
 <?php
 
 declare(strict_types=1);
+if (PHP_SAPI !== 'cli') {
+    http_response_code(404);
+    exit(2);
+}
 require_once __DIR__ . '/../app/Support/Environment.php';
+require_once __DIR__.'/../app/Support/WebSocketProbe.php';
 
 
 $root = dirname(__DIR__);
@@ -134,7 +139,8 @@ function handshake($socket, string $request, string $appKey): ?array
     $target = $targetMatch[1];
     $query = parse_url($target, PHP_URL_QUERY) ?: '';
     parse_str($query, $params);
-    $auth = verifyToken((string) ($params['token'] ?? ''), $appKey);
+    $diagnostic=ZynkoWebSocketProbe::verify($request,trim($keyMatch[1]),$appKey);
+    $auth=$diagnostic?['aud'=>'health']:verifyToken((string) ($params['token'] ?? ''), $appKey);
 
     if (!$auth) {
         return null;
@@ -282,7 +288,8 @@ try {
     exit(1);
 }
 
-$server = @stream_socket_server("tcp://{$host}:{$port}", $errno, $errstr);
+$bindHost = str_contains($host, ':') ? '['.$host.']' : $host;
+$server = @stream_socket_server("tcp://{$bindHost}:{$port}", $errno, $errstr);
 if (!$server) {
     fwrite(STDERR, "No se pudo abrir {$host}:{$port}: {$errstr}\n");
     exit(1);
@@ -360,6 +367,12 @@ while (true) {
                 continue;
             }
 
+            // A signed probe only proves protocol readiness; it never subscribes to tenant data.
+            if(($auth['aud']??'')==='health'){
+                fclose($socket);
+                unset($clients[$id]);
+                continue;
+            }
             $clients[$id]['handshake'] = true;
             $clients[$id]['auth'] = $auth;
             $clients[$id]['buffer'] = '';

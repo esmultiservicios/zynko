@@ -4,6 +4,7 @@ declare(strict_types=1);
 final class IncidentCenter
 {
     public const STATES=['draft'=>'Borrador','investigating'=>'En investigación','confirmed'=>'Confirmada','fixing'=>'En solución','recovering'=>'En recuperación','monitoring'=>'En monitoreo','resolved'=>'Resuelta','closed'=>'Cerrada'];
+    public const ACTIVE_STATES=['investigating','confirmed','fixing','recovering','monitoring'];
     public const SEVERITIES=['info'=>'Informativa','low'=>'Baja','medium'=>'Media','high'=>'Alta','critical'=>'Crítica'];
     public const SERVICE_STATES=['unknown'=>'Desconocido','operational'=>'Operativo','degraded'=>'Degradado','partial'=>'Interrupción parcial','outage'=>'Interrupción total','maintenance'=>'Mantenimiento'];
     private const NEXT=[
@@ -88,6 +89,21 @@ final class IncidentCenter
         });
     }
 
+    public function resolveMonitored(int $id,int $actor,string $check): void
+    {
+        $this->transaction(function()use($id,$actor,$check):void{
+            $query=$this->pdo->prepare('SELECT state,TIMESTAMPDIFF(SECOND,started_at,UTC_TIMESTAMP()) FROM service_incidents WHERE tenant_id=? AND id=? FOR UPDATE');
+            $query->execute([$this->tenantId,$id]);
+            $incident=$query->fetch(PDO::FETCH_NUM);
+            if(!$incident||!in_array('resolved',self::NEXT[$incident[0]]??[],true))return;
+            $query=$this->pdo->prepare("UPDATE service_incidents SET state='resolved',resolved_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=?");
+            $query->execute([$this->tenantId,$id]);
+            $this->audit($id,$actor,'monitor_recovered',[
+                'previous_state'=>$incident[0],'state'=>'resolved','duration_seconds'=>max(0,(int)$incident[1]),'check'=>$check,
+            ]);
+        });
+    }
+
     public function link(int $incident,int $conversation,?int $actor=null): void
     {
         $this->transaction(function()use($incident,$conversation,$actor):void{
@@ -126,12 +142,19 @@ final class IncidentCenter
         return ['id'=>(int)$row['id'],'message'=>$row['customer_message']];
     }
 
-    public function list(array $filters): array
+    private function filter(array $filters):array
     {
         $conditions=['i.tenant_id=?'];$params=[$this->tenantId];
         foreach(['state'=>self::STATES,'severity'=>self::SEVERITIES] as $key=>$valid){
             $value=(string)($filters[$key]??'');
-            if(isset($valid[$value])){$conditions[]="i.$key=?";$params[]=$value;}
+            if($key==='state'&&in_array($value,['active','finished'],true)){
+                $states=$value==='active'?self::ACTIVE_STATES:['resolved','closed'];
+                $conditions[]='i.state IN ('.implode(',',array_fill(0,count($states),'?')).')';
+                array_push($params,...$states);
+            }elseif(isset($valid[$value])){
+                $conditions[]="i.$key=?";
+                $params[]=$value;
+            }
         }
         if((int)($filters['service_id']??0)>0){
             $conditions[]='EXISTS (SELECT 1 FROM service_incident_impacts x WHERE x.tenant_id=i.tenant_id AND x.incident_id=i.id AND x.service_id=?)';$params[]=(int)$filters['service_id'];
@@ -143,7 +166,28 @@ final class IncidentCenter
             $conditions[]='i.started_at>=?';
             $params[]=$localDate->setTimezone(new DateTimeZone('UTC'))->format('Y-m-d H:i:s');
         }
-        $q=$this->pdo->prepare('SELECT i.*,u.name owner_name,(SELECT COUNT(*) FROM service_incident_conversations l WHERE l.tenant_id=i.tenant_id AND l.incident_id=i.id) conversations,(SELECT COUNT(DISTINCT c.contact_id) FROM service_incident_conversations l JOIN conversations c ON c.tenant_id=l.tenant_id AND c.id=l.conversation_id WHERE l.tenant_id=i.tenant_id AND l.incident_id=i.id) affected_contacts FROM service_incidents i JOIN users u ON u.id=i.owner_id WHERE '.implode(' AND ',$conditions).' ORDER BY i.started_at DESC,i.id DESC');
+        return [implode(' AND ',$conditions),$params];
+    }
+
+    public function counts(array $filters):array
+    {
+        [$where,$params]=$this->filter($filters);
+        $q=$this->pdo->prepare('SELECT i.state,COUNT(*) FROM service_incidents i JOIN users u ON u.id=i.owner_id WHERE '.$where.' GROUP BY i.state');
+        $q->execute($params);
+        return $q->fetchAll(PDO::FETCH_KEY_PAIR);
+    }
+
+    public function find(int $id):?array
+    {
+        return $this->list([],1,0,$id)[0]??null;
+    }
+
+    public function list(array $filters,int $limit=0,int $offset=0,?int $id=null):array
+    {
+        [$where,$params]=$this->filter($filters);
+        if($id!==null){$where.=' AND i.id=?';$params[]=$id;}
+        $window=$limit>0?' LIMIT '.min(100,$limit).' OFFSET '.max(0,$offset):'';
+        $q=$this->pdo->prepare('SELECT i.*,u.name owner_name,(SELECT COUNT(*) FROM service_incident_conversations l WHERE l.tenant_id=i.tenant_id AND l.incident_id=i.id) conversations,(SELECT COUNT(DISTINCT c.contact_id) FROM service_incident_conversations l JOIN conversations c ON c.tenant_id=l.tenant_id AND c.id=l.conversation_id WHERE l.tenant_id=i.tenant_id AND l.incident_id=i.id) affected_contacts FROM service_incidents i JOIN users u ON u.id=i.owner_id WHERE '.$where.' ORDER BY i.started_at DESC,i.id DESC'.$window);
         $q->execute($params);
         return $q->fetchAll(PDO::FETCH_ASSOC);
     }
@@ -183,9 +227,10 @@ final class IncidentCenter
 
     private function transaction(callable $work):mixed
     {
-        $this->pdo->beginTransaction();
-        try{$result=$work();$this->pdo->commit();return $result;}
-        catch(Throwable $error){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $error;}
+        $ownsTransaction=!$this->pdo->inTransaction();
+        if($ownsTransaction)$this->pdo->beginTransaction();
+        try{$result=$work();if($ownsTransaction)$this->pdo->commit();return $result;}
+        catch(Throwable $error){if($ownsTransaction&&$this->pdo->inTransaction())$this->pdo->rollBack();throw $error;}
     }
 
     private function requiredText(array $data,string $field,int $max):string

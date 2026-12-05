@@ -1,189 +1,159 @@
 #!/usr/bin/env bash
 set -u
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PID_FILE="$ROOT/storage/websocket.pid"
-LOG_DIR="$ROOT/storage/logs"
-LOG_FILE="$LOG_DIR/websocket.log"
-MARKER="$ROOT/storage/websocket.restart.marker"
-MANUAL_STOP_MARKER="$ROOT/storage/websocket.manual-stop"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 SERVER="$ROOT/websocket/server.php"
-ENV_FILE="$(php -r 'require $argv[1]."/app/Support/Environment.php"; echo zynkoEnvFile($argv[1]);' "$ROOT")" || exit 1
-[ -r "$ENV_FILE" ] || { echo "ERROR configuración externa no disponible" >&2; exit 1; }
+STORAGE="$ROOT/storage"
+PID_FILE="$STORAGE/websocket.pid"
+LOG_FILE="$STORAGE/logs/websocket.log"
+MARKER="$STORAGE/websocket.restart.marker"
+MANUAL_STOP="$STORAGE/websocket.manual-stop"
 ACTION="${1:-status}"
+case "$ACTION" in start|stop|restart|status) ;; *) echo 'ERROR Acción inválida'; exit 2;; esac
 
-mkdir -p "$LOG_DIR"
-
-env_value(){
-    local key="$1"
-    [ -f "$ENV_FILE" ] || return 0
-    local line
-    line="$(grep -E "^${key}=" "$ENV_FILE" 2>/dev/null | tail -n1 || true)"
-    line="${line#*=}"
-    line="${line%$'\r'}"
-    line="${line#\"}"; line="${line%\"}"
-    line="${line#\'}"; line="${line%\'}"
-    printf '%s' "$line"
-}
-
-WS_HOST="$(env_value WS_HOST)"
-WS_PORT="$(env_value WS_PORT)"
-[ -n "$WS_HOST" ] || WS_HOST="127.0.0.1"
-[ "$WS_HOST" = "localhost" ] && WS_HOST="127.0.0.1"
-[[ "$WS_PORT" =~ ^[0-9]+$ ]] || WS_PORT="8080"
-
-valid_pid(){
-    local p="$1"
-    [ -n "$p" ] || return 1
-    kill -0 "$p" 2>/dev/null || return 1
-    ps -p "$p" -o args= 2>/dev/null | grep -Fq "$SERVER"
-}
-
-read_pid(){ [ -f "$PID_FILE" ] && cat "$PID_FILE" 2>/dev/null || true; }
-
-find_pid(){
-    local p
-    p="$(read_pid)"
-    if valid_pid "$p"; then printf '%s\n' "$p"; return 0; fi
-    p="$(pgrep -f "$SERVER" 2>/dev/null | head -n1 || true)"
-    if valid_pid "$p"; then
-        printf '%s\n' "$p" > "$PID_FILE"
-        printf '%s\n' "$p"
-        return 0
-    fi
-    return 1
-}
-
-port_open(){
-    # Bash TCP probe. It verifies the same host/port Apache must reach.
-    (exec 9<>"/dev/tcp/${WS_HOST}/${WS_PORT}") >/dev/null 2>&1
-}
-
-healthy(){
-    # En hosting compartido el proceso puede no ser visible mediante ps/pgrep.
-    # El puerto real es la fuente de verdad operacional.
-    port_open
-}
-
-stop_one(){
-    local p="$1"
-    valid_pid "$p" || return 0
-    kill "$p" 2>/dev/null || true
-    for _ in 1 2 3 4 5 6 7 8; do
-        kill -0 "$p" 2>/dev/null || return 0
-        sleep 0.25
-    done
-    kill -0 "$p" 2>/dev/null && kill -9 "$p" 2>/dev/null || true
-}
-
-stop_ws(){
-    local p
-    p="$(read_pid)"
-    [ -n "$p" ] && stop_one "$p"
-    while IFS= read -r p; do
-        [ -n "$p" ] && stop_one "$p"
-    done < <(pgrep -f "$SERVER" 2>/dev/null || true)
-    rm -f "$PID_FILE"
-}
-
-launch_ws(){
-    local php_bin
-    php_bin="$(command -v php || true)"
-    [ -n "$php_bin" ] || { echo "ERROR PHP CLI no disponible" >&2; return 1; }
-
-    # Separamos el daemon por completo del request PHP/CLI. `setsid -f` fuerza
-    # un nuevo proceso/sesión y evita que algunos hostings lo terminen al cerrar
-    # la petición web que pulsó “Iniciar”.
-    if command -v setsid >/dev/null 2>&1; then
-        nohup setsid -f "$php_bin" "$SERVER" >> "$LOG_FILE" 2>&1 < /dev/null &
-    else
-        nohup "$php_bin" "$SERVER" >> "$LOG_FILE" 2>&1 < /dev/null &
-    fi
-}
-
-start_ws(){
-    local existing
-    existing="$(find_pid 2>/dev/null || true)"
-    if port_open; then
-        touch "$MARKER"
-        if [ -n "$existing" ]; then
-            echo "RUNNING pid=$existing host=$WS_HOST port=$WS_PORT"
-        else
-            echo "RUNNING pid=unavailable host=$WS_HOST port=$WS_PORT note=port-confirmed"
-        fi
-        return 0
-    fi
-
-    # A PID without an open port is stale/broken. Clean it before a new start.
-    if [ -n "$existing" ]; then
-        stop_one "$existing"
-        rm -f "$PID_FILE"
-    fi
-
-    launch_ws || return 1
-
-    local p=""
-    for _ in $(seq 1 30); do
-        sleep 0.3
-        p="$(find_pid 2>/dev/null || true)"
-        if [ -n "$p" ] && port_open; then
-            printf '%s\n' "$p" > "$PID_FILE"
-            touch "$MARKER"
-            echo "RUNNING pid=$p host=$WS_HOST port=$WS_PORT"
+select_cli() {
+    local exe
+    for exe in "${ZYNKO_PHP_CLI:-}" "$(command -v php || true)" /opt/cpanel/ea-php83/root/usr/bin/php /opt/cpanel/ea-php82/root/usr/bin/php /usr/local/bin/php /usr/bin/php; do
+        [ -n "$exe" ] && [ -x "$exe" ] || continue
+        if "$exe" -r 'exit(PHP_SAPI==="cli"&&PHP_VERSION_ID>=80100&&extension_loaded("pdo_mysql")&&extension_loaded("curl")?0:1);' >/dev/null 2>&1; then
+            printf '%s\n' "$exe"
             return 0
         fi
     done
-
-    p="$(find_pid 2>/dev/null || true)"
-    [ -n "$p" ] && stop_one "$p"
-    rm -f "$PID_FILE"
-    echo "ERROR El proceso inició pero no quedó escuchando en $WS_HOST:$WS_PORT. Revisa $LOG_FILE" >&2
-    tail -n 5 "$LOG_FILE" 2>/dev/null >&2 || true
     return 1
 }
 
-case "$ACTION" in
-  status)
-    p="$(find_pid 2>/dev/null || true)"
-    if port_open; then
-        if [ -n "$p" ]; then
-            echo "RUNNING pid=$p host=$WS_HOST port=$WS_PORT"
-        else
-            echo "RUNNING pid=unavailable host=$WS_HOST port=$WS_PORT note=port-confirmed"
+PHP_CLI="$(select_cli)" || { echo 'ERROR PHP CLI 8.1+ con pdo_mysql y cURL no disponible'; exit 2; }
+ENV_FILE="$("$PHP_CLI" -r 'require $argv[1]."/app/Support/Environment.php"; echo zynkoEnvFile($argv[1]);' "$ROOT")" || exit 2
+[ -r "$ENV_FILE" ] || { echo 'ERROR Configuración externa no legible'; exit 2; }
+bind="$("$PHP_CLI" -r '$e=parse_ini_file($argv[1],false,INI_SCANNER_RAW);if(!$e)exit(1);$h=$e["WS_HOST"]??"127.0.0.1";$p=filter_var($e["WS_PORT"]??8080,FILTER_VALIDATE_INT,["options"=>["min_range"=>1,"max_range"=>65535]]);if(!in_array($h,["127.0.0.1","localhost","::1"],true)||$p===false)exit(1);echo ($h==="localhost"?"127.0.0.1":$h)," ",$p;' "$ENV_FILE")" || { echo 'ERROR WS_HOST debe ser loopback y WS_PORT debe ser válido'; exit 2; }
+read -r host port <<< "$bind"
+mkdir -p "$STORAGE/logs" || exit 2
+
+owns_pid() {
+    local pid="$1" owner executable args
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+    owner="$(ps -p "$pid" -o uid= 2>/dev/null | tr -d '[:space:]')"
+    [ "$owner" = "$(id -u)" ] || return 1
+    if [ -r "/proc/$pid/cmdline" ]; then
+        local command=()
+        mapfile -d '' -t command < "/proc/$pid/cmdline" || return 1
+        [ "${#command[@]}" -eq 2 ] || return 1
+        executable="${command[0]##*/}"
+        args="${command[1]}"
+    else
+        read -r executable args < <(ps -p "$pid" -o args= 2>/dev/null)
+        executable="${executable##*/}"
+    fi
+    [[ "$executable" =~ ^(php|php-cgi|ea-php)([0-9.]*)$ ]] && [ "$args" = "$SERVER" ]
+}
+
+owned_pids() {
+    local token
+    if [ -r "$PID_FILE" ]; then
+        read -r token < "$PID_FILE" || true
+        if owns_pid "${token:-}"; then printf '%s\n' "$token"; fi
+    fi
+    while read -r token; do
+        if owns_pid "$token"; then printf '%s\n' "$token"; fi
+    done < <(ps -u "$(id -u)" -o pid= 2>/dev/null)
+}
+
+inspect() {
+    pids=()
+    mapfile -t pids < <(owned_pids | sort -u)
+    probe="$("$PHP_CLI" "$ROOT/bin/websocket-probe.php" 2>/dev/null || true)"
+}
+
+port_listens() {
+    (exec 9<>"/dev/tcp/$host/$port") >/dev/null 2>&1
+}
+
+report() {
+    local pid
+    inspect
+    if [ "${#pids[@]}" -gt 1 ]; then
+        echo "CONFLICT multiple-owned-processes host=$host port=$port"
+        return 5
+    fi
+    if [ "${#pids[@]}" -eq 1 ]; then
+        pid="${pids[0]}"
+        if [ "$probe" = authenticated ]; then
+            echo "RUNNING pid=$pid owner=$(id -un) host=$host port=$port php=$PHP_CLI uptime=$(ps -p "$pid" -o etime= | tr -d '[:space:]')"
+            return 0
         fi
-        exit 0
+        echo "BROKEN pid=$pid host=$host port=$port reason=${probe:-unknown}"
+        return 4
     fi
-    if [ -n "$p" ]; then
-        echo "BROKEN pid=$p host=$WS_HOST port=$WS_PORT"
-        exit 4
+    if port_listens; then
+        echo "CONFLICT unidentified-listener host=$host port=$port probe=${probe:-unknown}"
+        return 5
     fi
-    echo "STOPPED host=$WS_HOST port=$WS_PORT"
-    exit 3
-    ;;
-  start)
-    rm -f "$MANUAL_STOP_MARKER"
-    start_ws
-    ;;
-  stop)
-    stop_ws
-    touch "$MANUAL_STOP_MARKER"
-    echo "STOPPED host=$WS_HOST port=$WS_PORT note=manual-stop"
-    ;;
-  restart)
-    rm -f "$MANUAL_STOP_MARKER"
-    p="$(find_pid 2>/dev/null || true)"
-    if [ -z "$p" ] && port_open; then
-        # El hosting oculta el PID, pero el servicio está confirmado por puerto.
-        # No lanzamos un segundo daemon ni provocamos "Address already in use".
-        touch "$MARKER"
-        echo "RUNNING pid=unavailable host=$WS_HOST port=$WS_PORT note=restart-skipped-existing-service"
-        exit 0
+    echo "STOPPED host=$host port=$port"
+    return 3
+}
+
+stop_owned() {
+    local pid
+    inspect
+    if [ "${#pids[@]}" -eq 0 ] && port_listens; then
+        echo 'CONFLICT El puerto pertenece a un proceso sin identidad comprobada'
+        return 5
     fi
-    stop_ws
-    start_ws
-    ;;
-  *)
-    echo "ERROR Acción inválida" >&2
-    exit 2
-    ;;
+    for pid in "${pids[@]}"; do
+        if owns_pid "$pid"; then kill -TERM "$pid" || return 4; fi
+    done
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        local pending=0
+        for pid in "${pids[@]}"; do if owns_pid "$pid"; then pending=1; fi; done
+        if [ "$pending" -eq 0 ]; then
+            rm -f -- "$PID_FILE"
+            return 0
+        fi
+        sleep .25
+    done
+    echo 'BROKEN El proceso identificado no terminó con SIGTERM'
+    return 4
+}
+
+start_owned() {
+    local status
+    report
+    status=$?
+    [ "$status" -eq 0 ] && return 0
+    [ "$status" -eq 3 ] || return "$status"
+    if ! command -v nohup >/dev/null; then echo 'ERROR nohup no disponible'; return 2; fi
+    nohup "$PHP_CLI" "$SERVER" </dev/null >>"$LOG_FILE" 2>&1 8>&- &
+    local started=$!
+    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+        sleep .25
+        if owns_pid "$started" && "$PHP_CLI" "$ROOT/bin/websocket-probe.php" >/dev/null; then
+            (umask 077; printf '%s\n' "$started" > "$PID_FILE") || return 4
+            touch "$MARKER"
+            return 0
+        fi
+    done
+    if owns_pid "$started"; then kill -TERM "$started" || return 4; fi
+    echo 'BROKEN El daemon no completó el handshake. Consulta storage/logs/websocket.log.'
+    return 4
+}
+
+if [ "$ACTION" = status ]; then report; exit $?; fi
+command -v flock >/dev/null || { echo 'ERROR flock no disponible para exclusión mutua'; exit 2; }
+exec 8>"$STORAGE/websocket.control.lock" || exit 2
+flock -n 8 || { echo 'BUSY Hay otra operación de WebSocket en curso'; exit 6; }
+case "$ACTION" in
+    start)
+        start_owned || exit $?
+        rm -f -- "$MANUAL_STOP"
+        report;;
+    stop)
+        stop_owned || exit $?
+        touch "$MANUAL_STOP"
+        echo "STOPPED host=$host port=$port note=manual-stop";;
+    restart)
+        stop_owned || exit $?
+        start_owned || exit $?
+        rm -f -- "$MANUAL_STOP"
+        report;;
 esac
