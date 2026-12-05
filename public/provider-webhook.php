@@ -45,35 +45,50 @@ try{
     }
     $signature=(string)($_SERVER['HTTP_X_HUB_SIGNATURE_256']??'');$globalSigned=ChannelSecurity::verifiesMeta($raw,$signature,(string)($env['META_APP_SECRET']??''));
     $hintSigned=$hint&&ChannelSecurity::verifiesMeta($raw,$signature,ChannelSecurity::metaSecret($hint,$env));
-    if(!$globalSigned&&!$hintSigned)webhookOut(403,['ok'=>false]);
-    ChannelSchema::ensure($pdo);
+    // A shared callback may receive events signed by a channel's own Meta app.
+    // Use the payload only to locate candidate secrets, then authenticate before writing.
+    if($hint&&!$hintSigned)webhookOut(403,['ok'=>false]);
+    $authenticated=$globalSigned||$hintSigned;
+    $schemaReady=false;$matched=0;$ambiguous=0;
     foreach(ChannelWebhookEvents::meta($payload) as $batch){
         if($batch['type']==='whatsapp_template'){
-            $q=$pdo->prepare("SELECT ch.* FROM channels ch JOIN tenants t ON t.id=ch.tenant_id WHERE ch.type='whatsapp' AND (ch.external_account_id=? OR JSON_UNQUOTE(JSON_EXTRACT(ch.settings_json,'$.business_id'))=?) AND ch.status<>'disconnected' AND t.status NOT IN ('suspended','closed')");$q->execute([$batch['account'],$batch['account']]);$matches=[];foreach($q->fetchAll() as $ch){if(ChannelSecurity::mode($ch)==='qr_bridge'||!ChannelSecurity::verifiesMeta($raw,$signature,ChannelSecurity::metaSecret($ch,$env)))continue;$matches[(int)$ch['tenant_id']][]=$ch;}
+            $q=$pdo->prepare("SELECT ch.* FROM channels ch JOIN tenants t ON t.id=ch.tenant_id WHERE ch.type='whatsapp' AND (ch.external_account_id=? OR JSON_UNQUOTE(JSON_EXTRACT(ch.settings_json,'$.business_id'))=?) AND ch.status<>'disconnected' AND t.status NOT IN ('suspended','closed')");$q->execute([$batch['account'],$batch['account']]);$matches=[];foreach($q->fetchAll() as $ch){if(($hint&&(int)$hint['id']!==(int)$ch['id'])||ChannelSecurity::mode($ch)==='qr_bridge'||!ChannelSecurity::verifiesMeta($raw,$signature,ChannelSecurity::metaSecret($ch,$env)))continue;$authenticated=true;$matches[(int)$ch['tenant_id']][]=$ch;}
             // A WABA shared across different tenants is not assigned implicitly.
+            if(count($matches)===1){if(!$schemaReady){ChannelSchema::ensure($pdo);$schemaReady=true;}$matched++;}if(count($matches)>1)$ambiguous++;
             if(count($matches)===1)foreach(reset($matches) as $ch)foreach($batch['events'] as $event){if(!preg_match('/^[0-9]{1,30}$/D',(string)$event['external']))continue;$pdo->prepare('INSERT INTO channel_template_events(channel_id,tenant_id,provider_template_id,template_name,language,event_status) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE template_name=VALUES(template_name),language=VALUES(language),event_status=VALUES(event_status)')->execute([(int)$ch['id'],(int)$ch['tenant_id'],$event['external'],mb_substr($event['name'],0,160),mb_substr($event['language'],0,20),mb_substr($event['status'],0,40)]);$processed++;}continue;
         }
         $channels=$ingress->findMeta($batch['type'],$batch['asset'],$batch['account']);$authorized=[];
-        foreach($channels as $channel){if(ChannelSecurity::verifiesMeta($raw,$signature,ChannelSecurity::metaSecret($channel,$env)))$authorized[]=$channel;}
+        foreach($channels as $channel){
+            if($hint&&(int)$hint['id']!==(int)$channel['id'])continue;
+            if(ChannelSecurity::verifiesMeta($raw,$signature,ChannelSecurity::metaSecret($channel,$env))){
+                $authenticated=true;$authorized[]=$channel;
+            }
+        }
         // Ambiguous legacy bindings are never routed to an arbitrary tenant.
         if(count($authorized)!==1){
             if(count($authorized)>1){
+                $ambiguous++;
+                if(!$schemaReady){ChannelSchema::ensure($pdo);$schemaReady=true;}
                 foreach($authorized as $ch)$ingress->recordWebhook($ch,200,'ambiguous_asset',count($batch['events']),0);
             }
             continue;
         }
-        $ch=$authorized[0];
-        $events=$batch['events'];
+        if(!$schemaReady){ChannelSchema::ensure($pdo);$schemaReady=true;}
+        $matched++;$ch=$authorized[0];
+        $events=$batch['events'];$details=[];
         try{
-            $count=$ingress->handle($ch,$events);
+            $count=$ingress->handle($ch,$events,$details);
             $processed+=$count;
             $reason=$count>0?'processed':($events?'ignored':'empty_batch');
-            $ingress->recordWebhook($ch,200,$reason,count($events),$count);
+            $ingress->recordWebhook($ch,200,$reason,count($events),$count,$details);
         }catch(Throwable $error){
             if($pdo->inTransaction())$pdo->rollBack();
-            $ingress->recordWebhook($ch,503,'processing_failed',count($events),0);
+            $ingress->recordWebhook($ch,503,'processing_failed',count($events),array_sum($details['processed']??[]),$details);
             throw $error;
         }
     }
-    webhookOut(200,['ok'=>true,'processed'=>$processed]);
+    if(!$authenticated)webhookOut(403,['ok'=>false]);
+    if(!$matched&&!$ambiguous)error_log('ZYNKO Meta webhook: authorized callback without matching channel.');
+    webhookOut(200,['ok'=>true,'processed'=>$processed,'matched'=>$matched,
+        'result'=>$processed>0?'processed':($ambiguous?'ambiguous_asset':($matched?'no_new_events':'unmatched_asset'))]);
 }catch(Throwable $e){if(isset($pdo)&&$pdo->inTransaction())$pdo->rollBack();error_log('ZYNKO provider webhook processing failed ('.get_class($e).')');webhookOut(503,['ok'=>false,'message'=>'No se pudo procesar el evento.']);}

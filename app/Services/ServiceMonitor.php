@@ -5,6 +5,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/NotificationService.php';
 require_once dirname(__DIR__) . '/Support/ServerHealth.php';
 
+
 final class ZynkoServiceMonitor
 {
     public function __construct(
@@ -53,6 +54,21 @@ final class ZynkoServiceMonitor
     }
 
     public function run(bool $sendNotifications = true, bool $allowRecovery = true): array
+    {
+        $lock=$this->pdo->query("SELECT GET_LOCK('zynko_service_monitor_run',0)");
+        if((int)$lock->fetchColumn()!==1){
+            $counts=['up'=>0,'degraded'=>0,'down'=>0,'inactive'=>0];$services=[];
+            foreach($this->currentStates() as $state){
+                $services[]=$this->service($state['service_key'],$state['service_name'],$state['current_status'],$state['detail']??'');
+                $counts[$state['current_status']]=($counts[$state['current_status']]??0)+1;
+            }
+            return ['services'=>$services,'changes'=>[],'counts'=>$counts,'checked_at'=>date('Y-m-d H:i:s')];
+        }
+        try{return $this->runLocked($sendNotifications,$allowRecovery);}
+        finally{$this->pdo->query("SELECT RELEASE_LOCK('zynko_service_monitor_run')");}
+    }
+
+    private function runLocked(bool $sendNotifications,bool $allowRecovery): array
     {
         $settings = $this->settings();
         $services = $this->probeServices();
@@ -194,14 +210,7 @@ final class ZynkoServiceMonitor
         $db = $healthMap['db'] ?? [];
         $services[] = $this->service('database', 'Base de datos', (($db['status'] ?? '') === 'ok') ? 'up' : 'down', (string)($db['detail'] ?? 'Sin diagnóstico de base de datos.'));
 
-        $base = rtrim((string)($this->env['APP_URL'] ?? ''), '/');
-        if ($base !== '') {
-            $api = $this->httpReachable($base . '/api.php');
-            $services[] = $this->service('api', 'API de ZYNKO', $api['status'], $api['detail']);
-            $webchatApi = $this->httpReachable($base . '/webchat-api.php');
-            $widgetEnabled = $this->scalar("SELECT COUNT(*) FROM webchat_widgets WHERE tenant_id=? AND enabled=1", [$this->platformTenantId]) > 0;
-            $services[] = $this->service('nivo_webchat', 'NIVO Web Chat', !$widgetEnabled ? 'inactive' : ($webchatApi['status']), !$widgetEnabled ? 'El Widget está desactivado por configuración.' : $webchatApi['detail']);
-        }
+        array_push($services,...$this->functionalChecks());
 
         $nivoEnabled = $this->scalar("SELECT COUNT(*) FROM bot_profiles WHERE tenant_id=? AND enabled=1", [$this->platformTenantId]) > 0;
         $services[] = $this->service('nivo_ai', 'NIVO IA', $nivoEnabled ? 'up' : 'inactive', $nivoEnabled ? 'El asistente está habilitado en la empresa principal.' : 'NIVO IA está desactivado por configuración.');
@@ -219,33 +228,62 @@ final class ZynkoServiceMonitor
         return $services;
     }
 
+    public function functionalChecks(): array
+    {
+        try{$base=rtrim(ZynkoTransport::recoveryBase($this->env),'/');}catch(RuntimeException){$base='';}
+        $api=$this->httpFunctional($base,'api');
+        $widgetEnabled=$this->scalar("SELECT COUNT(*) FROM webchat_widgets WHERE tenant_id=? AND enabled=1",[$this->platformTenantId])>0;
+        $webchat=$widgetEnabled?$this->httpFunctional($base,'webchat'):['status'=>'inactive','detail'=>'El Widget está desactivado por configuración.'];
+        return [$this->service('api','API de ZYNKO',$api['status'],$api['detail']),
+            $this->service('nivo_webchat','NIVO Web Chat',$webchat['status'],$webchat['detail'])];
+    }
+
     private function service(string $key, string $name, string $status, string $detail): array
     {
         return compact('key','name','status','detail');
     }
 
-    private function httpReachable(string $url): array
+    private function httpFunctional(string $base,string $service): array
     {
-        if (!function_exists('curl_init')) return ['status'=>'degraded','detail'=>'cURL no está disponible para comprobar el endpoint.'];
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_NOBODY => false,
-            CURLOPT_TIMEOUT => 5,
-            CURLOPT_CONNECTTIMEOUT => 3,
-            CURLOPT_FOLLOWLOCATION => false,
-            CURLOPT_USERAGENT => 'ZYNKO-Service-Monitor/2.31.115',
-            CURLOPT_HTTPHEADER => ['Accept: application/json'],
+        if($base==='')return ['status'=>'degraded','detail'=>'Configuración: APP_URL debe ser el origen HTTPS canónico.'];
+        if(!function_exists('curl_init'))return ['status'=>'degraded','detail'=>'Configuración: habilita cURL en PHP CLI.'];
+
+        $api=$service==='api';
+        $token=trim((string)($this->env[$api?'ZYNKO_MONITOR_API_KEY':'ZYNKO_MONITOR_WEBCHAT_TOKEN']??''));
+        $installation=trim((string)($this->env['ZYNKO_MONITOR_WEBCHAT_KEY']??''));
+        $origin=rtrim(trim((string)($this->env['ZYNKO_MONITOR_WEBCHAT_ORIGIN']??'')),'/');
+        if(!preg_match('~^https://(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]{1,5})?$~Di',$origin))$origin='';
+        $configured=$api?preg_match('/^zk_[a-f0-9]{10}\\.[a-f0-9]{48}$/D',$token)===1:
+            (preg_match('/^[a-f0-9]{64}$/iD',$token)===1&&preg_match('/^[a-f0-9]{40}$/Di',$installation)===1&&$origin!=='');
+        $headers=['Accept: application/json'];
+        if($configured){
+            $headers[]='Authorization: Bearer '.$token;
+            if(!$api){$headers[]='Origin: '.$origin;$headers[]='X-Zynko-Installation: '.$installation;}
+        }
+        $ch=curl_init($base.($api?'/api.php?r=v1/health/functional':'/webchat-api.php?health=1'));
+        $body='';
+        curl_setopt_array($ch,[
+            CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_PROXY=>'',CURLOPT_FOLLOWLOCATION=>false,
+            CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
+            CURLOPT_TIMEOUT=>5,CURLOPT_CONNECTTIMEOUT=>3,
+            CURLOPT_USERAGENT=>'ZYNKO-Service-Monitor',CURLOPT_HTTPHEADER=>$headers,
+            CURLOPT_WRITEFUNCTION=>static function($handle,string $part)use(&$body):int{
+                if(strlen($body)+strlen($part)>32768)return 0;
+                $body.=$part;return strlen($part);
+            },
         ]);
         curl_exec($ch);
-        $errno = curl_errno($ch);
-        $error = curl_error($ch);
-        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        curl_close($ch);
-        if($errno!==0||$code===0||$code>=500||$code===404){
-            return ['status'=>'down','detail'=>'Endpoint no disponible. HTTP '.($code?:'sin respuesta').($error!==''?' · '.$error:'').'.'];
+        $errno=curl_errno($ch);$code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);
+        if($errno||$code===0)return ['status'=>'down','detail'=>'Conectividad: no se completó HTTPS con certificado válido (cURL '.$errno.'). Revisa DNS, red y CA.'];
+        if($code>=500||$code===404)return ['status'=>'down','detail'=>'Disponibilidad funcional: HTTP '.$code.'. Revisa la ruta, PHP y las tablas requeridas.'];
+        if(!$configured)return ['status'=>'degraded','detail'=>'HTTPS disponible (HTTP '.$code.'). Configura '.($api?'ZYNKO_MONITOR_API_KEY con permiso health:read.':'ZYNKO_MONITOR_WEBCHAT_TOKEN, ZYNKO_MONITOR_WEBCHAT_KEY y ZYNKO_MONITOR_WEBCHAT_ORIGIN.')];
+        if(in_array($code,[401,403],true))return ['status'=>'degraded','detail'=>'HTTPS disponible. Autenticación o autorización rechazada (HTTP '.$code.'). Revisa '.($api?'vigencia, permiso health:read, IP y suscripción.':'token, instalación, dominio y plan.')];
+        $data=json_decode($body,true);
+        if($code!==200||($data['ok']??false)!==true||($data['data']['probe']??'')!==$service
+            ||(int)($data['data']['tenant_id']??0)!==$this->platformTenantId){
+            return ['status'=>'degraded','detail'=>'HTTPS disponible. Resultado funcional inesperado (HTTP '.$code.'). Revisa la versión y la empresa asignada.'];
         }
-        return ['status'=>'degraded','detail'=>'HTTP '.$code.'. La ruta responde, queda pendiente una comprobación funcional con credenciales autorizadas.'];
+        return ['status'=>'up','detail'=>'HTTPS válido, autorización aceptada y lectura funcional comprobada.'];
     }
 
     private function scalar(string $sql, array $params = []): int

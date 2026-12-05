@@ -21,7 +21,7 @@ final class NivoFlowRoutes
             http_response_code(403);$send(false,$say('Actualiza la página antes de continuar.','Refresh the page before continuing.'));
         }
         zynkoPlanRequireModule($plan,'chatbot');
-        $allowed=['list','detail','save','publish','restore','archive','simulate'];
+        $allowed=['list','detail','save','publish','restore','archive','simulate','simulate_turn'];
         $operation=(string)($_POST['operation']??'');
         try{
             if(!in_array($operation,$allowed,true))throw new DomainException('operation');
@@ -33,6 +33,29 @@ final class NivoFlowRoutes
             if($operation==='list')$send(true,'',$catalog->listing($plan)+['initial'=>NivoFlowGraph::initial()]);
             if($operation==='detail')$send(true,'',$catalog->detail((int)($data['id']??0)));
             if($operation==='simulate')$send(true,'',['turns'=>$catalog->simulate($data)]);
+            if($operation==='simulate_turn'){
+                $states=array_filter($_SESSION['nivo_simulations']??[],static fn(array $state):bool=>$state['expires']>time());
+                $id=$data['simulation']??'';
+                $input=$data['message']??null;
+                $turnId=$data['turn']??null;
+                if(!is_string($input)||!is_string($id)||!is_string($turnId)||!preg_match('/^[a-f0-9-]{36}$/Di',$turnId))throw new DomainException('length');
+                if($id===''){
+                    $id=bin2hex(random_bytes(16));
+                    $state=['tenant'=>$tenant,'user'=>$user,'graph'=>NivoFlowGraph::validate((array)($data['graph']??[]),true),
+                        'channel'=>(string)($data['channel']??'webchat'),'node'=>null,'variables'=>[]];
+                    if(count($states)>=4)array_shift($states);
+                }else{
+                    $state=$states[$id]??null;
+                    if(!$state||$state['tenant']!==$tenant||$state['user']!==$user)throw new DomainException('simulationExpired');
+                    if($state['turn_id']===$turnId)$send(true,'',['simulation'=>$id,'turn'=>$state['last_turn']]);
+                    if($state['last_turn']['state']!=='waiting')throw new DomainException('simulationExpired');
+                }
+                $turn=$catalog->simulateTurn($state['graph'],$state['channel'],$input,$state['node'],$state['variables']);
+                $states[$id]=array_replace($state,['expires'=>time()+1800,'turn_id'=>$turnId,'last_turn'=>$turn,
+                    'node'=>$turn['node'],'variables'=>$turn['variables']]);
+                $_SESSION['nivo_simulations']=$states;
+                $send(true,'',['simulation'=>$id,'turn'=>$turn]);
+            }
             $id=$catalog->change($operation,$data,$user,$plan);
             zynkoSystemLog('info','admin_action','NIVO Flow Builder',['operation'=>$operation,'flow_id'=>$id]);
             $listing=$catalog->listing($plan);
@@ -40,6 +63,8 @@ final class NivoFlowRoutes
             $send(true,$say('Cambios guardados.','Changes saved.'),$listing);
         }catch(DomainException|JsonException $error){
             $errors=[
+                'simulationExpired'=>['Reinicia la simulación para continuar.','Restart the simulation to continue.'],
+                'variables'=>['El flujo superó el límite de variables.','The flow exceeded its variable limit.'],
                 'graph'=>['El flujo puede contener hasta 60 bloques.','A flow can contain up to 60 blocks.'],
                 'node'=>['Hay un bloque inválido o duplicado.','A block is invalid or duplicated.'],
                 'start'=>['Conserva un solo bloque de inicio.','Keep one start block.'],

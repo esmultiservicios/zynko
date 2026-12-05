@@ -87,7 +87,7 @@ final class ZynkoRuntimeRequirements
             $add('clock','Desfase PHP/MySQL ≤ 2 s',$lag.' s',$lag<=2,'Comprueba reloj y estado NTP del host. Esta medición no certifica sincronía con una fuente externa.');
             if($schema){
                 $expected=['account_authenticators'=>['secret_envelope','last_step'],'account_recovery_codes'=>['consumed_at'],
-                    'account_recognized_devices'=>['token_hash','expires_at'],'channel_webhook_health'=>['last_received_at','last_reason'],
+                    'account_recognized_devices'=>['token_hash','expires_at'],'channel_webhook_health'=>['last_received_at','last_reason'],'channel_webhook_batches'=>['received_at','details_json'],
                     'password_reset_tokens'=>['token_hash','expires_at','used_at'],
                     'webchat_visitors'=>['token_expires_at','token_rotated_at','token_generation','previous_token_digest','previous_token_until'],
                     'whatsapp_ai_call_profiles'=>['tenant_id','channel_id','voice_name','handoff_enabled'],

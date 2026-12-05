@@ -17,7 +17,14 @@ try {
     if ($tenantId <= 0) $tenantId = (int)($pdo->query('SELECT MIN(id) FROM tenants')->fetchColumn() ?: 0);
     if ($tenantId <= 0) throw new RuntimeException('No existe empresa principal para monitoreo.');
     require_once $root . '/app/Services/ServiceMonitor.php';
-    $result = (new ZynkoServiceMonitor($pdo, $root, $env, $tenantId))->run(true, true);
+    $monitor = new ZynkoServiceMonitor($pdo, $root, $env, $tenantId);
+    if(in_array('--functional-only',$argv,true)){
+        $checks=$monitor->functionalChecks();
+        echo json_encode($checks,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR).PHP_EOL;
+        foreach($checks as $check)if(!in_array($check['status'],['up','inactive'],true))exit(1);
+        exit(0);
+    }
+    $result = $monitor->run(true, true);
     $infrastructureOk=true;
     try{
         require_once $root.'/app/Services/InfrastructureMonitor.php';

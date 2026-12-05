@@ -53,14 +53,14 @@ function ensureMessagesUtf8mb4(PDO $pdo): void {
         // El script acumulativo de BD realiza la misma normalización de forma permanente.
     }
 }
-function db(){
+function db(bool $prepareRuntime=true){
     static $p;
     if($p)return $p;
     global $root;
     $e=envc(zynkoEnvFile($root));
     $p=new PDO('mysql:host='.($e['DB_HOST']??'127.0.0.1').';port='.($e['DB_PORT']??3306).';dbname='.($e['DB_DATABASE']??'zynko').';charset=utf8mb4',$e['DB_USERNAME']??'root',$e['DB_PASSWORD']??'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
     $p->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");
-    ensureMessagesUtf8mb4($p);
+    if($prepareRuntime)ensureMessagesUtf8mb4($p);
     return $p;
 }function out($ok,$msg,$data=[],$code=200){http_response_code($code);header('Content-Type: application/json; charset=utf-8');
 header('X-Robots-Tag: noindex, nofollow, nosnippet', true);header('Cache-Control: no-store');echo json_encode(['ok'=>$ok,'message'=>$msg,'data'=>$data],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}function uuid4(){ $d=random_bytes(16);$d[6]=chr((ord($d[6])&15)|64);$d[8]=chr((ord($d[8])&63)|128);return vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split(bin2hex($d),4));}function nivoNorm($s){$s=mb_strtolower(trim((string)$s),'UTF-8');$s=strtr($s,['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ü'=>'u','ñ'=>'n']);return preg_replace('/\s+/u',' ',$s);}function nivoWords($s){$stop=['que','como','para','por','con','una','uno','unos','unas','del','las','los','este','esta','esto','esa','ese','soy','eres','es','son','hay','muy','mas','pero','porque','donde','cuando','puedo','puede','quiero','quiere','necesito','me','mi','tu','su','de','la','el','y','o','a','en','un'];$words=array_values(array_unique(array_filter(preg_split('/[^\p{L}\p{N}]+/u',nivoNorm($s)),fn($x)=>mb_strlen($x)>=3&&!in_array($x,$stop,true))));return $words;}function ensureNivoRuntime(PDO $pdo,int $tid):void{try{$pdo->exec("CREATE TABLE IF NOT EXISTS nivo_rules (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,name VARCHAR(160) NOT NULL,keywords VARCHAR(500) NOT NULL,response TEXT NOT NULL,priority INT NOT NULL DEFAULT 100,active TINYINT(1) NOT NULL DEFAULT 1,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX idx_nivo_rules_tenant(tenant_id,active,priority)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");$pdo->exec("CREATE TABLE IF NOT EXISTS agent_presence(tenant_id BIGINT UNSIGNED NOT NULL,user_id BIGINT UNSIGNED NOT NULL,status ENUM('online','busy','offline') NOT NULL DEFAULT 'online',updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,user_id),INDEX idx_agent_presence_status(tenant_id,status,updated_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");$convCols=['archived_at'=>"DATETIME NULL",'deleted_at'=>"DATETIME NULL",'deleted_by'=>"BIGINT UNSIGNED NULL"];foreach($convCols as $cc=>$def){try{$c=$pdo->query("SHOW COLUMNS FROM conversations LIKE ".$pdo->quote($cc))->fetch();if(!$c)$pdo->exec("ALTER TABLE conversations ADD `{$cc}` {$def}");}catch(Throwable $ignore){}}$botCols=['fallback_message'=>"TEXT NULL",'handoff_rules_json'=>"JSON NULL",'business_hours_json'=>"JSON NULL",'channel_policy_json'=>"JSON NULL",'knowledge_enabled'=>"TINYINT(1) NOT NULL DEFAULT 0"];foreach($botCols as $bc=>$def){try{$c=$pdo->query("SHOW COLUMNS FROM bot_profiles LIKE ".$pdo->quote($bc))->fetch();if(!$c)$pdo->exec("ALTER TABLE bot_profiles ADD `{$bc}` {$def}");}catch(Throwable $ignore){}}try{$wc=$pdo->query("SHOW COLUMNS FROM webchat_widgets LIKE 'experience_json'")->fetch();if(!$wc)$pdo->exec("ALTER TABLE webchat_widgets ADD experience_json JSON NULL AFTER allow_multiple_domains");}catch(Throwable $ignore){}
@@ -497,6 +497,29 @@ $env=envc(zynkoEnvFile($root));
 if(($env['APP_ENV']??'production')==='production'&&!ZynkoTransport::isHttps($_SERVER,$env)){
     if ($origin !== '') ZynkoCors::send($origin, ['POST','OPTIONS'], ['Content-Type','Accept']);
     out(false,'Se requiere una conexión HTTPS.',[],403);
+}
+
+if(($_GET['health']??null)==='1'){
+    header('Cache-Control: no-store');
+    if(($_SERVER['REQUEST_METHOD']??'')!=='GET'||!ZynkoTransport::isHttps($_SERVER,$env))out(false,'Sondeo no autorizado.',[],403);
+    $bearer=$_SERVER['HTTP_AUTHORIZATION']??$_SERVER['REDIRECT_HTTP_AUTHORIZATION']??'';
+    $token=(string)($env['ZYNKO_MONITOR_WEBCHAT_TOKEN']??'');
+    if(!preg_match('/^[a-f0-9]{64}$/Di',$token)||!hash_equals('Bearer '.$token,$bearer))out(false,'Sondeo no autorizado.',[],401);
+    $installationKey=(string)($_SERVER['HTTP_X_ZYNKO_INSTALLATION']??'');
+    if($origin===''||$originHost===''||!hash_equals((string)($env['ZYNKO_MONITOR_WEBCHAT_KEY']??''),$installationKey)
+        ||!hash_equals(rtrim((string)($env['ZYNKO_MONITOR_WEBCHAT_ORIGIN']??''),'/'),$origin))out(false,'Instalación no autorizada.',[],403);
+    try{
+        $pdo=db(false);
+        [$installation,$widget]=nivoFindAuthorizedInstallation($pdo,$installationKey,$originHost);
+        $tenant=(int)($widget['tenant_id']??0);
+        if(!$installation||!$widget||!zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tenant,false),'webchat'))out(false,'Instalación no disponible.',[],403);
+        $pdo->query('SELECT token_generation,conversation_id FROM webchat_visitors WHERE 1=0');
+        $pdo->query('SELECT conversation_id,direction FROM messages WHERE 1=0');
+        out(true,'Lectura funcional disponible.',['probe'=>'webchat','tenant_id'=>$tenant]);
+    }catch(Throwable $error){
+        error_log('ZYNKO Web Chat functional probe failed: '.get_class($error));
+        out(false,'Sondeo funcional no disponible.',[],503);
+    }
 }
 
 try {

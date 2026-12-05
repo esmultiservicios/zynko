@@ -14,6 +14,7 @@ final class ZynkoAccessPolicy
     public static function scopeCatalog(): array
     {
         return [
+            'health:read'=>['Salud funcional','Comprueba la API mediante una lectura autorizada del canal.','fa-solid fa-heart-pulse'],
             'channels:read'=>['Leer canales','Identifique el ID de cada canal conectado.','fa-solid fa-satellite-dish'],
             'whatsapp:send'=>['WhatsApp individual','Envíe texto, plantilla o adjuntos a un destinatario.','fa-brands fa-whatsapp'],
             'whatsapp:bulk'=>['WhatsApp masivo','Envíe a varios contactos autorizados en una solicitud.','fa-solid fa-users'],

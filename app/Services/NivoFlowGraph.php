@@ -160,6 +160,15 @@ final class NivoFlowGraph
         return implode("\n",$lines);
     }
 
+    private static function menuOutput(array $node,array $vars,array $context): array
+    {
+        if(empty($context['simulation']))return ['text'=>self::menuText($node,$vars)];
+        return ['text'=>self::render($node['text'],$vars),'options'=>array_map(
+            static fn(array $choice):array=>['label'=>$choice['label'],'value'=>$choice['value']],
+            self::menuOptions($node)
+        )];
+    }
+
     public static function render(string $text,array $vars): string
     {
         return mb_substr(preg_replace_callback('/{{\s*([a-zA-Z][a-zA-Z0-9_]{0,31})\s*}}/',static fn($m)=>(string)($vars[$m[1]]??''),$text)??'',0,4000);
@@ -179,14 +188,16 @@ final class NivoFlowGraph
         $vars['contact']=$context['contact'];
         $vars['company']=$context['company'];
         $vars['channel']=$context['channel'];
-        $nodeId='start';$outputs=[];$trace=[];$state='completed';
+        $nodeId='start';$outputs=[];$trace=[];$decisions=[];$state='completed';
         if($waiting!==null){
             $node=$nodes[$waiting];
             if($node['type']==='integration'){
                 $answer=$integration($node,$vars,true);
                 if($answer['state']==='pending')return ['node'=>$waiting,'state'=>'waiting','variables'=>$saved,'outputs'=>[],'trace'=>[$waiting]];
                 self::set($vars,$node['variable'],$answer['value']);
-                $nodeId=$node[$answer['state']==='completed'?'yes':'no'];
+                $branch=$answer['state']==='completed'?'yes':'no';
+                $decisions[]=['node'=>$nodeId,'branch'=>$branch];
+                $nodeId=$node[$branch];
             }elseif($node['type']==='menu'){
                 $options=self::menuOptions($node);
                 $input=trim($vars['message']);
@@ -197,7 +208,7 @@ final class NivoFlowGraph
                         if($token===mb_strtolower($choice['label'])||$token===mb_strtolower($choice['value'])){$option=$choice;break;}
                     }
                 }
-                if($option===null)return ['node'=>$waiting,'state'=>'waiting','variables'=>$saved,'outputs'=>[['text'=>self::menuText($node,$vars)]],'trace'=>[$waiting]];
+                if($option===null)return ['node'=>$waiting,'state'=>'waiting','variables'=>$saved,'outputs'=>[self::menuOutput($node,$vars,$context)],'trace'=>[$waiting]];
                 self::set($vars,$node['variable'],$option['value']);
                 $nodeId=$option['next'];
             }else{
@@ -216,7 +227,7 @@ final class NivoFlowGraph
                 break;
             }
             if($type==='menu'){
-                $outputs[]=['text'=>self::menuText($node,$vars)];
+                $outputs[]=self::menuOutput($node,$vars,$context);
                 $state='waiting';
                 break;
             }
@@ -239,20 +250,26 @@ final class NivoFlowGraph
                     $state='waiting';break;
                 }
                 self::set($vars,$node['variable'],$answer['value']);
-                $nodeId=$node[$answer['state']==='completed'?'yes':'no'];
+                $branch=$answer['state']==='completed'?'yes':'no';
+                $decisions[]=['node'=>$nodeId,'branch'=>$branch];
+                $nodeId=$node[$branch];
                 continue;
             }
             if($type==='condition'){
                 $actual=mb_strtolower((string)($vars[$node['variable']]??''));
                 $expected=mb_strtolower(self::render($node['value'],$vars));
                 $matches=match($node['operator']){'equals'=>$actual===$expected,'contains'=>$expected!==''&&str_contains($actual,$expected),'empty'=>$actual===''};
-                $nodeId=$node[$matches?'yes':'no'];
+                $branch=$matches?'yes':'no';
+                $decisions[]=['node'=>$nodeId,'branch'=>$branch];
+                $nodeId=$node[$branch];
                 continue;
             }
             if($type==='schedule'){
                 if(($node['scheduleMode']??'custom')==='company'){
                     $inHours=NivoEngine::inBusinessHours($context['company_hours']??[],$context['now']);
-                    $nodeId=$node[$inHours?'yes':'no'];
+                    $branch=$inHours?'yes':'no';
+                $decisions[]=['node'=>$nodeId,'branch'=>$branch];
+                $nodeId=$node[$branch];
                     continue;
                 }
                 $now=$context['now']->setTimezone(new DateTimeZone($node['timezone']));
@@ -260,7 +277,9 @@ final class NivoFlowGraph
                 $overnight=$node['from']>$node['to'];
                 $day=$overnight&&$clock<$node['to']?$now->modify('-1 day')->format('N'):$now->format('N');
                 $inRange=$overnight?($clock>=$node['from']||$clock<$node['to']):($clock>=$node['from']&&$clock<$node['to']);
-                $nodeId=$node[$inRange&&in_array($day,explode(',',$node['days']),true)?'yes':'no'];
+                $branch=$inRange&&in_array($day,explode(',',$node['days']),true)?'yes':'no';
+                $decisions[]=['node'=>$nodeId,'branch'=>$branch];
+                $nodeId=$node[$branch];
                 continue;
             }
             if($type==='knowledge'){
@@ -270,13 +289,15 @@ final class NivoFlowGraph
                 $result=$node['result']??'';
                 if($result!=='')self::set($vars,$result,$answer);
                 elseif($answer!=='')$outputs[]=['text'=>$answer];
-                $nodeId=$node[$answer!==''?'yes':'no'];
+                $branch=$answer!==''?'yes':'no';
+                $decisions[]=['node'=>$nodeId,'branch'=>$branch];
+                $nodeId=$node[$branch];
                 continue;
             }
             $nodeId=$node['next'];
         }
         if($nodeId!==null&&$state!=='waiting'){$state='handoff';$nodeId=null;}
         unset($vars['message'],$vars['contact'],$vars['company'],$vars['channel']);
-        return ['node'=>$nodeId,'state'=>$state,'variables'=>$vars,'outputs'=>$outputs,'trace'=>$trace];
+        return ['node'=>$nodeId,'state'=>$state,'variables'=>$vars,'outputs'=>$outputs,'trace'=>$trace,'decisions'=>$decisions];
     }
 }

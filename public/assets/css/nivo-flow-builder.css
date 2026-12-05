@@ -259,3 +259,52 @@ body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!imp
   #nivo-flow-builder .nivo-flow-table .user-action-toggle span { display:none; }
   #nivo-flow-builder .nivo-flow-option-actions .nivo-flow-icon-button { min-width:36px!important; width:36px!important; }
 }
+.zynko-dialog-overlay:has(>.nivo-simulator-dialog){grid-template-columns:minmax(0,1fr)}
+.zynko-dialog.zynko-workspace.nivo-simulator-dialog {
+  width:min(920px,calc(100dvw - 40px))!important;min-width:0;
+  height:min(690px,calc(100dvh - 40px));max-height:calc(100dvh - 32px);
+  display:flex;flex-direction:column;overflow:hidden;transition-property:transform,opacity!important;
+}
+.nivo-simulator-dialog :is(.zynko-workspace-head,.zynko-dialog-actions){flex:none}
+.zynko-dialog.zynko-workspace.nivo-simulator-dialog .zynko-dialog-content{
+  flex:1 1 auto;min-height:0;overflow:auto
+}
+.nivo-sim-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:100%;min-height:0;gap:var(--zynko-field-space,16px)}
+.nivo-sim-tools{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:8px}
+.nivo-sim-channel{display:grid;gap:8px;width:min(100%,250px);font-weight:650}
+.nivo-sim-channel select,.nivo-sim-compose input,.nivo-sim-options select{
+  min-width:0;min-height:42px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text)
+}
+.nivo-sim-chat,.nivo-sim-debug{min-width:0;min-height:0;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+.nivo-sim-chat{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+.nivo-sim-chat-head,.nivo-sim-compose{display:flex;align-items:center;gap:8px;padding:12px 16px}
+.nivo-sim-chat-head{border-bottom:1px solid var(--line)}
+.nivo-sim-compose{border-top:1px solid var(--line)}
+.nivo-sim-compose input{flex:1 1 auto;width:0}
+.nivo-sim-log{min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:16px;background:color-mix(in srgb,var(--surface) 88%,#0e8a82)}
+.nivo-sim-bubble{display:flex;gap:8px;max-width:min(100%,390px);align-items:flex-start}
+.nivo-sim-bubble[data-author=visitor]{align-self:flex-end}
+.nivo-sim-bubble img{width:36px;height:36px;border-radius:50%;object-fit:contain;background:var(--surface)}
+.nivo-sim-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.nivo-sim-bubble[data-author=visitor] .nivo-sim-card{background:color-mix(in srgb,var(--surface) 82%,#0e8a82)}
+.nivo-sim-card p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.nivo-sim-card time{display:block;text-align:end;font-size:.75rem;color:var(--muted)}
+.nivo-sim-options{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.nivo-sim-options button,.nivo-sim-tools button{background:#153445!important;color:#fff!important;width:auto}
+.nivo-sim-compose .primary{background:#08796c!important;color:#fff!important}
+.nivo-sim-chat-head i,.nivo-sim-options i{color:#41cbbb}
+.nivo-sim-tools button i{color:#80c1f8}
+.nivo-sim-debug{overflow:auto;overscroll-behavior:contain;padding:16px}
+.nivo-sim-debug h3{margin:0 0 12px}
+.nivo-sim-debug dl,.nivo-sim-debug dd{margin:0}
+.nivo-sim-debug dl{display:grid;gap:12px}
+.nivo-sim-debug dt{font-weight:700}
+.nivo-sim-debug dd{white-space:pre-wrap;overflow-wrap:anywhere}
+.nivo-sim-error{color:var(--danger,#b42330);margin:12px 0 0}
+@media(max-width:660px){
+  .nivo-sim-layout{height:auto;display:flex;flex-direction:column}
+  .nivo-sim-chat{height:clamp(290px,45dvh,420px)}
+  .nivo-sim-debug{max-height:230px}
+  .nivo-sim-channel{flex:1 1 125px}
+  .nivo-sim-compose,.nivo-sim-log{padding:10px}
+}

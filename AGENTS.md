@@ -21,6 +21,7 @@
 
 - Reutilizar la identidad, tokens y componentes ZYNKO en claro y oscuro. Usar el mismo encabezado, cuerpo ajustable y pie compacto de los modales oficiales. Cerrar con X, Cancelar o ESC según el flujo. El clic fuera no debe cerrar modales.
 - Usar Input Group con segmentos reales, campo de 42–44 px y padding de 12 px. Separar iconos de texto, mantener etiquetas visibles y marcar campos requeridos con asterisco rojo.
+- Aplicar 8 px entre acciones independientes, 12–16 px entre campos y 16–24 px entre secciones. Reutilizar las clases de espaciado de ZYNKO y mantener unidos los segmentos intencionales de Input Group.
 - Usar Select2 con búsqueda habilitada y dropdownParent del modal cuando aplique. Validar ancho, foco, scroll, teclado, búsqueda y estados.
 - Usar botones sólidos con icono y texto, colores semánticos y estados de foco, carga y deshabilitado. Evitar botones blancos y acciones decorativas. Agrupar operaciones relacionadas bajo Acciones.
 - Reutilizar el switch corporativo para activar y desactivar configuraciones. Mantener el texto junto al control y comprobar su foco, estado persistido y comportamiento responsive.
@@ -59,6 +60,10 @@
 - Corregir sombras de texto, pesos heredados, contraste y estilos en conflicto únicamente en los componentes afectados. Comprobar si existe una inicialización duplicada antes de modificar Select2. Conservar el peso y tratamiento de los componentes sanos.
 
 ## Instalación y operación
+
+- Actualizar WEB01 desde un candidato separado con dependencias de `composer.lock` y preflight. Conservar `APP_KEY`, `ZYNKO_TOTP_KEY`, cualquier clave TOTP anterior configurada y las credenciales existentes. Dejar omitidas o vacías `ZYNKO_CREDENTIALS_KEY` y `ZYNKO_REALTIME_KEY` si todavía no se usan. Configurar `ZYNKO_TRUSTED_HTTPS_PROXIES` solo si PHP requiere el encabezado de un proxy TLS confiable con IP exacta.
+- En mantenimiento, pausar escrituras, detener WebSocket antiguo, respaldar, aplicar `database/upgrade-omnichannel.sql` y activar el código con acceso restringido. Abrir con el propietario de plataforma, verificar `crypto_credentials_v2`, arrancar el daemon nuevo y verificar el preflight, WSS y HTTP. Para revertir, conservar los cambios posteriores y recuperar código, base, almacenamiento y configuración del mismo punto. Seguir la guía de WEB01.
+- Para los sondeos de Service Monitor, usar una clave API vigente vinculada a un canal y limitada a `health:read`. Para NIVO Web Chat, usar el secreto exclusivo, la clave de una instalación existente y su origen HTTPS autorizado. Guardar estos valores en la configuración externa y ejecutar `php bin/service-monitor.php --functional-only` para verificar sin alertas, despachos ni datos de prueba. Los HTTP 401 y 403 indican autenticación o autorización pendiente.
 
 - Mantener los diagnósticos y la guía de instalación dentro de Salud del sistema. Usar comprobaciones reales para la web, CLI, Composer, esquema, dependencias, reloj y servicios. Distinguir requisitos obligatorios, opcionales y externos. Informar causa, efecto y resolución sin revelar credenciales.
 - Proteger diagnósticos y operaciones técnicas con autorización de plataforma, CSRF y auditoría. No aceptar comandos arbitrarios o destinos de monitoreo libres desde el navegador.

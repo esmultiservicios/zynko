@@ -133,20 +133,29 @@ final class NivoFlowCatalog
         $inputs=(array)($data['inputs']??[]);
         if(count($inputs)>20)throw new DomainException('length');
         $waiting=null;$variables=[];$result=[];
-        $settings=$this->db->prepare('SELECT t.name,t.timezone,b.business_hours_json FROM tenants t LEFT JOIN bot_profiles b ON b.tenant_id=t.id WHERE t.id=? LIMIT 1');
-        $settings->execute([$this->tenant]);
-        $company=$settings->fetch(PDO::FETCH_ASSOC)?:[];
-        $now=NivoFlowGraph::companyTime(new DateTimeImmutable(),$company['timezone']??'');
-        $hours=json_decode($company['business_hours_json']??'{}',true)?:[];
         foreach($inputs as $input){
             if(!is_string($input)||mb_strlen($input)>2000)throw new DomainException('length');
-            $turn=NivoFlowGraph::turn($graph,$waiting,$variables,['message'=>$input,'channel'=>$channel,'contact'=>zynkoLanguage()==='en'?'Visitor':'Visitante','company'=>$company['name']??'NIVO','now'=>$now,'company_hours'=>$hours],
-                fn($query,$instructions,$solution)=>NivoConversationIntelligence::flowExcerpt($this->db,$this->tenant,$query,$instructions,$solution),
-                static fn()=>['state'=>'failed','value'=>'']);
-            $result[]=['outputs'=>$turn['outputs'],'trace'=>$turn['trace'],'state'=>$turn['state']];
+            $turn=$this->simulateTurn($graph,$channel,$input,$waiting,$variables);
+            $result[]=['outputs'=>$turn['outputs'],'trace'=>$turn['trace'],'state'=>$turn['state'],'node'=>$turn['node'],'variables'=>$turn['variables'],'decisions'=>$turn['decisions']??[]];
             $waiting=$turn['node'];$variables=$turn['variables'];
             if($turn['state']!=='waiting')break;
         }
         return $result;
     }
+    public function simulateTurn(array $graph,string $channel,string $input,?string $waiting,array $variables): array
+    {
+        if(!in_array($channel,['webchat','whatsapp','messenger','instagram','telegram','x'],true))throw new DomainException('channel');
+        if(mb_strlen($input)>2000)throw new DomainException('length');
+        $settings=$this->db->prepare('SELECT t.name,t.timezone,b.business_hours_json FROM tenants t LEFT JOIN bot_profiles b ON b.tenant_id=t.id WHERE t.id=? LIMIT 1');
+        $settings->execute([$this->tenant]);
+        $company=$settings->fetch(PDO::FETCH_ASSOC)?:[];
+        $now=NivoFlowGraph::companyTime(new DateTimeImmutable(),$company['timezone']??'');
+        $hours=json_decode($company['business_hours_json']??'{}',true)?:[];
+        return NivoFlowGraph::turn($graph,$waiting,$variables,
+            ['message'=>$input,'channel'=>$channel,'contact'=>zynkoLanguage()==='en'?'Visitor':'Visitante',
+             'company'=>$company['name']??'NIVO','now'=>$now,'company_hours'=>$hours,'simulation'=>true],
+            fn($query,$instructions,$solution)=>NivoConversationIntelligence::flowExcerpt($this->db,$this->tenant,$query,$instructions,$solution),
+            static fn()=>['state'=>'failed','value'=>'']);
+    }
+
 }

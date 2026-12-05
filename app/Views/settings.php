@@ -104,6 +104,19 @@ $wsControlAvailable=false;$wsRunning=false;$monitorSettings=['monitor_enabled'=>
       <article class="server-health-card is-<?=$hs?>"><span class="server-health-state"><i class="fa-solid <?=$hs==='ok'?'fa-circle-check':($hs==='warning'?'fa-triangle-exclamation':'fa-circle-xmark')?>"></i></span><div><small><?=htmlspecialchars((string)($healthItem['group']??'Servidor'))?></small><b><?=htmlspecialchars((string)($healthItem['label']??''))?></b><code><?=htmlspecialchars((string)($healthItem['value']??''))?></code><p><?=htmlspecialchars((string)($healthItem['detail']??''))?></p></div></article>
     <?php endforeach?>
   </div>
+  <?php if(isPlatformOwner()&&!zynkoIsImpersonating()):
+    $monText=static fn(string $es,string $en):string=>zynkoLanguage()==='en'?$en:$es;
+    $functionalStates=array_column(array_filter($monitorStates,static fn(array $item):bool=>in_array($item['service_key'],['api','nivo_webchat'],true)),null,'service_key');
+  ?>
+  <div class="server-health-glossary">
+    <div><i class="fa-solid fa-shield-halved" aria-hidden="true"></i><span><b><?=$monText('API ZYNKO · Sondeo funcional','ZYNKO API · Functional probe')?></b>
+      <small><?=htmlspecialchars((string)($functionalStates['api']['detail']??$monText('Sondeo pendiente.','Probe pending.')))?></small>
+      <small><?=$monText('Configura ZYNKO_MONITOR_API_KEY con el permiso health:read, canal conectado, IP autorizada y vencimiento.','Set ZYNKO_MONITOR_API_KEY with health:read, a connected channel, authorized IP and expiration.')?></small></span></div>
+    <div><i class="fa-solid fa-comments" aria-hidden="true"></i><span><b><?=$monText('NIVO Web Chat · Sondeo funcional','NIVO Web Chat · Functional probe')?></b>
+      <small><?=htmlspecialchars((string)($functionalStates['nivo_webchat']['detail']??$monText('Sondeo pendiente.','Probe pending.')))?></small>
+      <small><?=$monText('Configura ZYNKO_MONITOR_WEBCHAT_TOKEN, ZYNKO_MONITOR_WEBCHAT_KEY y ZYNKO_MONITOR_WEBCHAT_ORIGIN en el .env privado.','Set ZYNKO_MONITOR_WEBCHAT_TOKEN, ZYNKO_MONITOR_WEBCHAT_KEY and ZYNKO_MONITOR_WEBCHAT_ORIGIN in the private .env.')?></small></span></div>
+  </div>
+  <?php endif?>
   <div class="server-health-glossary">
     <div><i class="fa-solid fa-circle-info"></i><span><b>WebSocket</b><small>Conexión persistente que permite que Widget, Bandeja y NIVO reciban mensajes al instante sin recargar la página.</small></span></div>
     <div><i class="fa-solid fa-gears"></i><span><b>Servicio / daemon</b><small>Programa que queda ejecutándose en segundo plano para mantener WebSocket disponible. “Daemon” es simplemente el nombre técnico de ese servicio en segundo plano.</small></span></div>

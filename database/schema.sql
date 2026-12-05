@@ -1248,3 +1248,15 @@ CREATE TABLE nivo_flow_jobs (
     UNIQUE KEY uq_nivo_api_turn (tenant_id,message_id,node_id),
     KEY idx_nivo_api_inbox (tenant_id,api_key_id,status,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Historial operativo de lotes autenticados. Solo clasificaciones y contadores.
+CREATE TABLE IF NOT EXISTS channel_webhook_batches (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    channel_id BIGINT UNSIGNED NOT NULL,
+    received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    http_status SMALLINT UNSIGNED NOT NULL,
+    reason VARCHAR(48) NOT NULL,
+    details_json JSON NOT NULL,
+    INDEX idx_webhook_batch_channel(tenant_id,channel_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

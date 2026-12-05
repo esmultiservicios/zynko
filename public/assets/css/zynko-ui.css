@@ -8392,3 +8392,26 @@ fieldset.billing-status-control {
 .inbox-notice-response button i { color:#a5f3e1; }
 .inbox-notice-response .secondary-action i { color:#a7d8ff; }
 .inbox-notice-result { height:3.9em; overflow:auto; margin:8px 0 0; }
+.zynko-dialog-overlay,.app {
+  --zynko-action-space: 8px;
+  --zynko-field-space: 16px;
+  --zynko-section-space: 24px;
+}
+.app :is(.form-actions,.users-toolbar-actions,.channel-welcome-actions,.channel-tile-actions,.automation-row-actions,.nivo-row-actions,.company-directory-actions,.server-health-buttons),
+.zynko-dialog-overlay :is(.zynko-dialog-actions,.nivo-sim-tools,.nivo-sim-options) {
+  gap:var(--zynko-action-space);
+}
+.app .field:not(.input-group):has(> :is(input:not([type=hidden]),select,.select2-container) + :is(button,.select2-container + button)) {
+  column-gap:var(--zynko-action-space);
+  row-gap:12px;
+}
+.app .service-monitor-panel :is(.service-monitor-grid,.service-monitor-events){margin-block-start:var(--zynko-section-space)}
+.app :is(.form-actions,.channel-tile-actions,.company-directory-actions)>button,
+.zynko-dialog-overlay .nivo-sim-compose>button {width:auto;flex-shrink:0}
+.app :is(.form-actions,.nivo-web-source-actions):is(:not(:first-child)) {margin-block-start:var(--zynko-field-space)}
+.channel-webhook-batches {margin-block-start:16px}
+.channel-webhook-batches summary {cursor:pointer;font-weight:650}
+.channel-webhook-batch {padding:12px 0;border-block-end:1px solid var(--line)}
+.channel-webhook-batch p {margin:8px 0;color:var(--muted)}
+.channel-webhook-batch dl {display:grid;grid-template-columns:minmax(95px,auto) 1fr;gap:8px 12px}
+.channel-webhook-batch dd {margin:0;overflow-wrap:anywhere}

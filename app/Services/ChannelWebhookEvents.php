@@ -36,7 +36,7 @@ final class ChannelWebhookEvents
             foreach($e['changes']??[] as $c){if(!is_array($c))continue;$v=$c['value']??[];$field=(string)($c['field']??'');$phone=(string)($v['metadata']['phone_number_id']??'');if($field==='message_template_status_update'){if($account!==''&&!empty($v['message_template_id']))$out[]=['type'=>'whatsapp_template','asset'=>'','account'=>$account,'events'=>[['kind'=>'template_status','external'=>(string)$v['message_template_id'],'name'=>(string)($v['message_template_name']??''),'language'=>(string)($v['message_template_language']??''),'status'=>(string)($v['event']??'')]]];continue;}if($phone==='')continue;$events=[];
                 if($field==='messages'||$field==='smb_message_echoes'){
                     $echo=$field==='smb_message_echoes';$names=[];foreach($v['contacts']??[] as $p){$names[(string)($p['wa_id']??'')]=(string)($p['profile']['name']??'');}
-                    foreach(($echo?($v['message_echoes']??$v['messages']??[]):($v['messages']??[])) as $m){if(!is_array($m))continue;$from=(string)($m[$echo?'to':'from']??'');$ev=self::whatsapp($m,$from,$names[$from]??'',$echo);if($ev)$events[]=$ev;}
+                    foreach(($echo?($v['message_echoes']??$v['messages']??[]):($v['messages']??[])) as $m){if(!is_array($m))continue;$from=(string)($m[$echo?'to':'from']??'');$ev=self::whatsapp($m,$from,$names[$from]??'',$echo);$events[]=$ev?:['kind'=>'unsupported'];}
                     if(!$echo)foreach($v['statuses']??[] as $st){$state=(string)($st['status']??'');if(in_array($state,['sent','delivered','read','failed'],true))$events[]=['kind'=>'status','external'=>(string)($st['id']??''),'status'=>$state,'from'=>(string)($st['recipient_id']??''),'error_code'=>(int)($st['errors'][0]['code']??0)];}
                 }elseif($field==='history'){
                     foreach($v['history']??[] as $h){foreach($h['threads']??[] as $thread){$contact=(string)($thread['id']??'');foreach($thread['messages']??[] as $m){$echo=isset($m['to'])&&!empty($m['to']);$ev=self::whatsapp($m,$contact,'',$echo);if($ev){$ev['historical']=true;$events[]=$ev;}}}}
@@ -44,6 +44,7 @@ final class ChannelWebhookEvents
                     // Only explicitly shared contacts; unknown event shapes are deliberately ignored.
                     foreach($v['state_sync']??[] as $st){if(($st['type']??'')==='contact'&&($st['action']??'')!=='remove'){$p=$st['contact']??[];$id=(string)($p['phone_number']??$p['wa_id']??'');if(preg_match('/^\+?[0-9]{5,20}$/D',$id))$events[]=['kind'=>'contact','from'=>ltrim($id,'+'),'name'=>(string)($p['full_name']??$p['first_name']??'')];}}
                 }
+                if(!$events&&!in_array($field,['messages','smb_message_echoes','history','smb_app_state_sync'],true))$events[]=['kind'=>'unsupported'];
                 $out[]=['type'=>'whatsapp','asset'=>$phone,'account'=>$account,'events'=>$events];
             }
         }

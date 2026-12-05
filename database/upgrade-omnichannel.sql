@@ -646,3 +646,15 @@ CREATE TABLE IF NOT EXISTS whatsapp_ai_call_profiles (
 CREATE TABLE IF NOT EXISTS whatsapp_ai_calls (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, profile_id BIGINT UNSIGNED NOT NULL, channel_id BIGINT UNSIGNED NOT NULL, external_call_id VARCHAR(190) NULL, caller VARCHAR(190) NULL, status ENUM('ringing','answered','completed','failed','rejected') NOT NULL DEFAULT 'ringing', event_json JSON NULL, started_at DATETIME NULL, answered_at DATETIME NULL, ended_at DATETIME NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uq_ai_call_external(tenant_id,external_call_id), INDEX idx_ai_call_status(tenant_id,status,updated_at)
 );
+
+-- Historial operativo de lotes autenticados. Solo clasificaciones y contadores.
+CREATE TABLE IF NOT EXISTS channel_webhook_batches (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    channel_id BIGINT UNSIGNED NOT NULL,
+    received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    http_status SMALLINT UNSIGNED NOT NULL,
+    reason VARCHAR(48) NOT NULL,
+    details_json JSON NOT NULL,
+    INDEX idx_webhook_batch_channel(tenant_id,channel_id,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

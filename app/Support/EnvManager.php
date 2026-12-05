@@ -65,7 +65,7 @@ final class ZynkoEnvManager
 
     public static function deploymentOnly(string $key): bool
     {
-        return in_array(strtoupper($key),['APP_KEY','ZYNKO_CREDENTIALS_KEY','ZYNKO_REALTIME_KEY','ZYNKO_TRUSTED_HTTPS_PROXIES'],true);
+        return in_array(strtoupper($key),['APP_KEY','ZYNKO_CREDENTIALS_KEY','ZYNKO_REALTIME_KEY','ZYNKO_TRUSTED_HTTPS_PROXIES','ZYNKO_MONITOR_API_KEY','ZYNKO_MONITOR_WEBCHAT_TOKEN','ZYNKO_MONITOR_WEBCHAT_KEY','ZYNKO_MONITOR_WEBCHAT_ORIGIN'],true);
     }
 
     public function save(array $input,bool $platformChannels=false): array

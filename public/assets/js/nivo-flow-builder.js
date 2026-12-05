@@ -826,32 +826,105 @@
     return true;
   };
   const simulate = () => {
-    const pending=structuredClone(flow.graph);
-    const form=document.createElement('div');
-    const input=document.createElement('textarea'), output=text('div','');
-    input.rows=5;input.maxLength=12000;
-    const label=text('label',t('Mensajes del visitante, uno por línea','Visitor messages, one per line'));
-    label.className='field';label.append(input);
+    const graph=structuredClone(flow.graph);
+    const nodeLabel=id=>{const node=graph.nodes.find(item=>item.id===id);return node?nodeName(node):'—';};
+    const layout=text('div',''), timeline=text('div',''), debug=text('aside',''), error=text('p','');
+    layout.className='nivo-sim-layout';timeline.className='nivo-sim-log';debug.className='nivo-sim-debug';error.className='nivo-sim-error';
+    timeline.setAttribute('role','log');timeline.setAttribute('aria-label',t('Conversación simulada','Simulated conversation'));
+    error.setAttribute('role','status');error.hidden=true;
     const select=document.createElement('select');
+    select.className='no-select2';
     for(const [value,label] of Object.entries({webchat:'NIVO Web Chat',whatsapp:'WhatsApp',messenger:'Messenger',instagram:'Instagram',telegram:'Telegram',x:'X'}))select.add(new Option(label,value));
     const channel=text('label',t('Canal simulado','Simulated channel'));
-    channel.className='field';channel.append(select);
-    form.append(label,channel,output);
-    const test=button(t('Ejecutar conversación','Run conversation'),'play',async ()=>{
-      test.disabled=true;
-      try {
-        const response=await request('simulate',{graph:pending,inputs:input.value.split(/\r?\n/),channel:select.value});
-        output.replaceChildren(...response.data.turns.map((turn,i)=>{
-          const box=document.createElement('article');
-          box.append(text('strong',(i+1)+'. '+stateName(turn.state)));
-          for(const element of turn.outputs) box.append(text('p',element.text||t('Plantilla ','Template ')+element.template));
-          return box;
-        }));
-      } catch(error){output.textContent=error.message;}
-      finally{test.disabled=false;}
+    channel.className='nivo-sim-channel';channel.append(select);
+    const chat=text('section',''), chatHead=text('header',''), toolbar=text('div','');
+    chat.className='nivo-sim-chat';chatHead.className='nivo-sim-chat-head';toolbar.className='nivo-sim-tools';
+    chatHead.append(mark('comments','teal'),text('strong','NIVO'));
+    const form=document.createElement('form'), input=document.createElement('input');
+    form.className='nivo-sim-compose';input.type='text';input.maxLength=2000;input.autocomplete='off';
+    input.placeholder=t('Escribe un mensaje…','Write a message…');
+    input.setAttribute('aria-label',t('Mensaje del visitante','Visitor message'));
+    const send=button(t('Enviar','Send'),'paper-plane',null,'primary');
+    send.type='submit';form.append(input,send);
+    let id='', pending=false, ended=false, dismissed=false, deferred=null, route=[], decisions=[];
+    const clock=new Intl.DateTimeFormat(en?'en':'es',{hour:'2-digit',minute:'2-digit'});
+    const line=(label,value)=>{
+      const field=text('div','');field.append(text('dt',label),text('dd',value));return field;
+    };
+    const tracking=(turn)=>{
+      const list=text('dl','');
+      const trace=turn?.trace||[];
+      list.append(line(t('Estado','State'),turn?stateName(turn.state):t('Lista','Ready')),
+        line(t('Nodo actual','Current block'),nodeLabel(turn?.node||trace.at(-1))),
+        line(t('Recorrido','Path'),route.length?route.map(nodeLabel).join(' → '):'—'),
+        line(t('Condiciones y decisiones','Conditions and decisions'),decisions.length?decisions.map(item=>nodeLabel(item.node)+' · '+(item.branch==='yes'?t('Sí','Yes'):t('No','No'))).join(' · '):'—'));
+      const variables=Object.entries(turn?.variables||{});
+      list.append(line(t('Variables','Variables'),variables.length?variables.map(([key,value])=>key+' = '+value).join('\n'):'—'));
+      debug.replaceChildren(text('h3',t('Seguimiento','Execution')),list,error);
+    };
+    const lockOptions=()=>{
+      for(const option of timeline.querySelectorAll('[data-sim-option]'))option.disabled=true;
+    };
+    const bubble=(author,value)=>{
+      const entry=text('article','');entry.className='nivo-sim-bubble';entry.dataset.author=author;
+      if(author==='nivo'){
+        const avatar=document.createElement('img');avatar.src='assets/img/nivo-email.png';avatar.alt='';entry.append(avatar);
+      }
+      const card=text('div','');card.className='nivo-sim-card';
+      card.append(text('strong',author==='nivo'?'NIVO':t('Visitante','Visitor')));
+      if(value)card.append(text('p',value));
+      const time=text('time',clock.format(new Date()));time.dateTime=new Date().toISOString();card.append(time);
+      entry.append(card);timeline.append(entry);return card;
+    };
+    const submit=async(value,caption=value)=>{
+      if(pending||ended||!value.trim())return;
+      pending=true;send.disabled=true;error.hidden=true;
+      const retry=deferred?.value===value?deferred:{value,turn:crypto.randomUUID?.()||[...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,'0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,'$1-$2-$3-$4-$5')};
+      deferred=retry;
+      try{
+        const payload={simulation:id,turn:retry.turn,message:value};
+        if(!id){payload.graph=graph;payload.channel=select.value;}
+        const {data}=await request('simulate_turn',payload);
+        if(dismissed)return;
+        id=data.simulation;deferred=null;select.disabled=true;lockOptions();
+        const turn=data.turn;
+        bubble('visitor',caption);input.value='';route.push(...turn.trace);decisions.push(...turn.decisions||[]);
+        for(const element of turn.outputs){
+          const card=bubble('nivo',element.text||(element.template?t('Plantilla de WhatsApp ','WhatsApp template ')+element.template:''));
+          if(element.options?.length){
+            const compact=(select.value==='whatsapp'&&element.options.length>3)||['instagram','x'].includes(select.value);
+            const choices=text('div','');choices.className='nivo-sim-options';
+            if(compact){
+              const picker=document.createElement('select');picker.className='no-select2';picker.dataset.simOption='';picker.setAttribute('aria-label',t('Elegir opción','Choose an option'));
+              picker.add(new Option(t('Elegir opción…','Choose an option…'),''));
+              for(const choice of element.options)picker.add(new Option(choice.label,choice.value));
+              picker.addEventListener('change',()=>{const choice=element.options.find(option=>option.value===picker.value);picker.value='';if(choice)submit(choice.value,choice.label);});
+              choices.append(picker);
+            }else{
+              for(const choice of element.options){
+                const option=button(choice.label,'chevron-right',()=>submit(choice.value,choice.label));option.dataset.simOption='';choices.append(option);
+              }
+            }
+            card.append(choices);
+          }
+        }
+        ended=turn.state!=='waiting';input.disabled=ended;
+        if(ended)lockOptions();
+        tracking(turn);timeline.scrollTop=timeline.scrollHeight;
+      }catch(failure){if(!dismissed){error.textContent=failure.message||t('No se pudo simular este turno.','Unable to simulate this turn.');error.hidden=false;}}
+      finally{pending=false;send.disabled=ended;if(!dismissed&&!ended)input.focus({preventScroll:true});}
+    };
+    form.addEventListener('submit',event=>{event.preventDefault();submit(input.value.trim());});
+    const reset=button(t('Reiniciar','Restart'),'rotate-left',()=>{
+      if(pending)return;
+      id='';ended=false;route=[];decisions=[];deferred=null;select.disabled=false;input.disabled=false;send.disabled=false;
+      timeline.replaceChildren();input.value='';error.hidden=true;tracking();input.focus({preventScroll:true});
     });
-    form.append(test);
-    Swal.fire({title:t('Simulador de NIVO','NIVO simulator'),workspace:{icon:'fa-solid fa-play',subtitle:t('Usa el borrador. Las integraciones siguen la rama de fallo sin conectarse.','Uses the draft. Integrations follow the failure branch without connecting.')},html:form,closeOnly:true,confirmButtonText:t('Cerrar','Close')});
+    toolbar.append(channel,reset);chat.append(chatHead,timeline,form);layout.append(toolbar,chat,debug);tracking();
+    Swal.fire({title:t('Simulador de NIVO','NIVO simulator'),width:'min(920px, calc(100vw - 32px))',
+      customClass:{popup:'nivo-simulator-dialog'},workspace:{icon:'fa-solid fa-play',subtitle:t('Prueba el borrador con conocimiento autorizado. Las integraciones se simulan.','Test the draft with approved knowledge. Integrations are simulated.')},
+      html:layout,closeOnly:true,confirmButtonText:t('Cerrar','Close'),
+      didOpen:()=>input.focus({preventScroll:true}),willClose:()=>{dismissed=true;}});
   };
   const newDraft=(title,graph)=>{
     activeTab='editor';library.open=false;

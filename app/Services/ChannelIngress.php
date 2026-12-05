@@ -36,7 +36,7 @@ final class ChannelIngress
     {
         try{$this->pdo->prepare('INSERT INTO system_event_logs(tenant_id,level,module,message,context_json) VALUES(?,?,?,?,?)')->execute([(int)$ch['tenant_id'],$level,'channel_provider',$message,json_encode(['channel_id'=>(int)$ch['id'],'provider'=>(string)$ch['type']])]);}catch(Throwable $e){}
     }
-    public function recordWebhook(array $channel,int $code,string $reason,int $received,int $processed):void
+    public function recordWebhook(array $channel,int $code,string $reason,int $received,int $processed,array $details=[]):void
     {
         try{
             $q=$this->pdo->prepare('INSERT INTO channel_webhook_health(
@@ -46,48 +46,76 @@ final class ChannelIngress
                 last_processed_at=COALESCE(VALUES(last_processed_at),last_processed_at),last_http=VALUES(last_http),last_reason=VALUES(last_reason),
                 accepted_count=accepted_count+VALUES(accepted_count),skipped_count=skipped_count+VALUES(skipped_count),
                 rejected_count=rejected_count+VALUES(rejected_count)');
-            $q->execute([(int)$channel['tenant_id'],(int)$channel['id'],$processed,$code,$reason,$processed,
-                $code<400&&$reason!=='ambiguous_asset'?max(0,$received-$processed):0,$code>=400||$reason==='ambiguous_asset'?max(1,$received):0]);
+            $rejected=array_sum($details['rejected']??[]);
+            if(!$rejected&&($code>=400||$reason==='ambiguous_asset'))$rejected=max(1,$received-$processed);
+            $skipped=max(0,$received-$processed-$rejected);
+            $tenant=(int)$channel['tenant_id'];$channelId=(int)$channel['id'];
+            $q->execute([$tenant,$channelId,$processed,$code,$reason,$processed,$skipped,$rejected]);
+            $batch=$this->pdo->prepare('INSERT INTO channel_webhook_batches(tenant_id,channel_id,received_at,http_status,reason,details_json)
+                VALUES (?,?,UTC_TIMESTAMP(),?,?,?)');
+            $batch->execute([$tenant,$channelId,$code,$reason,json_encode(
+                ['total'=>$received,'accepted'=>$processed,'skipped'=>$skipped,'rejected_count'=>$rejected]+$details,JSON_THROW_ON_ERROR)]);
+            $cutoff=$this->pdo->prepare('SELECT id FROM channel_webhook_batches WHERE tenant_id=? AND channel_id=? ORDER BY id DESC LIMIT 1 OFFSET 24');
+            $cutoff->execute([$tenant,$channelId]);
+            if($oldest=$cutoff->fetchColumn()){
+                $this->pdo->prepare('DELETE FROM channel_webhook_batches WHERE tenant_id=? AND channel_id=? AND id<?')
+                    ->execute([$tenant,$channelId,$oldest]);
+            }
         }catch(Throwable $error){
             error_log('ZYNKO webhook diagnostics unavailable: '.get_class($error));
         }
     }
 
-    public function handle(array $ch,array $events): int
+    public function handle(array $ch,array $events,?array &$details=null): int
     {
         ZynkoAccessPolicy::ensureTables($this->pdo);$count=0;$tid=(int)$ch['tenant_id'];$id=(int)$ch['id'];$type=(string)$ch['type'];$plan=zynkoPlanContext($this->pdo,$tid,false);$apiOnlyTenant=($plan['plan_code']??'')==='api_only';
-        foreach($events as $ev){$kind=(string)($ev['kind']??'');if(!empty(ChannelSecurity::settings($ch)['phone_conflict']))continue;
+        $details=['received'=>[],'processed'=>[],'ignored'=>[],'rejected'=>[]];
+        $record=static function(string $stage,string $key) use (&$details):void{
+            $details[$stage][$key]=($details[$stage][$key]??0)+1;
+        };
+        foreach($events as $ev){$kind=(string)($ev['kind']??'');
+            $eventType=$kind==='message'
+                ?(!empty($ev['historical'])?'history':(!empty($ev['echo'])?'echo':(!empty($ev['passive'])?'standby':'incoming')))
+                :(in_array($kind,['handover','watermark','status','contact','comment'],true)?$kind:'unsupported');
+            $record('received',$eventType);
+            if($eventType==='unsupported'){$record('ignored','unsupported');continue;}
+            if(!empty(ChannelSecurity::settings($ch)['phone_conflict'])){$record('rejected','phone_conflict');continue;}
             // Observe the provider's handover without taking control or invoking automation.
             if($kind==='handover'){
                 $action=(string)($ev['handover']??'');
                 if(in_array($action,['pass_thread_control','take_thread_control','request_thread_control'],true)){
-                    $this->audit($ch,'info','Meta · '.$action);$count++;
+                    $this->audit($ch,'info','Meta · '.$action);$count++;$record('processed',$eventType);
                 }
+                else $record('ignored','unsupported');
                 continue;
             }
-            if($kind==='watermark'){$this->gateway->applyWatermark($ch,(string)($ev['from']??''),(int)($ev['watermark']??0),(string)($ev['status']??'read'));$count++;continue;}if($kind==='status'){$this->gateway->applyStatus($ch,(string)($ev['external']??''),(string)($ev['status']??''),(string)($ev['from']??''),(int)($ev['error_code']??0));$count++;continue;}
-            if(!zynkoPlanAllowsChannel($plan,$type))continue;
-            $from=trim((string)($ev['from']??''));if($from===''||strlen($from)>190)continue;$external=trim((string)($ev['external']??''));if($kind!=='contact'&&$external==='')continue;
+            if($kind==='watermark'){$this->gateway->applyWatermark($ch,(string)($ev['from']??''),(int)($ev['watermark']??0),(string)($ev['status']??'read'));$count++;$record('processed',$eventType);continue;}if($kind==='status'){$this->gateway->applyStatus($ch,(string)($ev['external']??''),(string)($ev['status']??''),(string)($ev['from']??''),(int)($ev['error_code']??0));$count++;$record('processed',$eventType);continue;}
+            if(!zynkoPlanAllowsChannel($plan,$type)){$record('rejected','channel_plan');continue;}
+            $from=trim((string)($ev['from']??''));if($from===''||strlen($from)>190){$record('ignored','invalid_sender');continue;}$external=trim((string)($ev['external']??''));if($kind!=='contact'&&$external===''){$record('ignored','missing_event_id');continue;}
             // A single transaction serializes contact/conversation creation and receipt claim per channel.
             $cid=0;$mid=0;$outId=0;$historical=!empty($ev['historical']);$echo=!empty($ev['echo']);$text=trim((string)($ev['text']??''));$name=mb_substr(trim((string)($ev['name']??''))?:$from,0,120);
             $this->pdo->beginTransaction();
             try{
                 $this->pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE')->execute([$tid]);
-                $plan=zynkoPlanContext($this->pdo,$tid,false);if(!zynkoPlanAllowsChannel($plan,$type)){$this->pdo->rollBack();continue;}
-                $lock=$this->pdo->prepare('SELECT status,settings_json FROM channels WHERE id=? AND tenant_id=? FOR UPDATE');$lock->execute([$id,$tid]);$current=$lock->fetch();if(!$current||$current['status']==='disconnected'||!empty(ChannelSecurity::settings($current)['phone_conflict'])){$this->pdo->rollBack();continue;}
+                $plan=zynkoPlanContext($this->pdo,$tid,false);if(!zynkoPlanAllowsChannel($plan,$type)){$this->pdo->rollBack();$record('rejected','channel_plan');continue;}
+                $lock=$this->pdo->prepare('SELECT status,settings_json FROM channels WHERE id=? AND tenant_id=? FOR UPDATE');$lock->execute([$id,$tid]);$current=$lock->fetch();if(!$current||$current['status']==='disconnected'||!empty(ChannelSecurity::settings($current)['phone_conflict'])){$this->pdo->rollBack();$record('rejected','channel_unavailable');continue;}
                 if($kind!=='contact'){
                     if($echo&&!$historical&&!$this->gateway->isOwnEcho($ch,$external,$from)){$inflight=$this->pdo->prepare("SELECT 1 FROM channel_outbox o JOIN conversations c ON c.id=o.conversation_id AND c.tenant_id=o.tenant_id JOIN contact_identities ci ON ci.contact_id=c.contact_id AND ci.channel_id=o.channel_id AND ci.tenant_id=o.tenant_id WHERE o.tenant_id=? AND o.channel_id=? AND o.state='sending' AND o.claimed_at>DATE_SUB(NOW(),INTERVAL 2 MINUTE) AND ci.external_id=? LIMIT 1");$inflight->execute([$tid,$id,$from]);if($inflight->fetchColumn())throw new RuntimeException('Eco pendiente de confirmación del envío.');}
                     $key=hash('sha256',$kind.'|'.($echo?'out':'in').'|'.$from.'|'.$external);
-                    $q=$this->pdo->prepare('INSERT IGNORE INTO channel_event_receipts(channel_id,tenant_id,event_key) VALUES(?,?,?)');$q->execute([$id,$tid,$key]);if(!$q->rowCount()){$this->pdo->commit();continue;}
+                    $q=$this->pdo->prepare('INSERT IGNORE INTO channel_event_receipts(channel_id,tenant_id,event_key) VALUES(?,?,?)');$q->execute([$id,$tid,$key]);if(!$q->rowCount()){$this->pdo->commit();$record('ignored','duplicate');continue;}
                     // Preserve idempotency for messages ingested before this release.
-                    $q=$this->pdo->prepare('SELECT m.id FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id WHERE c.channel_id=? AND c.tenant_id=? AND m.external_message_id IN (?,?) LIMIT 1');$q->execute([$id,$tid,$external,ChannelSecurity::externalKey($ch,$external,$from)]);if($q->fetchColumn()||($echo&&$this->gateway->isOwnEcho($ch,$external,$from))){$this->pdo->commit();continue;}
+                    $q=$this->pdo->prepare('SELECT m.id FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id WHERE c.channel_id=? AND c.tenant_id=? AND m.external_message_id IN (?,?) LIMIT 1');$q->execute([$id,$tid,$external,ChannelSecurity::externalKey($ch,$external,$from)]);if($q->fetchColumn()||($echo&&$this->gateway->isOwnEcho($ch,$external,$from))){$this->pdo->commit();$record('ignored',$echo?'echo_already_saved':'duplicate');continue;}
                 }
-                if($kind==='comment'){$this->pdo->commit();if($type==='instagram'&&!$historical&&!$echo)$this->comment($ch,$from,$text,$external);$count++;continue;}
-                $contact=$this->contact($ch,$from,$name);if($kind==='contact'){$this->pdo->commit();$count++;continue;}
-                if($text===''){$this->pdo->commit();continue;}
-                $lookupSql="SELECT id,assigned_user_id FROM conversations WHERE tenant_id=? AND channel_id=? AND contact_id=? AND deleted_at IS NULL AND (status IN ('open','pending') OR ?=1)".($apiOnlyTenant?' AND api_only=1':'')." ORDER BY COALESCE(last_message_at,created_at) DESC,id DESC LIMIT 1";$q=$this->pdo->prepare($lookupSql);$q->execute([$tid,$id,$contact,$historical?1:0]);$conv=$q->fetch();$cid=(int)($conv['id']??0);
+                if($kind==='comment'){$this->pdo->commit();if($type==='instagram'&&!$historical&&!$echo)$this->comment($ch,$from,$text,$external);$count++;$record('processed',$eventType);continue;}
+                $contact=$this->contact($ch,$from,$name);if($kind==='contact'){$this->pdo->commit();$count++;$record('processed',$eventType);continue;}
+                if($text===''){$this->pdo->commit();$record('ignored','empty_content');continue;}
+                $apiOnlyTenant=($plan['plan_code']??'')==='api_only';
+                $conv=$this->conversation($tid,$id,$contact,$apiOnlyTenant,$historical,
+                    $type==='whatsapp'&&!$echo?(string)($ev['reply_to']??''):'',$type==='whatsapp'&&!$echo);
+                $cid=(int)($conv['id']??0);
+                $apiOnlyConversation=$conv?(bool)$conv['api_only']:$apiOnlyTenant;
                 $stamp=(int)($ev['timestamp']??0);$sentAt=$stamp>0&&$stamp<=time()+300?date('Y-m-d H:i:s',$stamp):date('Y-m-d H:i:s');
-                if(!$cid){zynkoPlanRequireChatCapacity($this->pdo,$tid,$plan,$type);$this->pdo->prepare("INSERT INTO conversations(tenant_id,uuid,channel_id,contact_id,status,last_message_at,api_only) VALUES(?,?,?,?,?,?,?)")->execute([$tid,self::uuid(),$id,$contact,$historical?'resolved':'open',$sentAt,$apiOnlyTenant?1:0]);$cid=(int)$this->pdo->lastInsertId();}
+                if(!$cid){zynkoPlanRequireChatCapacity($this->pdo,$tid,$plan,$type);$this->pdo->prepare("INSERT INTO conversations(tenant_id,uuid,channel_id,contact_id,status,last_message_at,api_only) VALUES(?,?,?,?,?,?,?)")->execute([$tid,self::uuid(),$id,$contact,$historical?'resolved':'open',$sentAt,$apiOnlyConversation?1:0]);$cid=(int)$this->pdo->lastInsertId();}
                 $media=$ev['media']??[];if(in_array($type,['messenger','instagram'],true)){
                     $env=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW)?:[];
                     foreach($media as $i=>&$f){$url=(string)($f['source_url']??'');unset($f['source_url']);if(!ChannelSecurity::metaMediaUrl($url))continue;$key=hash('sha256',$external.'|'.$i);$cipher=ChannelSecurity::encrypt($url,$env);$this->pdo->prepare('INSERT IGNORE INTO channel_media_assets(channel_id,tenant_id,asset_key,source_ciphertext) VALUES(?,?,?,?)')->execute([$id,$tid,$key,$cipher]);$f['provider_id']=$key;}unset($f);
@@ -97,14 +125,47 @@ final class ChannelIngress
                 if($historical)$this->pdo->prepare('UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?) WHERE id=? AND tenant_id=?')->execute([$sentAt,$sentAt,$cid,$tid]);
                 else{$this->pdo->prepare("UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?),unread_count=unread_count+?,archived_at=NULL WHERE id=? AND tenant_id=?")->execute([$sentAt,$sentAt,$echo?0:1,$cid,$tid]);}
                 zynkoRealtimePublishMessage($this->pdo,$tid,$mid,['channel'=>$type,'sender'=>$sender,'historical'=>$historical]);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$type,'reason'=>$historical?'history_import':'provider_message','message_id'=>$mid],'conversation',(string)$cid);
-                $this->pdo->commit();$count++;
-            }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $e;}
+                $this->pdo->commit();$count++;$record('processed',$eventType);
+            }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();$record('rejected',$e instanceof OverflowException?'chat_limit':'processing_failed');throw $e;}
             // Never respond to a historical message, an echo, a reaction, or media without a text caption.
             if($echo||$historical||!empty($ev['passive'])||!$mid||$kind!=='message'||in_array($ev['message_type']??'text',['reaction','location','contacts'],true)||(!empty($ev['media'])&&preg_match('/^\[[^\]]+\]$/D',$text)))continue;
-            if(!$apiOnlyTenant)$this->automate($ch,$cid,$mid,$text,$name);
+            if(!$apiOnlyConversation)$this->automate($ch,$cid,$mid,$text,$name);
         }
         $this->pdo->prepare('UPDATE channels SET last_event_at=NOW() WHERE id=? AND tenant_id=?')->execute([$id,$tid]);return $count;
     }
+    private function conversation(int $tenant,int $channel,int $contact,bool $apiOnly,bool $historical,string $replyTo,bool $allowIndependent): ?array
+    {
+        if(!$historical&&$replyTo!==''&&strlen($replyTo)<=512){
+            $quoted=$this->pdo->prepare("SELECT c.id,c.api_only FROM channel_message_receipts r
+                JOIN messages m ON m.id=r.message_id AND m.tenant_id=r.tenant_id AND m.direction='out'
+                JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id AND c.channel_id=r.channel_id
+                WHERE r.tenant_id=? AND r.channel_id=? AND c.contact_id=? AND r.provider_key=?
+                    AND c.deleted_at IS NULL AND c.status IN ('open','pending') AND (?=0 OR c.api_only=1) LIMIT 1");
+            $quoted->execute([$tenant,$channel,$contact,hash('sha256',$replyTo),(int)$apiOnly]);
+            if($conversation=$quoted->fetch(PDO::FETCH_ASSOC))return $conversation;
+        }
+
+        $active=$this->pdo->prepare("SELECT c.id,c.api_only FROM conversations c
+            WHERE c.tenant_id=? AND c.channel_id=? AND c.contact_id=? AND c.api_only=? AND c.deleted_at IS NULL
+                AND (c.status IN ('open','pending') OR ?=1)
+            ORDER BY c.archived_at IS NOT NULL, c.id DESC LIMIT 1");
+        $active->execute([$tenant,$channel,$contact,(int)$apiOnly,(int)$historical]);
+        if($conversation=$active->fetch(PDO::FETCH_ASSOC))return $conversation;
+
+        // In mixed plans, only a recorded independent API send can hold a reply
+        // outside Inbox when no operational conversation exists.
+        if($apiOnly||$historical||!$allowIndependent)return null;
+        $independent=$this->pdo->prepare("SELECT c.id,c.api_only FROM conversations c
+            WHERE c.tenant_id=? AND c.channel_id=? AND c.contact_id=? AND c.api_only=1 AND c.deleted_at IS NULL
+                AND c.status IN ('open','pending') AND EXISTS(
+                  SELECT 1 FROM messages m JOIN api_message_history h ON h.message_id=m.id AND h.tenant_id=m.tenant_id
+                  WHERE m.conversation_id=c.id AND m.tenant_id=c.tenant_id AND h.channel_id=c.channel_id
+                    AND m.direction='out' AND h.delivery_mode='independent' AND m.status IN ('sent','delivered','read'))
+            ORDER BY c.archived_at IS NOT NULL, c.id DESC LIMIT 1");
+        $independent->execute([$tenant,$channel,$contact]);
+        return $independent->fetch(PDO::FETCH_ASSOC)?:null;
+    }
+
     private function contact(array $ch,string $from,string $name): int
     {
         $tid=(int)$ch['tenant_id'];$id=(int)$ch['id'];$q=$this->pdo->prepare('SELECT contact_id FROM contact_identities WHERE tenant_id=? AND channel_id=? AND external_id=? LIMIT 1');$q->execute([$tid,$id,$from]);$contact=(int)$q->fetchColumn();if($contact)return $contact;
