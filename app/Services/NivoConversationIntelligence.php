@@ -113,43 +113,6 @@ final class NivoConversationIntelligence
         $n=min(count($a),count($b));if($n===0)return 0.0;$dot=$aa=$bb=0.0;for($i=0;$i<$n;$i++){$x=(float)$a[$i];$y=(float)$b[$i];$dot+=$x*$y;$aa+=$x*$x;$bb+=$y*$y;}return ($aa>0&&$bb>0)?$dot/(sqrt($aa)*sqrt($bb)):0.0;
     }
 
-    /** Read-only retrieval for published and simulated flows. */
-    public static function flowExcerpt(PDO $pdo,int $tenantId,string $message,string $instructions,?string $solution=null): string
-    {
-        $words=self::words($message);
-        if(!$words)return '';
-        $context=self::words($instructions);
-        $sql="SELECT k.name,k.content FROM knowledge_sources k WHERE k.tenant_id=? AND k.status='ready' AND k.approval_status='approved'";
-        $parameters=[$tenantId];
-        if($solution!==null){
-            $match=$pdo->prepare("SELECT id,LOWER(code)=LOWER(?) AS code_match FROM nivo_solutions
-                WHERE tenant_id=? AND active=1 AND (LOWER(code)=LOWER(?) OR LOWER(name)=LOWER(?))
-                ORDER BY code_match DESC,id LIMIT 2");
-            $match->execute([$solution,$tenantId,$solution,$solution]);
-            $matches=$match->fetchAll(PDO::FETCH_ASSOC);
-            if(!$matches||(count($matches)>1&&empty($matches[0]['code_match'])))return '';
-            $sql.=" AND k.solution_id=?";
-            $parameters[]=(int)$matches[0]['id'];
-        }
-        $q=$pdo->prepare($sql." ORDER BY k.updated_at DESC LIMIT 100");
-        $q->execute($parameters);
-        $best='';$top=0;
-        foreach($q as $row){
-            $title=self::norm($row['name']);
-            $content=(string)$row['content'];
-            foreach(preg_split('/\R{2,}/u',mb_substr($content,0,24000))?:[] as $paragraph){
-                $excerpt=trim(mb_substr(strip_tags($paragraph),0,2600));
-                $normalized=self::norm($excerpt);
-                $matches=count(array_filter($words,static fn($word)=>str_contains($normalized,$word)||str_contains($title,$word)));
-                if(!$matches||$excerpt==='')continue;
-                $bias=count(array_filter($context,static fn($word)=>str_contains($normalized,$word)||str_contains($title,$word)));
-                $score=$matches*10+min(8,$bias);
-                if($score>$top){$top=$score;$best=mb_substr($excerpt,0,1500);}
-            }
-        }
-        return $best;
-    }
-
     public function retrieve(int $tenantId,string $query,int $limit=6): array
     {
         $this->syncChunks($tenantId);$words=self::words($query);$q=$this->pdo->prepare('SELECT id,source_id,title,content,embedding_json,embedding_model FROM nivo_knowledge_chunks WHERE tenant_id=? ORDER BY updated_at DESC LIMIT 800');$q->execute([$tenantId]);$rows=$q->fetchAll();$rank=[];

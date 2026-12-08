@@ -22,7 +22,7 @@
   const editor = q('[data-flow-editor]');
   const board = q('.nivo-flow-board');
   const nodes = q('[data-flow-nodes]');
-  const canvas = q('canvas');
+  const canvas = q('[data-flow-links]');
   const properties = q('[data-flow-properties]');
   const list = q('[data-flow-list]');
   const palette = q('[data-flow-palette]');
@@ -73,9 +73,13 @@
     return glyph;
   };
   const normalizeMenu=node=>String(node.options||'').split(/\r?\n/).map(label=>label.trim()).filter(Boolean).map(label=>({label,value:label,next:node.next||''}));
-  const edges=node=>node.type==='menu'
-    ?node.options.map((option,index)=>({target:option,key:'next',label:String(index+1),tone:'blue'}))
-    :types[node.type].slice(3).map(key=>({target:node,key,label:key==='yes'?t('Sí','Yes'):key==='no'?t('No','No'):'',tone:key==='yes'?'teal':key==='no'?'red':'slate'}));
+  const edges=node=>{
+    if(node.type==='menu')return node.options.map((option,index)=>({target:option,key:'next',label:String(index+1),tone:'blue'}))
+      .concat(node.fallback?[{target:node,key:'fallback',label:t('Texto libre','Free text'),tone:'teal'}]:[]);
+    const ports=types[node.type].slice(3);
+    if(node.type==='start')ports.push(...['handoff','query'].filter(key=>node[key]));
+    return ports.map(key=>({target:node,key,label:({yes:t('Sí','Yes'),no:t('No','No'),handoff:t('Atención humana','Human assistance'),query:t('Consulta inicial','Initial question')})[key]||'',tone:key==='yes'?'teal':key==='no'?'red':'slate'}));
+  };
   const button = (label,icon,handler,style='secondary-action') => {
     const el = text('button','');
     el.type = 'button';
@@ -132,6 +136,7 @@
     if(!preserveCanvas){resetCanvas();selection = 'start';}
     updateStatus('');
     render();
+    if(!preserveCanvas&&flow&&viewport.clientWidth)centerFlow();
   };
   const load = (id,tab='editor') => run(async () => {
     if (!(await guard())) return;
@@ -177,12 +182,16 @@
   listSearch.addEventListener('input',()=>{listPage=0;renderList();});
   for(const button of root.querySelectorAll('[data-flow-page]'))button.addEventListener('click',()=>{listPage+=Number(button.dataset.flowPage);renderList();});
   const viewport=q('.nivo-flow-board-wrap');
+  const mini=q('.nivo-flow-minimap');
+  const miniCanvas=mini.querySelector('canvas');
+  const designer=q('.nivo-flow-designer');
   const paletteItems=q('[data-flow-objects]');
   const tools=q('[data-flow-tools]');
   const hint=q('[data-flow-canvas-status]');
   const selectedIds=new Set();
   const undoStack=[],redoStack=[];
-  let zoom=1, logicalWidth=570, logicalHeight=360, connection=null, multiSelect=false;
+  const minZoom=.08,maxZoom=1.75;
+  let zoom=1, logicalWidth=570, logicalHeight=360, padX=0,padY=0, connection=null, multiSelect=false;
   const maxX=2180,maxY=1600;
   const snapshot=()=>structuredClone(flow.graph.nodes);
   const identifier=()=> 'n'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -190,7 +199,7 @@
   const resetCanvas=()=>{
     selectedIds.clear();selectedIds.add('start');connection=null;multiSelect=false;
     undoStack.length=0;redoStack.length=0;zoom=1;
-    viewport.scrollTo(0,0);setHint('');
+    geometry=null;viewport.scrollTo(0,0);setHint('');
   };
   const setHint=message=>{hint.textContent=message;hint.hidden=!message;};
   const record=(before=snapshot())=>{
@@ -217,54 +226,112 @@
   const syncSelection=()=>{
     for(const card of nodes.children)card.setAttribute('aria-pressed',String(selectedIds.has(card.dataset.nodeId)));
   };
+  const graphGeometry=()=>{
+    const cards=new Map([...nodes.children].map(card=>[card.dataset.nodeId,card]));
+    const rectangles=new Map(flow.graph.nodes.map(node=>{
+      const card=cards.get(node.id);
+      return [node.id,{x:node.x,y:node.y,w:card?.offsetWidth||150,h:card?.offsetHeight||44,tone:tones[node.type]}];
+    }));
+    const links=[];
+    for(const node of flow.graph.nodes){
+      const source=rectangles.get(node.id),ports=edges(node);
+      ports.forEach((port,index)=>{
+        const target=rectangles.get(port.target[port.key]);
+        if(!target)return;
+        const fraction=(index+1)/(ports.length+1);
+        if(target.y>=source.y+source.h+20){
+          const x=source.x+source.w*fraction,y=source.y+source.h,tx=target.x+target.w/2,ty=target.y;
+          const mid=(y+ty)/2;
+          links.push({points:[x,y,x,mid,tx,mid,tx,ty],vertical:true,port});
+        }else{
+          const x=source.x+source.w,y=source.y+source.h*fraction,tx=target.x,ty=target.y+target.h/2;
+          const bend=Math.max(25,Math.abs(tx-x)/2);
+          links.push({points:[x,y,x+bend,y,tx-bend,ty,tx,ty],vertical:false,port});
+        }
+      });
+    }
+    const boxes=[...rectangles.values()];
+    const xs=links.flatMap(link=>link.points.filter((_,i)=>i%2===0));
+    const ys=links.flatMap(link=>link.points.filter((_,i)=>i%2===1));
+    return {boxes,links,left:Math.min(...boxes.map(b=>b.x),...xs)-18,top:Math.min(...boxes.map(b=>b.y),...ys)-18,
+      right:Math.max(...boxes.map(b=>b.x+b.w),...xs)+18,bottom:Math.max(...boxes.map(b=>b.y+b.h),...ys)+18};
+  };
+  let geometry;
   const updateLayout=()=>{
-    const graph=flow.graph.nodes;
-    logicalWidth=Math.max(570,Math.ceil(viewport.clientWidth/zoom),...graph.map(n=>n.x+190));
-    logicalHeight=Math.max(360,Math.ceil(viewport.clientHeight/zoom),...graph.map(n=>n.y+90));
-    board.style.width=Math.ceil(logicalWidth*zoom)+'px';
-    board.style.height=Math.ceil(logicalHeight*zoom)+'px';
+    const prior=geometry;
+    const priorX=viewport.scrollLeft,priorY=viewport.scrollTop;
+    geometry=graphGeometry();
+    logicalWidth=Math.ceil(geometry.right-geometry.left);
+    logicalHeight=Math.ceil(geometry.bottom-geometry.top);
+    padX=Math.round(viewport.clientWidth/2);
+    padY=Math.round(viewport.clientHeight/2);
+    board.style.width=Math.ceil(logicalWidth*zoom+2*padX)+'px';
+    board.style.height=Math.ceil(logicalHeight*zoom+2*padY)+'px';
+    nodes.style.left=(padX-geometry.left*zoom)+'px';
+    nodes.style.top=(padY-geometry.top*zoom)+'px';
     nodes.style.transform='scale('+zoom+')';
-    nodes.style.width=logicalWidth+'px';
-    nodes.style.height=logicalHeight+'px';
-    board.style.backgroundSize=(16*zoom)+'px '+(16*zoom)+'px';
+    nodes.style.width=Math.max(0,geometry.right)+'px';
+    nodes.style.height=Math.max(0,geometry.bottom)+'px';
+    const gridSize=Math.max(9,16*zoom)+'px';
+    board.style.backgroundSize=gridSize+' '+gridSize;
     q('[data-flow-zoom]').value=Math.round(zoom*100)+'%';
+    if(prior)viewport.scrollTo(priorX+(prior.left-geometry.left)*zoom,priorY+(prior.top-geometry.top)*zoom);
+  };
+  const miniMetrics=()=>{
+    const w=miniCanvas.clientWidth,h=miniCanvas.clientHeight;
+    const ratio=Math.min((w-12)/logicalWidth,(h-12)/logicalHeight);
+    return {w,h,ratio,x:(w-logicalWidth*ratio)/2,y:(h-logicalHeight*ratio)/2};
+  };
+  const drawMinimap=()=>{
+    if(!geometry||!miniCanvas.clientWidth)return;
+    const {w,h,ratio,x,y}=miniMetrics(),dpr=Math.min(2,window.devicePixelRatio||1);
+    if(miniCanvas.width!==Math.round(w*dpr)||miniCanvas.height!==Math.round(h*dpr)){
+      miniCanvas.width=Math.round(w*dpr);miniCanvas.height=Math.round(h*dpr);
+    }
+    const ctx=miniCanvas.getContext('2d'),style=getComputedStyle(board);
+    ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,w,h);
+    for(const box of geometry.boxes){
+      ctx.fillStyle=style.getPropertyValue('--nivo-icon-'+box.tone).trim();
+      ctx.fillRect(x+(box.x-geometry.left)*ratio,y+(box.y-geometry.top)*ratio,Math.max(2,box.w*ratio),Math.max(2,box.h*ratio));
+    }
+    const left=x+(viewport.scrollLeft-padX)/zoom*ratio,top=y+(viewport.scrollTop-padY)/zoom*ratio;
+    ctx.strokeStyle=style.getPropertyValue('--nivo-icon-teal').trim();ctx.lineWidth=1.5;
+    ctx.setLineDash([3,2]);ctx.strokeRect(Math.max(1,left),Math.max(1,top),
+      Math.max(2,Math.min(w-2,left+viewport.clientWidth/zoom*ratio)-Math.max(1,left)),
+      Math.max(2,Math.min(h-2,top+viewport.clientHeight/zoom*ratio)-Math.max(1,top)));
   };
   const draw = () => {
     if (!flow||!viewport.clientWidth) return;
-    const dpr=window.devicePixelRatio||1;
+    const dpr=Math.min(2,window.devicePixelRatio||1);
     const width=Math.ceil(logicalWidth*zoom),height=Math.ceil(logicalHeight*zoom);
     if(canvas.width!==Math.round(width*dpr)||canvas.height!==Math.round(height*dpr)){
       canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);
     }
     canvas.style.width=width+'px';canvas.style.height=height+'px';
+    canvas.style.left=padX+'px';canvas.style.top=padY+'px';
     const ctx=canvas.getContext('2d');
     ctx.setTransform(dpr*zoom,0,0,dpr*zoom,0,0);
     ctx.clearRect(0,0,logicalWidth,logicalHeight);
     ctx.strokeStyle=getComputedStyle(board).getPropertyValue('--flow-edge');
     ctx.fillStyle=ctx.strokeStyle;
     ctx.lineWidth=2;
-    const index=new Map(flow.graph.nodes.map(n=>[n.id,n]));
-    const cards=new Map([...nodes.children].map(card=>[card.dataset.nodeId,card]));
-    for(const node of flow.graph.nodes){
-      const card=cards.get(node.id),ports=edges(node);
-      if(!card)continue;
-      ports.forEach((port,i)=>{
-        const id=port.target[port.key];
-        const target=index.get(id),targetCard=cards.get(id);
-        if(!target||!targetCard)return;
-        const x=node.x+card.offsetWidth,y=node.y+card.offsetHeight*(i+1)/(ports.length+1);
-        const tx=target.x,ty=target.y+targetCard.offsetHeight/2,bend=Math.max(25,Math.abs(tx-x)/2);
-        ctx.strokeStyle=getComputedStyle(board).getPropertyValue('--nivo-icon-'+port.tone).trim()||'#59809c';
+    ctx.translate(-geometry.left,-geometry.top);
+    const style=getComputedStyle(board);
+    for(const {points,vertical,port} of geometry.links){
+        const [x,y,bx,by,cx,cy,tx,ty]=points;
+        ctx.strokeStyle=style.getPropertyValue('--nivo-icon-'+port.tone).trim()||'#59809c';
         ctx.fillStyle=ctx.strokeStyle;
         ctx.beginPath();ctx.moveTo(x,y);
-        ctx.bezierCurveTo(x+bend,y,tx-bend,ty,tx,ty);ctx.stroke();
-        ctx.beginPath();ctx.moveTo(tx,ty);ctx.lineTo(tx-7,ty-4);ctx.lineTo(tx-7,ty+4);ctx.fill();
-        if(ports.length>1){
+        ctx.bezierCurveTo(bx,by,cx,cy,tx,ty);ctx.stroke();
+        ctx.beginPath();ctx.moveTo(tx,ty);
+        ctx.lineTo(tx-(vertical?4:7),ty-(vertical?7:4));
+        ctx.lineTo(tx+(vertical?4:-7),ty+(vertical?-7:4));ctx.fill();
+        if(port.label&&zoom>=.47){
           ctx.font='12px sans-serif';
-          ctx.fillText(port.label,x+5,y-4);
+          ctx.fillText(port.label,x+5,y+(vertical?14:-4));
         }
-      });
     }
+    drawMinimap();
   };
   const reposition=()=>{
     updateLayout();
@@ -307,10 +374,12 @@
         if(connection){
           if(node.id==='start'){setHint(t('Selecciona un destino distinto de Inicio.','Select a destination other than Start.'));return;}
           if(!busy){record();connection.target[connection.key]=node.id;}
-          connection=null;setHint('');draw();renderProperties();return;
+          connection=null;setHint('');reposition();renderProperties();return;
         }
         if(event.detail===0)selectNode(node.id,multiSelect||event.shiftKey||event.ctrlKey||event.metaKey);
       },'nivo-flow-node');
+      el.title=nodeName(node);
+      el.lastChild.replaceWith(text('span',nodeName(node)));
       el.dataset.nodeId=node.id;el.dataset.nodeType=node.type;el.dataset.tone=tones[node.type];
       el.addEventListener('pointerdown',event=>{
         if(busy||event.button!==0||connection||!event.isPrimary)return;
@@ -331,7 +400,7 @@
     syncSelection();reposition();
   };
   const redraw=()=>{renderNodes();renderProperties();syncTools();};
-  const addNode=(type,x=viewport.scrollLeft/zoom+24,y=viewport.scrollTop/zoom+34)=>{
+  const addNode=(type,x=geometry.left+viewport.scrollLeft/zoom-75,y=geometry.top+viewport.scrollTop/zoom-22)=>{
     if(!flow||busy||type==='start'||!types[type])return;
     if(flow.graph.nodes.length>=60){setHint(t('El flujo admite hasta 60 bloques.','A flow supports up to 60 blocks.'));return;}
     record();
@@ -361,7 +430,7 @@
     const type=event.dataTransfer.getData('application/x-zynko-flow-block');
     if(!type)return;
     event.preventDefault();
-    const rect=board.getBoundingClientRect();
+    const rect=nodes.getBoundingClientRect();
     addNode(type,(event.clientX-rect.left)/zoom,(event.clientY-rect.top)/zoom);
   });
   const duplicate=()=>{
@@ -387,13 +456,74 @@
     record();for(const node of group)node[axis]=value;
     reposition();
   };
-  const scale=next=>{
-    const centerX=(viewport.scrollLeft+viewport.clientWidth/2)/zoom;
-    const centerY=(viewport.scrollTop+viewport.clientHeight/2)/zoom;
-    zoom=Math.max(.5,Math.min(1.5,next));
+  const scale=(next,anchorX=padX,anchorY=padY)=>{
+    if(!geometry)return;
+    const worldX=geometry.left+(viewport.scrollLeft+anchorX-padX)/zoom;
+    const worldY=geometry.top+(viewport.scrollTop+anchorY-padY)/zoom;
+    zoom=Math.max(minZoom,Math.min(maxZoom,next));
     updateLayout();draw();
-    viewport.scrollTo(centerX*zoom-viewport.clientWidth/2,centerY*zoom-viewport.clientHeight/2);
+    viewport.scrollTo((worldX-geometry.left)*zoom+padX-anchorX,(worldY-geometry.top)*zoom+padY-anchorY);
     syncTools();
+  };
+  const centerFlow=()=>viewport.scrollTo(logicalWidth*zoom/2,logicalHeight*zoom/2);
+  const fitFlow=()=>{
+    if(!viewport.clientWidth)return;
+    updateLayout();
+    scale(Math.min(1,(viewport.clientWidth-24)/logicalWidth,(viewport.clientHeight-24)/logicalHeight));
+    centerFlow();
+  };
+  const arrange=()=>{
+    const graph=flow.graph.nodes;
+    const byId=new Map(graph.map(node=>[node.id,node]));
+    const outgoing=new Map(), visiting=new Set(), visited=new Set(), order=[];
+    const visit=node=>{
+      if(visited.has(node.id))return;
+      visiting.add(node.id);
+      const children=edges(node).map(port=>port.target[port.key]).filter(id=>byId.has(id)&&!visiting.has(id));
+      outgoing.set(node.id,children);
+      children.forEach(id=>visit(byId.get(id)));
+      visiting.delete(node.id);visited.add(node.id);order.unshift(node.id);
+    };
+    visit(byId.get('start'));graph.forEach(visit);
+    const levels=new Map([['start',0]]);
+    for(const id of order){
+      const level=levels.get(id)??1;
+      if(!levels.has(id))levels.set(id,level);
+      for(const child of outgoing.get(id))levels.set(child,Math.max(levels.get(child)??0,level+1));
+    }
+    const rows=[];
+    const preferredOrder=new Map(),parents=new Map(),placed=new Map();
+    for(const id of levels.keys()){
+      for(const child of outgoing.get(id)){
+        if(!preferredOrder.has(child))preferredOrder.set(child,preferredOrder.size);
+        if(!parents.has(child))parents.set(child,[]);
+        parents.get(child).push(id);
+      }
+    }
+    const parentCenter=id=>{
+      const positions=(parents.get(id)||[]).filter(parent=>placed.has(parent)).map(parent=>placed.get(parent));
+      return positions.length?positions.reduce((sum,x)=>sum+x,0)/positions.length:.5;
+    };
+    for(const level of [...new Set(levels.values())].sort((a,b)=>a-b)){
+      const row=graph.filter(node=>levels.get(node.id)===level)
+        .sort((a,b)=>parentCenter(a.id)-parentCenter(b.id)||(preferredOrder.get(a.id)??graph.length)-(preferredOrder.get(b.id)??graph.length));
+      row.forEach((node,index)=>placed.set(node.id,(index+.5)/row.length));
+      for(let i=0;i<row.length;i+=11)rows.push(row.slice(i,i+11));
+    }
+    const deep=rows.length>20;
+    const flat=rows.flat();
+    const lanes=deep?Math.ceil(flat.length/20):0;
+    const width=Math.max(...rows.map(row=>row.length));
+    const points=flat.map((node,index)=>{
+      if(deep)return {node,x:24+Math.floor(index/20)*Math.floor(2150/lanes),y:30+index%20*80};
+      const row=rows.findIndex(list=>list.includes(node));
+      const column=rows[row].indexOf(node)+(width-rows[row].length)/2;
+      return {node,x:24+Math.round(column*200),y:30+row*80};
+    });
+    if(points.some(({node,x,y})=>node.x!==x||node.y!==y)){
+      record();points.forEach(({node,x,y})=>Object.assign(node,{x,y}));reposition();
+    }
+    fitFlow();
   };
   const removeBlocks=async blocks=>{
     const draft=flow;
@@ -429,13 +559,31 @@
   };
   const organize=createActionMenu(t('Organizar','Organize'),'layer-group','blue');
   const edit=createActionMenu(t('Edición','Edit'),'pen-to-square','purple');
+  const viewButton=(label,icon,tone,handler)=>{
+    const control=button(label,icon,handler);
+    control.dataset.tone=tone;
+    tools.append(control);
+    return control;
+  };
+  viewButton(t('Ajustar a vista','Fit to view'),'expand','teal',fitFlow).dataset.canvasView='fit';
+  viewButton(t('Centrar','Center'),'crosshairs','slate',centerFlow).dataset.canvasView='center';
+  for(const [key,label,icon] of [['library',t('Biblioteca','Library'),'shapes'],['properties',t('Propiedades','Properties'),'sliders']]){
+    const control=viewButton(label,icon,'slate',()=>{
+      const collapsed=designer.classList.toggle('hide-'+key);
+      control.setAttribute('aria-expanded',String(!collapsed));
+    });
+    control.dataset.canvasView=key;
+    control.setAttribute('aria-expanded','true');
+    control.setAttribute('aria-controls','nivo-flow-side-'+key);
+  }
   const zoomTools=document.createElement('div');
   zoomTools.className='nivo-flow-zoom-tools';
   zoomTools.role='group';
   zoomTools.setAttribute('aria-label',t('Zoom del lienzo','Canvas zoom'));
-  tools.append(zoomTools);
+  viewport.parentElement.append(zoomTools);
   const toolButtons=new Map();
   const actions=[
+    ['arrange',t('Organizar automáticamente','Auto arrange'),'diagram-project',arrange],
     ['multi',t('Selección múltiple','Multiple selection'),'square-check',()=>{multiSelect=!multiSelect;syncTools();}],
     ['selectAll',t('Seleccionar todo','Select all'),'object-group',()=>{flow.graph.nodes.forEach(node=>selectedIds.add(node.id));selection=selectedNodes().at(-1)?.id;syncSelection();renderProperties();syncTools();}],
     ['duplicate',t('Duplicar','Duplicate'),'copy',duplicate],
@@ -451,7 +599,7 @@
   for(const [key,label,icon,action] of actions){
     const control=button(label,icon,()=>{if(flow&&!busy)action();});
     control.dataset.canvasAction=key;
-    const tone={multi:'blue',selectAll:'blue',duplicate:'purple',alignX:'teal',alignY:'teal',undo:'amber',redo:'amber',delete:'red'}[key];
+    const tone={arrange:'teal',multi:'blue',selectAll:'blue',duplicate:'purple',alignX:'teal',alignY:'teal',undo:'amber',redo:'amber',delete:'red'}[key];
     control.dataset.tone=tone||'slate';
     if(key.startsWith('zoom')){
       control.title=label;
@@ -473,7 +621,7 @@
   }
   const syncTools=()=>{
     const canRemove=selectedNodes().some(n=>n.id!=='start');
-    const disabled={duplicate:!canRemove,delete:!canRemove,alignX:selectedIds.size<2,alignY:selectedIds.size<2,undo:!undoStack.length,redo:!redoStack.length,zoomOut:zoom<=.5,zoomIn:zoom>=1.5};
+    const disabled={duplicate:!canRemove,delete:!canRemove,alignX:selectedIds.size<2,alignY:selectedIds.size<2,undo:!undoStack.length,redo:!redoStack.length,zoomOut:zoom<=minZoom,zoomIn:zoom>=maxZoom};
     for(const [key,control] of toolButtons)control.disabled=!!disabled[key];
     const multi=toolButtons.get('multi');
     multi.setAttribute('aria-pressed',String(multiSelect));
@@ -484,8 +632,41 @@
     multiSelect=false;connection=null;setHint('');syncTools();
   });
   const editorPanel=q('[data-flow-panel=editor]');
+  const expandEditor=q('[data-canvas-view=expand]');
+  const editorHome=document.createComment('NIVO flow builder');
+  const toggleEditor=()=>{
+    const expanded=editorPanel.classList.toggle('is-expanded');
+    if(expanded){
+      root.before(editorHome);
+      document.body.append(root);
+    }else if(editorHome.isConnected){
+      editorHome.replaceWith(root);
+    }
+    root.classList.toggle('is-flow-portal',expanded);
+    expandEditor.setAttribute('aria-pressed',String(expanded));
+    expandEditor.firstElementChild.className='fa-solid fa-'+(expanded?'compress':'expand');
+    expandEditor.lastElementChild.textContent=expanded?t('Restaurar editor','Restore editor'):t('Expandir editor','Expand editor');
+    for(const action of editorPanel.querySelectorAll('[data-flow-expanded-action]'))action.hidden=!expanded;
+    window.ZynkoActionMenu?.close(root);
+    expandEditor.focus({preventScroll:true});
+  };
+  expandEditor.addEventListener('click',toggleEditor);
   editorPanel.addEventListener('keydown',event=>{
-    if(!flow||busy||event.target.closest('input,textarea,select,[contenteditable=true]'))return;
+    if(!flow||busy)return;
+    const expanded=editorPanel.classList.contains('is-expanded');
+    if(expanded&&event.key==='Tab'){
+      const usable=[...editorPanel.querySelectorAll('button,input,select,textarea,[tabindex]')]
+        .filter(control=>!control.disabled&&control.tabIndex>=0&&control.getClientRects().length);
+      const first=usable[0],last=usable.at(-1);
+      if(event.shiftKey&&event.target===first){event.preventDefault();last.focus();}
+      if(!event.shiftKey&&event.target===last){event.preventDefault();first.focus();}
+    }
+    if(event.target.closest('input,textarea,select,[contenteditable=true]'))return;
+    if(event.key==='Escape'&&!connection&&expanded){
+      if(editorPanel.querySelector('.user-action-toggle[aria-expanded=true]'))window.ZynkoActionMenu?.close(editorPanel);
+      else toggleEditor();
+      return;
+    }
     if(event.key==='Escape'){connection=null;setHint('');selectNode(null);return;}
     if(event.key==='Delete'){toolButtons.get('delete').click();return;}
     if(!(event.ctrlKey||event.metaKey))return;
@@ -514,7 +695,7 @@
     select.value=target[key]||'';
     select.addEventListener('change',()=>{
       if(busy||target[key]===select.value)return;
-      record();target[key]=select.value;draw();
+      record();target[key]=select.value;reposition();
     });
     const link=button(t('Conectar','Connect'),'link',()=>{
       connection={target,key};
@@ -535,7 +716,7 @@
     const group=document.createElement('div');
     group.className='nivo-flow-options';
     properties.append(heading,group);
-    const refresh=()=>{connection=null;setHint('');draw();renderProperties();};
+    const refresh=()=>{connection=null;setHint('');reposition();renderProperties();};
     const reorder=(from,to)=>{
       if(busy||from===to||from<0||to<0||from>=node.options.length||to>=node.options.length)return;
       record();
@@ -683,18 +864,21 @@
       };
       menuEditor(node,previewMenu);
       previewMenu();properties.append(preview);
+      destination(properties,t('Si escribe otra consulta (opcional)','If the visitor writes another question (optional)'),node,'fallback','teal');
     }
     if (node.type==='knowledge'){
       input('scope',t('Variable con el producto (opcional)','Variable containing the product (optional)'),32,'text','product');
+      input('context',t('Contexto para priorizar fuentes (opcional)','Context for ranking sources (optional)'),120,'text','{{topic}}');
       input('result',t('Guardar respuesta en variable (opcional)','Save answer to variable (optional)'),32,'text','answer');
     }
     if (node.type==='condition') choice('operator',t('Comparación','Comparison'),[['equals',t('Es igual a','Equals')],['contains',t('Contiene','Contains')],['empty',t('Está vacío','Is empty')]]);
     if (['variable','condition'].includes(node.type)) input('value',t('Valor','Value'),500);
     if (node.type==='schedule') {
       choice('scheduleMode',t('Tipo de horario','Schedule type'),[
-        ['custom',t('Horario del bloque','Block schedule')],['company',t('Horario de la empresa','Company business hours')]
+        ['custom',t('Horario del bloque','Block schedule')],['company',t('Horario de la empresa','Company business hours')],
+        ['agents',t('Disponibilidad de agentes','Agent availability')]
       ],'custom',renderProperties);
-      if(node.scheduleMode!=='company'){
+      if(!['company','agents'].includes(node.scheduleMode)){
         input('from',t('Desde','From'),5,'time'); input('to',t('Hasta','To'),5,'time');
         input('days',t('Días (1 = lunes, 7 = domingo)','Days (1 = Monday, 7 = Sunday)'),20,'text','1,2,3,4,5');
         input('timezone',t('Zona horaria','Time zone'),64,'text','America/Tegucigalpa');
@@ -711,6 +895,10 @@
     for(const port of types[node.type].slice(3)){
       const label=port==='next'?t('Continuar a','Continue to'):port==='yes'?t('Si coincide o tiene éxito','On match or success'):t('Si no coincide o falla','On no match or failure');
       destination(properties,label,node,port,port==='no'?'amber':'teal');
+    }
+    if(node.type==='start'){
+      destination(properties,t('Si solicita atención humana (opcional)','If the visitor requests human assistance (optional)'),node,'handoff','teal');
+      destination(properties,t('Si inicia con una consulta (opcional)','If the visitor starts with a question (optional)'),node,'query','blue');
     }
     if(node.id!=='start'){
       const footer=document.createElement('div');footer.className='nivo-flow-remove';
@@ -827,58 +1015,201 @@
   };
   const simulate = () => {
     const graph=structuredClone(flow.graph);
-    const nodeLabel=id=>{const node=graph.nodes.find(item=>item.id===id);return node?nodeName(node):'—';};
-    const layout=text('div',''), timeline=text('div',''), debug=text('aside',''), error=text('p','');
-    layout.className='nivo-sim-layout';timeline.className='nivo-sim-log';debug.className='nivo-sim-debug';error.className='nivo-sim-error';
-    timeline.setAttribute('role','log');timeline.setAttribute('aria-label',t('Conversación simulada','Simulated conversation'));
-    error.setAttribute('role','status');error.hidden=true;
+    const graphNodes=new Map(graph.nodes.map(node=>[node.id,node]));
+    const nodeLabel=id=>graphNodes.has(id)?nodeName(graphNodes.get(id)):'—';
+    const greeting=t('Hola','Hello');
+    const now=new Intl.DateTimeFormat(en?'en':'es',{hour:'2-digit',minute:'2-digit'});
+    const stamp=()=>{const date=new Date(),time=text('time',now.format(date));time.dateTime=date.toISOString();return time;};
+    const layout=text('div',''), side=text('div',''), config=text('section',''), chat=text('section',''), debug=text('section','');
+    layout.className='nivo-sim-layout';config.className='nivo-sim-config';chat.className='nivo-sim-chat';debug.className='nivo-sim-debug';
+    side.className='nivo-sim-side';
+    const avatar=()=>Object.assign(document.createElement('img'),{src:'assets/img/nivo-email.png',alt:''});
+    const panelHead=(title,icon,tone)=>{
+      const head=text('div','');
+      head.className='nivo-sim-panel-head';head.append(mark(icon,tone),text('h3',title));return head;
+    };
+    const setup=document.createElement('form'), initial=document.createElement('textarea');
+    setup.className='nivo-sim-setup';initial.value=greeting;initial.required=true;initial.maxLength=2000;initial.rows=2;
+    const prompt=text('label',t('Mensaje del visitante','Visitor message'));
+    prompt.className='nivo-sim-field';const required=text('span',' *');required.className='nivo-sim-required';required.setAttribute('aria-hidden','true');
+    prompt.append(required,initial);
     const select=document.createElement('select');
-    select.className='no-select2';
-    for(const [value,label] of Object.entries({webchat:'NIVO Web Chat',whatsapp:'WhatsApp',messenger:'Messenger',instagram:'Instagram',telegram:'Telegram',x:'X'}))select.add(new Option(label,value));
-    const channel=text('label',t('Canal simulado','Simulated channel'));
-    channel.className='nivo-sim-channel';channel.append(select);
-    const chat=text('section',''), chatHead=text('header',''), toolbar=text('div','');
-    chat.className='nivo-sim-chat';chatHead.className='nivo-sim-chat-head';toolbar.className='nivo-sim-tools';
-    chatHead.append(mark('comments','teal'),text('strong','NIVO'));
-    const form=document.createElement('form'), input=document.createElement('input');
-    form.className='nivo-sim-compose';input.type='text';input.maxLength=2000;input.autocomplete='off';
-    input.placeholder=t('Escribe un mensaje…','Write a message…');
+    const channels={webchat:['NIVO Web Chat','fa-comment-dots','teal'],whatsapp:['WhatsApp','fa-phone','teal'],messenger:['Messenger','fa-bolt','blue'],instagram:['Instagram','fa-camera','purple'],telegram:['Telegram','fa-paper-plane','sky'],x:['X','fa-comment','slate']};
+    const channelLabel=text('label','');
+    channelLabel.className='nivo-sim-field';channelLabel.append(text('span',t('Canal simulado','Simulated channel')),select);
+    for(const [value,[label,icon,tone]] of Object.entries(channels)){
+      const option=new Option(label,value);option.dataset.icon=icon;option.dataset.tone=tone;select.add(option);
+    }
+    select.dataset.select2Icons='';
+    const actions=text('div','');actions.className='nivo-sim-actions';
+    const execute=button(t('Ejecutar conversación','Run conversation'),'play',null,'nivo-sim-execute');execute.type='submit';
+    const close=button(t('Cerrar','Close'),'xmark',()=>Swal.close());close.classList.add('nivo-sim-close');
+    const reset=button(t('Reiniciar','Restart'),'rotate-left',()=>resetSimulation());
+    actions.append(reset,close,execute);setup.append(prompt,channelLabel,actions);
+    config.append(panelHead(t('Configuración de prueba','Test configuration'),'gear','teal'),setup);
+
+    const log=text('div',''), empty=text('p',t('Ejecuta la conversación para empezar.','Run the conversation to get started.'));
+    log.className='nivo-sim-log';empty.className='nivo-sim-empty';
+    log.setAttribute('role','log');log.setAttribute('aria-label',t('Conversación simulada','Simulated conversation'));
+    log.append(empty);
+    const chatHead=text('div',''), brand=avatar(), identity=text('div','');
+    chatHead.className='nivo-sim-chat-head';brand.className='nivo-sim-brand';
+    const chatTitle=text('strong',channels.webchat[0]), presence=text('small','');
+    const online=text('b',t('En línea','Online'));presence.append(online,document.createTextNode(t(' · Responde al instante',' · Replies instantly')));
+    identity.append(chatTitle,presence);
+    select.addEventListener('change',()=>{chatTitle.textContent=channels[select.value][0];});
+    const chatTools=text('div','');chatTools.className='nivo-sim-chat-tools';
+    const iconButton=(label,icon,handler,style)=>{
+      const control=button(label,icon,handler,style);control.lastChild.remove();
+      control.title=label;control.setAttribute('aria-label',label);return control;
+    };
+    const toggleChat=(control,className,inactiveLabel,activeLabel)=>{
+      const active=layout.classList.toggle(className);
+      control.setAttribute('aria-pressed',String(active));control.title=active?activeLabel:inactiveLabel;
+      control.setAttribute('aria-label',control.title);
+    };
+    const expand=iconButton(t('Ampliar chat','Expand chat'),'up-right-and-down-left-from-center',()=>{
+      toggleChat(expand,'is-chat-expanded',t('Ampliar chat','Expand chat'),t('Restaurar distribución','Restore layout'));
+    });
+    chatTools.append(expand);chatHead.append(brand,identity,chatTools);
+    const form=document.createElement('form'), input=document.createElement('input'), composeField=text('div','');
+    form.className='nivo-sim-compose';composeField.className='nivo-sim-compose-field';input.type='text';input.maxLength=2000;input.autocomplete='off';
+    input.placeholder=t('Escriba un mensaje…','Write a message…');
     input.setAttribute('aria-label',t('Mensaje del visitante','Visitor message'));
-    const send=button(t('Enviar','Send'),'paper-plane',null,'primary');
-    send.type='submit';form.append(input,send);
-    let id='', pending=false, ended=false, dismissed=false, deferred=null, route=[], decisions=[];
-    const clock=new Intl.DateTimeFormat(en?'en':'es',{hour:'2-digit',minute:'2-digit'});
-    const line=(label,value)=>{
-      const field=text('div','');field.append(text('dt',label),text('dd',value));return field;
+    const showChoices=iconButton(t('Ir a las opciones','Go to options'),'plus',()=>{
+      const option=log.querySelector('[data-sim-option]:not(:disabled)');
+      option?.focus();
+    });
+    showChoices.disabled=true;
+    const emojis=text('div','');emojis.className='nivo-sim-emojis';emojis.hidden=true;
+    const emoji=iconButton(t('Añadir emoji','Add emoji'),'face-smile',()=>{
+      emojis.hidden=!emojis.hidden;emoji.setAttribute('aria-expanded',String(!emojis.hidden));
+      if(!emojis.hidden)emojis.firstElementChild.focus();
+    });
+    emoji.setAttribute('aria-expanded','false');
+    for(const [symbol,label] of [['👋',t('Saludo','Wave')],['😊',t('Sonrisa','Smile')],['👍',t('Pulgar arriba','Thumbs up')]]){
+      const item=text('button',symbol);item.type='button';
+      item.setAttribute('aria-label',label);item.addEventListener('click',()=>{
+        input.setRangeText(symbol+' ',input.selectionStart,input.selectionEnd,'end');emojis.hidden=true;emoji.setAttribute('aria-expanded','false');input.focus();
+      });
+      emojis.append(item);
+    }
+    const send=iconButton(t('Enviar','Send'),'paper-plane',null,'primary');
+    send.type='submit';composeField.append(input,emoji,emojis);form.append(showChoices,composeField,send);
+    const powered=text('footer','');powered.className='nivo-sim-powered';powered.append(mark('shield','slate'),document.createTextNode(t('Con tecnología de ','Powered by ')),text('b','ZYNKO'));
+    chat.append(chatHead,log,form,powered);
+
+    const progress=text('ol',''), limits=text('div',''), knowledgePanel=text('section',''), error=text('p','');
+    progress.className='nivo-sim-progress';limits.className='nivo-sim-inspection';error.className='nivo-sim-error';
+    error.setAttribute('role','alert');error.hidden=true;
+    const debugBody=text('div','');debugBody.className='nivo-sim-debug-body';
+    knowledgePanel.className='nivo-sim-knowledge';knowledgePanel.hidden=true;
+    debugBody.append(progress,limits,knowledgePanel,error);debug.append(panelHead(t('Seguimiento','Execution tracking'),'wave-square','teal'),debugBody);
+    let id='',pending=false,ended=false,dismissed=false,deferred=null,steps=[],decisions=[],knowledge=[];
+    const step=(title,description,tone,time)=>{
+      const item=text('li','');item.dataset.tone=tone;
+      const detail=text('div','');detail.append(text('strong',title),text('small',description));
+      item.append(mark(tone==='done'?'check':'circle',tone==='next'?'slate':'teal'),detail);
+      if(time)item.append(time.cloneNode(true));return item;
     };
     const tracking=(turn)=>{
-      const list=text('dl','');
-      const trace=turn?.trace||[];
-      list.append(line(t('Estado','State'),turn?stateName(turn.state):t('Lista','Ready')),
-        line(t('Nodo actual','Current block'),nodeLabel(turn?.node||trace.at(-1))),
-        line(t('Recorrido','Path'),route.length?route.map(nodeLabel).join(' → '):'—'),
-        line(t('Condiciones y decisiones','Conditions and decisions'),decisions.length?decisions.map(item=>nodeLabel(item.node)+' · '+(item.branch==='yes'?t('Sí','Yes'):t('No','No'))).join(' · '):'—'));
-      const variables=Object.entries(turn?.variables||{});
-      list.append(line(t('Variables','Variables'),variables.length?variables.map(([key,value])=>key+' = '+value).join('\n'):'—'));
-      debug.replaceChildren(text('h3',t('Seguimiento','Execution')),list,error);
+      const current=turn?.node||turn?.trace.at(-1);
+      const waiting=graphNodes.get(turn?.node);
+      const entries=[];
+      if(steps.length){
+        entries.push(step(t('Inicio del flujo','Flow started'),t('Se recibió el mensaje del visitante','Visitor message received'),'done',steps[0].time));
+        for(const item of steps)if(item.id!=='start'&&item!==steps.at(-1)){
+          entries.push(step(nodeLabel(item.id),typeName(graphNodes.get(item.id).type),'done',item.time));
+        }
+      }
+      if(turn)entries.push(step(t('Nodo actual','Current block')+': '+nodeLabel(current),stateName(turn.state),'current',steps.at(-1)?.time));
+      else entries.push(step(t('Inicio del flujo','Flow started'),t('En espera del mensaje inicial','Waiting for the initial message'),'next'));
+      if(waiting?.type==='menu')entries.push(step(t('Condición: selección de opción','Condition: option selection'),t('En espera de respuesta…','Waiting for a reply…'),'next'));
+      entries.push(step(t('Siguiente nodo','Next block'),waiting?.type==='ask'?nodeLabel(waiting.next):'—','next'));
+      progress.replaceChildren(...entries);
+      const items=text('dl','');
+      for(const [label,value] of [
+        [t('Estado','State'),turn?stateName(turn.state):t('Lista','Ready')],
+        [t('Variables','Variables'),Object.entries(turn?.variables||{}).map(([key,value])=>key+' = '+value).join('\n')||'—'],
+        [t('Condiciones y decisiones','Conditions and decisions'),decisions.map(item=>nodeLabel(item.node)+' · '+(item.branch==='yes'?t('Sí','Yes'):t('No','No'))).join(' · ')||'—'],
+      ])items.append(text('dt',label),text('dd',value));
+      limits.replaceChildren(items);
+      const reasons={
+        answered:t('Respuesta respaldada','Grounded reply'),
+        no_match:t('Sin coincidencias pertinentes','No relevant matches'),
+        catalog_without_match:t('Catálogo registrado sin respuesta para esta consulta','Registered catalog has no answer for this query'),
+        disabled:t('Conocimiento desactivado en el perfil de NIVO','Knowledge is disabled in the NIVO profile'),
+        forbidden:t('Canal no autorizado por el plan o la política de NIVO','The plan or NIVO policy does not authorize this channel'),
+        unconfigured:t('Perfil o fuentes aprobadas sin configurar','Profile or approved sources are missing'),
+        unknown_scope:t('El producto seleccionado no está activo o no existe','The selected product is missing or inactive'),
+        scope_without_sources:t('El producto no tiene fuentes aprobadas para esta consulta','The product has no approved sources for this query'),
+        scope_conflict:t('La consulta menciona un producto distinto del seleccionado','The query names a different product than the selected one'),
+        retrieval_error:t('Falló la consulta al repositorio de conocimiento','The knowledge repository query failed'),
+        provider_error:t('El proveedor de IA devolvió un error','The AI provider returned an error')
+      };
+      knowledgePanel.hidden=!knowledge.length;
+      knowledgePanel.replaceChildren();
+      if(knowledge.length){
+        knowledgePanel.append(text('h4',t('Diagnóstico NIVO IA','NIVO AI diagnostics')));
+        for(const entry of knowledge.slice(-8).reverse()){
+          const record=text('details',''),fields=text('dl','');
+          record.open=entry===knowledge.at(-1);
+          record.append(text('summary',nodeLabel(entry.node)+' · '+(reasons[entry.status]||entry.status)));
+          for(const [label,value] of [
+            [t('Consulta procesada','Processed query'),entry.query],
+            [t('Documentos aprobados revisados','Approved documents scanned'),String(entry.consulted)],
+            [t('Resultados recuperados','Results retrieved'),String(entry.matches)],
+            [t('Fuentes coincidentes','Matching sources'),entry.sources.map(source=>source.name).join(' · ')||'—'],
+            [t('Proveedor de IA','AI provider'),entry.provider==='not_called'?t('Motor local, sin llamada externa','Local engine, no external call'):entry.provider],
+          ])fields.append(text('dt',label),text('dd',value));
+          record.append(fields);knowledgePanel.append(record);
+        }
+      }
+      const active=progress.querySelector('[data-tone=current]');
+      if(active)debugBody.scrollTop+=active.getBoundingClientRect().top-debugBody.getBoundingClientRect().top-8;
     };
     const lockOptions=()=>{
-      for(const option of timeline.querySelectorAll('[data-sim-option]'))option.disabled=true;
+      for(const option of log.querySelectorAll('[data-sim-option]'))option.disabled=true;
+      showChoices.disabled=true;
     };
-    const bubble=(author,value)=>{
+    const bubble=author=>{
       const entry=text('article','');entry.className='nivo-sim-bubble';entry.dataset.author=author;
-      if(author==='nivo'){
-        const avatar=document.createElement('img');avatar.src='assets/img/nivo-email.png';avatar.alt='';entry.append(avatar);
-      }
+      entry.setAttribute('aria-label',author==='nivo'?'NIVO':t('Visitante','Visitor'));
+      if(author==='nivo')entry.append(avatar());
       const card=text('div','');card.className='nivo-sim-card';
-      card.append(text('strong',author==='nivo'?'NIVO':t('Visitante','Visitor')));
-      if(value)card.append(text('p',value));
-      const time=text('time',clock.format(new Date()));time.dateTime=new Date().toISOString();card.append(time);
-      entry.append(card);timeline.append(entry);return card;
+      entry.append(card);log.append(entry);return card;
+    };
+    const renderChoices=(card,options,primaryMenu)=>{
+      const compact=(select.value==='whatsapp'&&options.length>3)||['instagram','x'].includes(select.value);
+      const choices=text('div','');choices.className='nivo-sim-options';
+      choices.dataset.level=primaryMenu?'opening':'followup';
+      if(compact){
+        const picker=document.createElement('select');picker.className='no-select2';picker.dataset.simOption='';
+        picker.setAttribute('aria-label',t('Elegir opción','Choose an option'));
+        picker.add(new Option(t('Elegir opción…','Choose an option…'),''));
+        for(const choice of options)picker.add(new Option(choice.label,choice.value));
+        picker.addEventListener('change',()=>{const choice=options.find(option=>option.value===picker.value);picker.value='';if(choice)submit(choice.value,choice.label);});
+        choices.append(picker);
+      }else{
+        for(const choice of options){
+          const label=choice.label;
+          const handoff=/humano|humana|human|agent|agente|persona/i.test(label+' '+choice.value);
+          const option=button(label,handoff?'user':'circle-info',()=>submit(choice.value,label));
+          option.dataset.simOption='';option.append(mark('chevron-right','slate'));choices.append(option);
+        }
+      }
+      card.append(choices);showChoices.disabled=false;
+    };
+    const syncControls=()=>{
+      initial.disabled=select.disabled=pending||Boolean(id);
+      execute.disabled=pending||Boolean(id);send.disabled=pending||ended;reset.disabled=pending;
+      input.disabled=emoji.disabled=ended;
     };
     const submit=async(value,caption=value)=>{
-      if(pending||ended||!value.trim())return;
-      pending=true;send.disabled=true;error.hidden=true;
+      value=value.trim();
+      if(pending||ended||!value)return;
+      if(!id)initial.value=value;
+      pending=true;syncControls();error.hidden=true;
       const retry=deferred?.value===value?deferred:{value,turn:crypto.randomUUID?.()||[...crypto.getRandomValues(new Uint8Array(16))].map(n=>n.toString(16).padStart(2,'0')).join('').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,'$1-$2-$3-$4-$5')};
       deferred=retry;
       try{
@@ -886,45 +1217,48 @@
         if(!id){payload.graph=graph;payload.channel=select.value;}
         const {data}=await request('simulate_turn',payload);
         if(dismissed)return;
-        id=data.simulation;deferred=null;select.disabled=true;lockOptions();
+        id=data.simulation;deferred=null;lockOptions();empty.remove();
         const turn=data.turn;
-        bubble('visitor',caption);input.value='';route.push(...turn.trace);decisions.push(...turn.decisions||[]);
-        for(const element of turn.outputs){
-          const card=bubble('nivo',element.text||(element.template?t('Plantilla de WhatsApp ','WhatsApp template ')+element.template:''));
-          if(element.options?.length){
-            const compact=(select.value==='whatsapp'&&element.options.length>3)||['instagram','x'].includes(select.value);
-            const choices=text('div','');choices.className='nivo-sim-options';
-            if(compact){
-              const picker=document.createElement('select');picker.className='no-select2';picker.dataset.simOption='';picker.setAttribute('aria-label',t('Elegir opción','Choose an option'));
-              picker.add(new Option(t('Elegir opción…','Choose an option…'),''));
-              for(const choice of element.options)picker.add(new Option(choice.label,choice.value));
-              picker.addEventListener('change',()=>{const choice=element.options.find(option=>option.value===picker.value);picker.value='';if(choice)submit(choice.value,choice.label);});
-              choices.append(picker);
-            }else{
-              for(const choice of element.options){
-                const option=button(choice.label,'chevron-right',()=>submit(choice.value,choice.label));option.dataset.simOption='';choices.append(option);
-              }
-            }
-            card.append(choices);
+        const primaryMenu=!steps.length;
+        const visitor=bubble('visitor');visitor.append(text('p',caption),stamp());input.value='';
+        for(const node of turn.trace)steps.push({id:node,time:stamp()});
+        decisions.push(...turn.decisions||[]);
+        knowledge.push(...turn.knowledge||[]);
+        if(turn.outputs.length){
+          const reply=bubble('nivo');
+          const texts=turn.outputs.map(element=>element.text||(element.template?t('Plantilla de WhatsApp ','WhatsApp template ')+element.template:'')).filter(Boolean);
+          for(const [index,value] of texts.entries()){
+            const paragraph=text('p',value);
+            if(index===0&&texts.length>1)paragraph.className='nivo-sim-greeting';
+            reply.append(paragraph);
           }
+          reply.append(stamp());
+          for(const element of turn.outputs)if(element.options?.length)renderChoices(reply,element.options,primaryMenu);
         }
-        ended=turn.state!=='waiting';input.disabled=ended;
+        ended=turn.state!=='waiting';
         if(ended)lockOptions();
-        tracking(turn);timeline.scrollTop=timeline.scrollHeight;
-      }catch(failure){if(!dismissed){error.textContent=failure.message||t('No se pudo simular este turno.','Unable to simulate this turn.');error.hidden=false;}}
-      finally{pending=false;send.disabled=ended;if(!dismissed&&!ended)input.focus({preventScroll:true});}
+        tracking(turn);log.scrollTop=log.scrollHeight;
+      }catch(failure){if(!dismissed){error.textContent=failure.message||t('No se pudo simular este turno.','Unable to simulate this turn.');error.hidden=false;debugBody.scrollTop=debugBody.scrollHeight;}}
+      finally{
+        pending=false;syncControls();
+        if(!dismissed)(ended?reset:id?input:initial).focus({preventScroll:true});
+      }
     };
-    form.addEventListener('submit',event=>{event.preventDefault();submit(input.value.trim());});
-    const reset=button(t('Reiniciar','Restart'),'rotate-left',()=>{
+    const resetSimulation=()=>{
       if(pending)return;
-      id='';ended=false;route=[];decisions=[];deferred=null;select.disabled=false;input.disabled=false;send.disabled=false;
-      timeline.replaceChildren();input.value='';error.hidden=true;tracking();input.focus({preventScroll:true});
-    });
-    toolbar.append(channel,reset);chat.append(chatHead,timeline,form);layout.append(toolbar,chat,debug);tracking();
-    Swal.fire({title:t('Simulador de NIVO','NIVO simulator'),width:'min(920px, calc(100vw - 32px))',
-      customClass:{popup:'nivo-simulator-dialog'},workspace:{icon:'fa-solid fa-play',subtitle:t('Prueba el borrador con conocimiento autorizado. Las integraciones se simulan.','Test the draft with approved knowledge. Integrations are simulated.')},
-      html:layout,closeOnly:true,confirmButtonText:t('Cerrar','Close'),
-      didOpen:()=>input.focus({preventScroll:true}),willClose:()=>{dismissed=true;}});
+      id='';ended=false;steps=[];decisions=[];knowledge=[];deferred=null;
+      log.replaceChildren(empty);input.value='';error.hidden=true;showChoices.disabled=true;
+      emojis.hidden=true;emoji.setAttribute('aria-expanded','false');
+      if(layout.classList.contains('is-chat-expanded'))expand.click();
+      syncControls();tracking();initial.focus({preventScroll:true});
+    };
+    setup.addEventListener('submit',event=>{event.preventDefault();submit(initial.value);});
+    form.addEventListener('submit',event=>{event.preventDefault();submit(input.value);});
+    side.append(config,debug);layout.append(side,chat);tracking();
+    Swal.fire({title:t('Simulador de NIVO','NIVO simulator'),width:'min(1200px, calc(100vw - 40px))',
+      customClass:{popup:'nivo-simulator-dialog'},workspace:{icon:'fa-solid fa-play',subtitle:t('Prueba el comportamiento de tu flujo antes de publicarlo.','Test how your flow behaves before publishing.')},
+      html:layout,showConfirmButton:false,
+      didOpen:()=>initial.focus({preventScroll:true}),willClose:()=>{dismissed=true;}});
   };
   const newDraft=(title,graph)=>{
     activeTab='editor';library.open=false;
@@ -948,12 +1282,55 @@
     await Swal.fire({title:t('Plantillas de flujo','Flow templates'),html:gallery,closeOnly:true,
       workspace:{icon:'fa-solid fa-layer-group',subtitle:t('Abra una plantilla para crear un borrador editable.','Open a template to create an editable draft.')},
       confirmButtonText:t('Cerrar','Close')});
-    if(selected&&await guard())newDraft(selected.name,selected.graph);
+    if(selected&&await guard()){
+      newDraft(selected.name,selected.graph);
+      fitFlow();
+    }
   };
   renderPalette();
+  let pan;
   viewport.addEventListener('pointerdown',event=>{
-    if(!flow||busy||event.button!==0||event.target.closest('[data-node-id]'))return;
-    if(!connection)selectNode(null);
+    if(!flow||busy||connection||event.target.closest('[data-node-id]')||![0,1].includes(event.button)||!board.contains(event.target))return;
+    event.preventDefault();viewport.focus({preventScroll:true});
+    viewport.setPointerCapture(event.pointerId);
+    pan={pointer:event.pointerId,x:event.clientX,y:event.clientY,left:viewport.scrollLeft,top:viewport.scrollTop,moved:false};
+  });
+  viewport.addEventListener('pointermove',event=>{
+    if(pan?.pointer!==event.pointerId)return;
+    const dx=event.clientX-pan.x,dy=event.clientY-pan.y;
+    if(!pan.moved&&Math.abs(dx)+Math.abs(dy)<4)return;
+    pan.moved=true;
+    viewport.scrollTo(pan.left-dx,pan.top-dy);
+  });
+  viewport.addEventListener('pointerup',event=>{
+    if(pan?.pointer!==event.pointerId)return;
+    if(!pan.moved&&event.button===0)selectNode(null);
+    pan=null;
+  });
+  viewport.addEventListener('lostpointercapture',()=>{pan=null;});
+  viewport.addEventListener('wheel',event=>{
+    if(!flow||busy||event.ctrlKey||event.shiftKey||!event.deltaY)return;
+    event.preventDefault();
+    const rect=viewport.getBoundingClientRect();
+    const factor=Math.exp(-Math.sign(event.deltaY)*Math.min(.22,Math.abs(event.deltaY)*.0025*(event.deltaMode?16:1)));
+    scale(zoom*factor,event.clientX-rect.left,event.clientY-rect.top);
+  },{passive:false});
+  viewport.addEventListener('scroll',drawMinimap,{passive:true});
+  const navigateMini=event=>{
+    if(!geometry)return;
+    const rect=miniCanvas.getBoundingClientRect();
+    const {ratio,x,y}=miniMetrics();
+    viewport.scrollTo((event.clientX-rect.left-x)*zoom/ratio,(event.clientY-rect.top-y)*zoom/ratio);
+  };
+  mini.addEventListener('pointerdown',event=>{
+    if(event.button!==0)return;
+    mini.setPointerCapture(event.pointerId);navigateMini(event);
+  });
+  mini.addEventListener('pointermove',event=>{if(mini.hasPointerCapture(event.pointerId))navigateMini(event);});
+  mini.addEventListener('keydown',event=>{
+    const delta={ArrowLeft:[-65,0],ArrowRight:[65,0],ArrowUp:[0,-65],ArrowDown:[0,65]}[event.key];
+    if(delta){event.preventDefault();viewport.scrollBy(...delta);}
+    if(event.key==='Enter'||event.key===' '){event.preventDefault();centerFlow();}
   });
   name.addEventListener('input',change);
   for(const input of root.querySelectorAll('[data-flow-setting]')) input.addEventListener('input',()=>{

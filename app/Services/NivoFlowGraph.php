@@ -50,7 +50,11 @@ final class NivoFlowGraph
                 $node[$field]=self::string($raw,$field,$limit);
             }
             if($type==='menu')$node['options']=self::normalizeMenu($raw);
-            if($type==='schedule')$node['scheduleMode']=($raw['scheduleMode']??'')==='company'?'company':'custom';
+            if($type==='menu'||$type==='start'){
+                foreach($type==='menu'?['fallback']:['handoff','query'] as $port)$node[$port]=self::string($raw,$port,36);
+            }
+            if($type==='schedule')$node['scheduleMode']=in_array($raw['scheduleMode']??'', ['company','agents'],true)?$raw['scheduleMode']:'custom';
+            if($type==='knowledge')$node['context']=self::string($raw,'context',120);
             if($strict)self::validateNode($node);
             $nodes[$id]=$node;
         }
@@ -149,8 +153,10 @@ final class NivoFlowGraph
 
     private static function targets(array $node): array
     {
-        if($node['type']==='menu')return array_column(self::menuOptions($node),'next');
-        return array_map(static fn($port)=>$node[$port],self::PORTS[$node['type']]);
+        $targets=$node['type']==='menu'?array_column(self::menuOptions($node),'next'):
+            array_map(static fn($port)=>$node[$port],self::PORTS[$node['type']]);
+        foreach(['fallback','handoff','query'] as $port)if(!empty($node[$port]))$targets[]=$node[$port];
+        return $targets;
     }
 
     private static function menuText(array $node,array $vars): string
@@ -188,8 +194,13 @@ final class NivoFlowGraph
         $vars['contact']=$context['contact'];
         $vars['company']=$context['company'];
         $vars['channel']=$context['channel'];
-        $nodeId='start';$outputs=[];$trace=[];$decisions=[];$state='completed';
-        if($waiting!==null){
+        $selectionQuery='';
+        $nodeId='start';$outputs=[];$trace=[];$decisions=[];$knowledgeTrace=[];$state='completed';
+        $handoff=$nodes['start']['handoff']??'';
+        if($handoff!==''&&!empty($context['human_requested'])){
+            self::set($vars,'handoff_reason','visitor_request');
+            $nodeId=$handoff;
+        }elseif($waiting!==null){
             $node=$nodes[$waiting];
             if($node['type']==='integration'){
                 $answer=$integration($node,$vars,true);
@@ -208,18 +219,32 @@ final class NivoFlowGraph
                         if($token===mb_strtolower($choice['label'])||$token===mb_strtolower($choice['value'])){$option=$choice;break;}
                     }
                 }
-                if($option===null)return ['node'=>$waiting,'state'=>'waiting','variables'=>$saved,'outputs'=>[self::menuOutput($node,$vars,$context)],'trace'=>[$waiting]];
-                self::set($vars,$node['variable'],$option['value']);
-                $nodeId=$option['next'];
+                $fallback=$node['fallback']??'';
+                if($option===null&&$fallback!==''&&!ctype_digit($input)){
+                    $matching=array_filter($options,static fn(array $choice):bool=>
+                        mb_strtolower($choice['label'])===mb_strtolower($choice['value'])
+                        &&preg_match('/(?<![\p{L}\p{N}_-])'.preg_quote($choice['value'],'/').'(?![\p{L}\p{N}_-])/iu',$input)===1);
+                    if(count($matching)===1)$option=reset($matching);
+                }
+                if($option===null&&($fallback===''||ctype_digit($input))){
+                    return ['node'=>$waiting,'state'=>'waiting','variables'=>$saved,'outputs'=>[self::menuOutput($node,$vars,$context)],'trace'=>[$waiting]];
+                }
+                self::set($vars,$option!==null?$node['variable']:'question',$option['value']??$input);
+                if($option!==null)$selectionQuery=ctype_digit($input)||mb_strtolower($input)===mb_strtolower($option['value'])?$option['label']:$input;
+                $nodeId=$option['next']??$fallback;
             }else{
                 self::set($vars,$node['variable'],$vars['message']);
                 $nodeId=$node['next'];
             }
+        }elseif(!empty($nodes['start']['query'])&&preg_match('/[\p{L}\p{N}]/u',$vars['message'])
+            &&!preg_match('/^\s*(?:hola|hello|hi|hey|buen[oa]s?\s+(?:días|dias|tardes|noches)|buen\s+día|good\s+(?:morning|afternoon|evening))[\s!.¡👋]*$/iu',$vars['message'])){
+            self::set($vars,'question',$vars['message']);
+            $trace[]='start';$nodeId=$nodes['start']['query'];
         }
         for($i=0;$i<60;$i++){
             $node=$nodes[$nodeId];$trace[]=$nodeId;
             $type=$node['type'];
-            $text=self::render($node['text'],$vars);
+            $text=self::render($node['text'],$vars+['selection_query'=>$selectionQuery]);
             if($type==='end'||$type==='handoff'){
                 if($text!=='')$outputs[]=['text'=>$text];
                 $state=$type==='handoff'?'handoff':'completed';
@@ -265,6 +290,12 @@ final class NivoFlowGraph
                 continue;
             }
             if($type==='schedule'){
+                if(($node['scheduleMode']??'custom')==='agents'){
+                    $branch=!empty($context['has_agent'])&&($context['has_agent'])()?'yes':'no';
+                    $decisions[]=['node'=>$nodeId,'branch'=>$branch];
+                    $nodeId=$node[$branch];
+                    continue;
+                }
                 if(($node['scheduleMode']??'custom')==='company'){
                     $inHours=NivoEngine::inBusinessHours($context['company_hours']??[],$context['now']);
                     $branch=$inHours?'yes':'no';
@@ -285,7 +316,21 @@ final class NivoFlowGraph
             if($type==='knowledge'){
                 $scope=$node['scope']??'';
                 $solution=$scope!==''?(string)($vars[$scope]??''):null;
-                $answer=$solution===''?'':$knowledge($text?:$vars['message'],$graph['instructions'],$solution);
+                $hint=self::render($node['context']??'',$vars);
+                $query=$text?:$vars['message'];
+                $evidence=$solution===''?['reply'=>'','status'=>'unknown_scope','query'=>$query,'sources'=>[],'consulted'=>0,'matches'=>0,'provider'=>'not_called']:
+                    $knowledge($query,$graph['instructions'].' '.$hint,$solution,$vars['knowledge_topic']??'');
+                $answer=is_array($evidence)?$evidence['reply']:$evidence;
+                if(is_array($evidence)){
+                    if(!empty($evidence['topic']))self::set($vars,'knowledge_topic',$evidence['topic']);
+                    if(in_array($evidence['status'],['retrieval_error','provider_error'],true)){
+                        $outputs[]=['text'=>!empty($context['english'])
+                            ?'The knowledge service is temporarily unavailable.'
+                            :'El servicio de conocimiento está temporalmente indisponible.'];
+                    }
+                    unset($evidence['reply']);
+                    $knowledgeTrace[]=['node'=>$nodeId]+$evidence;
+                }
                 $result=$node['result']??'';
                 if($result!=='')self::set($vars,$result,$answer);
                 elseif($answer!=='')$outputs[]=['text'=>$answer];
@@ -298,6 +343,6 @@ final class NivoFlowGraph
         }
         if($nodeId!==null&&$state!=='waiting'){$state='handoff';$nodeId=null;}
         unset($vars['message'],$vars['contact'],$vars['company'],$vars['channel']);
-        return ['node'=>$nodeId,'state'=>$state,'variables'=>$vars,'outputs'=>$outputs,'trace'=>$trace,'decisions'=>$decisions];
+        return ['node'=>$nodeId,'state'=>$state,'variables'=>$vars,'outputs'=>$outputs,'trace'=>$trace,'decisions'=>$decisions,'knowledge'=>$knowledgeTrace];
     }
 }

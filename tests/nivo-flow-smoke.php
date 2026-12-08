@@ -126,11 +126,49 @@ $hours=['enabled'=>true,'days'=>[1,2,3,4,5,6],'start'=>'08:00','end'=>'17:00','s
 ]];
 foreach([
     ['2026-12-05T16:00:00Z','handoff'],
-    ['2026-12-05T20:00:00Z','completed'],
-    ['2026-12-07T16:00:00Z','completed'],
+    ['2026-12-05T20:00:00Z','waiting'],
+    ['2026-12-07T16:00:00Z','waiting'],
     ['2026-12-08T18:00:00Z','handoff'],
 ] as [$stamp,$expected]){
     $when=NivoFlowGraph::companyTime(new DateTimeImmutable($stamp),'America/Tegucigalpa');
-    $outcome=NivoFlowGraph::turn($schedule,null,[],array_replace($context,['now'=>$when,'company_hours'=>$hours]),$knowledge,$integration);
+    $outcome=NivoFlowGraph::turn($schedule,null,[],array_replace($context,['now'=>$when,'company_hours'=>$hours,'human_requested'=>true,'has_agent'=>static fn()=>true]),$knowledge,$integration);
     checkFlow($outcome['state']===$expected,'horario local y excepciones en '.$stamp);
 }
+$noAgent=NivoFlowGraph::turn($schedule,null,[],array_replace($context,[
+    'now'=>new DateTimeImmutable('2026-12-05 10:00:00',new DateTimeZone('America/Tegucigalpa')),
+    'company_hours'=>$hours,'human_requested'=>true,'has_agent'=>static fn()=>false,
+]),$knowledge,$integration);
+checkFlow($noAgent['node']==='followup'&&$noAgent['state']==='waiting','sin agentes se ofrece alternativa y continúa la conversación');
+$queue=NivoFlowGraph::turn($schedule,'followup',$noAgent['variables'],array_replace($context,['message'=>'leave_request']),$knowledge,$integration);
+$queued=NivoFlowGraph::turn($schedule,$queue['node'],$queue['variables'],array_replace($context,['message'=>'Seguimiento de mi solicitud']),$knowledge,$integration);
+checkFlow($queued['state']==='handoff'&&$queued['variables']['handoff_reason']==='requested_followup'&&$queued['variables']['followup_request']==='Seguimiento de mi solicitud','el visitante puede dejar una solicitud pendiente sin agentes conectados');
+
+foreach(['es','en'] as $language){
+    foreach(NivoFlowPresets::all($language,true) as $key=>$preset){
+        $graph=NivoFlowGraph::validate($preset['graph'],true);
+        if($key==='blank')continue;
+        $answer=static fn(string $query,string $instructions,?string $product):string=>$product==='izzy'?'Fuente IZZY aprobada':($query==='approved-question'?'Fuente aprobada':'');
+        $run=static fn(?array $previous,string $input)=>NivoFlowGraph::turn($graph,$previous['node']??null,$previous['variables']??[],
+            array_replace($context,['message'=>$input,'simulation'=>true]),$answer,$integration);
+        $turn=$run(null,'Hello');
+        if(in_array($key,['general','es-services'],true))$turn=$run($turn,'products');
+        $turn=$run($turn,$key==='es-services'?'Quiero información de IZZY':'approved-question');
+        checkFlow($turn['state']==='waiting'&&$turn['outputs'][0]['text']===($key==='es-services'?'Fuente IZZY aprobada':'Fuente aprobada'),"$language $key consulta y continúa");
+        $turn=$run($turn,$key==='es-services'?'pricing':'approved-question');
+        checkFlow($turn['state']==='waiting'&&$turn['outputs'][0]['text']===($key==='es-services'?'Fuente IZZY aprobada':'Fuente aprobada'),"$language $key seguimiento");
+        checkFlow($run($turn,'finish')['state']==='completed',"$language $key finalización explícita");
+    }
+}
+
+$direct=NivoFlowGraph::validate(NivoFlowPresets::all('es',true)['es-services']['graph'],true);
+$asked='¿Qué funcionalidades tiene IZZY?';
+$evidence=static fn($query,$instructions,$product,$topic)=>[
+    'reply'=>'','query'=>$query,'status'=>'retrieval_error','sources'=>[],'consulted'=>0,'matches'=>0,'provider'=>'not_called',
+];
+$diagnostic=NivoFlowGraph::turn($direct,null,[],array_replace($context,['message'=>$asked,'simulation'=>true]),$evidence,$integration);
+checkFlow($diagnostic['knowledge'][0]['query']===$asked&&$diagnostic['knowledge'][0]['status']==='retrieval_error'
+    &&str_contains($diagnostic['outputs'][0]['text'],'temporalmente'),'consulta inicial y diagnóstico de fallo de recuperación');
+$menuContext=array_replace($context,['message'=>$asked,'simulation'=>true]);
+$scopedQuestion=NivoFlowGraph::turn($direct,'products',[],$menuContext,$evidence,$integration);
+checkFlow($scopedQuestion['knowledge'][0]['query']===$asked&&$scopedQuestion['variables']['product']==='izzy',
+    'el menú conserva la frase del visitante al identificar un producto');

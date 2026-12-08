@@ -26,6 +26,7 @@ require_once $root.'/app/Services/ChannelProviderGateway.php';
 require_once $root.'/app/Support/ChannelSchema.php';
 require_once $root.'/app/Services/ChannelXOAuth.php';
 require_once $root.'/app/Support/ChannelIdentity.php';
+require_once $root.'/app/Support/MetaCoexistence.php';
 require_once $root.'/app/Services/InboxConversationService.php';
 require_once $root.'/app/Services/CampaignDispatcher.php';
 require_once $root.'/app/Services/ServiceMonitor.php';
@@ -112,7 +113,7 @@ function zynkoSanitizeLegalHtml(string $html): string {
 }
 function zynkoLegalContentToHtml(string $content): string { return zynkoSanitizeLegalHtml($content); }
 
-function mainTenantId(): int {
+function mainTenantId(bool $allowFallback=true): int {
     try{
         $pdo=appDb();
         $sql="SELECT id FROM tenants
@@ -122,7 +123,7 @@ function mainTenantId(): int {
               ORDER BY id ASC LIMIT 1";
         $id=(int)($pdo->query($sql)->fetchColumn()?:0);
         if($id>0)return $id;
-        return (int)$pdo->query('SELECT MIN(id) FROM tenants')->fetchColumn();
+        return $allowFallback?(int)$pdo->query('SELECT MIN(id) FROM tenants')->fetchColumn():0;
     }catch(Throwable $e){return 0;}
 }
 function zynkoNormalizeWebchatDomain(string $domain): string {
@@ -222,6 +223,14 @@ function zynkoRunServiceCommand(string $command): array {
 }
 function isPlatformOwner(): bool { return isset($_SESSION['user']) && (int)$_SESSION['user']['tenant_id']===mainTenantId() && in_array($_SESSION['user']['role']??'', ['owner','admin'],true); }
 function isMainOwnerOnly(): bool { return isset($_SESSION['user']) && (int)($_SESSION['user']['tenant_id']??0)===mainTenantId() && (string)($_SESSION['user']['role']??'')==='owner'; }
+function zynkoCanLinkExistingWhatsApp(PDO $pdo,array $user): bool {
+    $tenantId=(int)($user['tenant_id']??0);
+    if($tenantId<=0||!empty($_SESSION['zynko_platform_context'])||($user['role']??'')!=='owner'||$tenantId!==mainTenantId(false))return false;
+    $q=$pdo->prepare("SELECT 1 FROM tenant_users tu JOIN tenants t ON t.id=tu.tenant_id JOIN users u ON u.id=tu.user_id
+        WHERE tu.tenant_id=? AND tu.user_id=? AND tu.role_code='owner' AND tu.is_owner=1 AND t.status NOT IN ('closed','suspended') AND u.status='active'");
+    $q->execute([$tenantId,(int)($user['id']??0)]);
+    return (bool)$q->fetchColumn();
+}
 function zynkoShowcaseDefaults(): array {
   $meta=[
     ['Dashboard','Resumen operativo','Indicadores, actividad y accesos rápidos de ZYNKO.'],
@@ -1481,51 +1490,96 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
     jsonOut(true,'Preferencia guardada.',['key'=>$key,'value'=>$value]);
   }
   if($action==='channel_catalog_save'){if(!isPlatformOwner())throw new RuntimeException('Solo el administrador principal puede administrar el catálogo de canales.');$code=preg_replace('/[^a-z0-9_-]/','',strtolower($_POST['code']??''));if($code==='')throw new RuntimeException('Canal inválido.');$visible=isset($_POST['visible'])?1:0;$linkable=isset($_POST['linkable'])?1:0;$q=$pdo->prepare('SELECT connector_ready FROM channel_connector_catalog WHERE code=?');$q->execute([$code]);$ready=$q->fetchColumn();if($ready===false)throw new RuntimeException('El canal no existe en el catálogo.');if($linkable && (int)$ready!==1)throw new RuntimeException('No puedes habilitar la vinculación hasta que el conector real de este canal esté implementado.');$pdo->prepare('UPDATE channel_connector_catalog SET visible=?,linkable=? WHERE code=?')->execute([$visible,$linkable,$code]);jsonOut(true,'Disponibilidad del canal actualizada.');}
-  // Pilot: OAuth authorization and asset verification only. Never replace a live channel.
+  // Embedded Signup pilots and authorized channel onboarding share the OAuth exchange.
   if(in_array($action,['meta_signup_exchange','meta_signup_verify'],true)){
-    $reply=function(bool $ok,string $message,array $data=[]):never{header('Content-Type: application/json; charset=utf-8');header('Cache-Control: no-store');echo json_encode(['ok'=>$ok,'message'=>$message,'data'=>$data],JSON_UNESCAPED_UNICODE);exit;};
+    $reply=function(bool $ok,string $message,array $data=[]):never{jsonOut($ok,$message,$data);};
     $cfg=envConfig(zynkoEnvFile($root));$production=(string)($_POST['production']??'')==='1';$mode=(string)($_POST['mode']??'cloud');
+    $intent=(string)($_POST['intent']??'');$existingApp=$intent===MetaCoexistence::INTENT;
     $allowProduction=in_array(strtolower((string)($cfg['META_EMBEDDED_SIGNUP_ENABLED']??'0')),['1','true','yes'],true);
     if(!in_array($mode,['cloud','coexistence'],true)||empty($_SESSION['meta_signup_csrf'])||!hash_equals((string)$_SESSION['meta_signup_csrf'],(string)($_POST['csrf']??'')))$reply(false,'No autorizado.');
-    if($production){if(!$allowProduction||!in_array($_SESSION['user']['role']??'',['owner','admin'],true)||!zynkoPlanAllowsChannel($planCtx,'whatsapp'))$reply(false,'Vinculación oficial todavía no habilitada.');if($mode==='coexistence'&&!in_array(strtolower((string)($cfg['META_COEXISTENCE_ENABLED']??'0')),['1','true','yes'],true))$reply(false,'Coexistence todavía no está habilitado.');}elseif(!isMainOwnerOnly())$reply(false,'No autorizado.');
-    $appId=(string)($cfg['META_APP_ID']??'1466181682143463');$secret=trim((string)($cfg['META_APP_SECRET']??''));
+    if($intent!==''&&!$existingApp)$reply(false,'No autorizado.');
+    if($existingApp){
+      if(!$production||$mode!=='coexistence'||!zynkoCanLinkExistingWhatsApp($pdo,$_SESSION['user']))$reply(false,'No autorizado.');
+      if(!MetaCoexistence::ready($cfg))$reply(false,'Completa la configuración de Coexistencia de Meta en el servidor.');
+      if(!zynkoPlanAllowsModule($planCtx,'inbox'))$reply(false,'La vinculación requiere acceso a la Bandeja.');
+    }elseif($production){if(!$allowProduction||!in_array($_SESSION['user']['role']??'',['owner','admin'],true)||!zynkoPlanAllowsChannel($planCtx,'whatsapp'))$reply(false,'Vinculación oficial todavía no habilitada.');if($mode==='coexistence'&&!in_array(strtolower((string)($cfg['META_COEXISTENCE_ENABLED']??'0')),['1','true','yes'],true))$reply(false,'Coexistence todavía no está habilitado.');}elseif(!isMainOwnerOnly())$reply(false,'No autorizado.');
+    $appId=trim((string)($cfg['META_APP_ID']??'1466181682143463'));$secret=trim((string)($cfg['META_APP_SECRET']??''));
     if($secret==='')$reply(false,'Configure META_APP_SECRET en el servidor.');
-    $graph=function(string $path,array $params=[],string $token='')use($cfg):array{
+    $graph=function(string $path,array $params=[],string $token='',string $method='GET')use($cfg):array{
       $url='https://graph.facebook.com/'.ChannelSecurity::version($cfg,'v27.0').'/'.$path.($params?'?'.http_build_query($params,'','&',PHP_QUERY_RFC3986):'');
-      $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>20,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_HTTPHEADER=>$token!==''?['Authorization: Bearer '.$token,'Accept: application/json']:['Accept: application/json']]);$raw=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);$j=json_decode(is_string($raw)?$raw:'',true);if($status<200||$status>=300||!is_array($j)||isset($j['error']))throw new RuntimeException('Meta no autorizó la operación (HTTP '.$status.').');return $j;
+      $headers=$token!==''?['Authorization: Bearer '.$token,'Accept: application/json']:['Accept: application/json'];
+      $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>20,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>$headers]);
+      if($method==='POST')curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>'{}',CURLOPT_HTTPHEADER=>array_merge($headers,['Content-Type: application/json'])]);
+      $raw=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);$j=json_decode(is_string($raw)?$raw:'',true);if($status<200||$status>=300||!is_array($j)||isset($j['error']))throw new RuntimeException('Meta no autorizó la operación (HTTP '.$status.').');return $j;
     };
     try{
       if($action==='meta_signup_exchange'){
         unset($_SESSION['meta_signup_pilot']);$code=trim((string)($_POST['code']??''));if($code===''||strlen($code)>4096)throw new RuntimeException('Código de autorización inválido.');
+        if($existingApp){
+          zynkoPlanRequireConnection($pdo,$tid,$planCtx,'whatsapp');
+          MetaCoexistence::requireUnclaimedNumber($pdo);
+        }
         $result=$graph('oauth/access_token',['client_id'=>$appId,'client_secret'=>$secret,'code'=>$code]);$token=(string)($result['access_token']??'');if($token==='')throw new RuntimeException('Meta no devolvió un token.');
-        $_SESSION['meta_signup_pilot']=['token'=>encryptSecret($token,'channel'),'until'=>time()+300,'tenant'=>$tid,'user'=>(int)$_SESSION['user']['id'],'production'=>$production,'mode'=>$mode,'expires_in'=>(int)($result['expires_in']??0)];$reply(true,'Autorización recibida.');
+        $expiresIn=(int)($result['expires_in']??0);
+        $_SESSION['meta_signup_pilot']=['token'=>encryptSecret($token,'channel'),'until'=>time()+300,'tenant'=>$tid,'user'=>(int)$_SESSION['user']['id'],'production'=>$production,'mode'=>$mode,'intent'=>$intent,'expires_at'=>$expiresIn>0?time()+$expiresIn:null];$reply(true,'Autorización recibida.');
       }
-      $pilot=$_SESSION['meta_signup_pilot']??[];unset($_SESSION['meta_signup_pilot']);if(($pilot['until']??0)<time()||($pilot['tenant']??0)!==$tid||($pilot['user']??0)!==(int)$_SESSION['user']['id']||($pilot['production']??false)!==$production||($pilot['mode']??'')!==$mode)throw new RuntimeException('Autorización vencida. Reinicie la prueba.');
-      $waba=(string)($_POST['waba_id']??'');$phone=(string)($_POST['phone_number_id']??'');if(!preg_match('/^[0-9]{5,30}$/D',$waba)||!preg_match('/^[0-9]{5,30}$/D',$phone))throw new RuntimeException('Meta no devolvió los identificadores requeridos.');
+      $pilot=$_SESSION['meta_signup_pilot']??[];unset($_SESSION['meta_signup_pilot']);if(($pilot['until']??0)<time()||($pilot['tenant']??0)!==$tid||($pilot['user']??0)!==(int)$_SESSION['user']['id']||($pilot['production']??false)!==$production||($pilot['mode']??'')!==$mode||($pilot['intent']??'')!==$intent)throw new RuntimeException('Autorización vencida. Reinicie la prueba.');
+      $waba=(string)($_POST['waba_id']??'');$phone=(string)($_POST['phone_number_id']??'');
+      if(!preg_match('/^[0-9]{5,30}$/D',$waba)||(!preg_match('/^[0-9]{5,30}$/D',$phone)&&!($existingApp&&$phone==='')))throw new RuntimeException('Meta no devolvió los identificadores requeridos.');
       $token=decryptSecret($pilot['token'],'channel');if(!$token)throw new RuntimeException('No se pudo verificar la autorización.');
-      $params=['fields'=>'id,display_phone_number,verified_name','limit'=>100,'appsecret_proof'=>hash_hmac('sha256',$token,$secret)];$found=null;$after='';for($page=0;$page<20;$page++){$r=$graph($waba.'/phone_numbers',$params+($after!==''?['after'=>$after]:[]),$token);foreach($r['data']??[] as $item){if((string)($item['id']??'')===$phone){$found=$item;break;}}if($found||empty($r['paging']['next']))break;$after=(string)($r['paging']['cursors']['after']??'');if($after==='')break;}
-      if(!$found)throw new RuntimeException('El número no pertenece a la cuenta autorizada o no es accesible.');
+      $proof=['appsecret_proof'=>hash_hmac('sha256',$token,$secret)];
+      $found=MetaCoexistence::findAuthorizedPhone($graph,$waba,$phone,$token,$proof);
+      $phone=(string)$found['id'];
       $data=['waba_id'=>$waba,'phone_number_id'=>$phone,'display_phone_number'=>(string)($found['display_phone_number']??''),'verified_name'=>(string)($found['verified_name']??'')];
       if(!$production)$reply(true,'Cuenta y número verificados. El canal actual no se modificó.',$data);
-      if($mode==='coexistence'&&($_POST['signup_event']??'')!=='FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING')throw new RuntimeException('Meta no confirmó el flujo específico de Coexistence. No se modificó ningún número.');
-      $existingId=0;$pdo->beginTransaction();$locked=false;
+      if($mode==='coexistence'&&($_POST['signup_event']??'')!==MetaCoexistence::FINISH_EVENT)throw new RuntimeException('Meta no confirmó el flujo específico de Coexistence. No se modificó ningún número.');
+      if($existingApp)MetaCoexistence::requireNumber($data['display_phone_number']);
+      $target=ChannelIdentity::phone($data['display_phone_number'])===MetaCoexistence::PHONE;
+      if($target&&($mode!=='coexistence'||!zynkoCanLinkExistingWhatsApp($pdo,$_SESSION['user'])||!zynkoPlanAllowsModule($planCtx,'inbox')))$reply(false,'Este número requiere Coexistencia autorizada por el propietario de ES MULTISERVICIOS.');
+      $expiration=$pilot['expires_at']??null;
+      if($target){
+        $validatedExpiration=MetaCoexistence::validateAssets($graph,$appId,$secret,$token,$phone,$waba,$proof);
+        if($validatedExpiration!==null)$expiration=$expiration===null?$validatedExpiration:min($expiration,$validatedExpiration);
+      }
+      $existingId=0;$pdo->beginTransaction();$locked=false;$phoneLocked=false;
       try{$pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE')->execute([$tid]);$lock=$pdo->query("SELECT GET_LOCK('zynko_channel_assets',10)");$locked=(int)$lock->fetchColumn()===1;if(!$locked)throw new RuntimeException('Otra vinculación está en proceso.');
+        if($target){
+          $phoneLocked=(int)$pdo->query("SELECT GET_LOCK('zynko_verified_wa_numbers',5)")->fetchColumn()===1;
+          if(!$phoneLocked)throw new RuntimeException('Otra validación de WhatsApp está en proceso. Intenta nuevamente.');
+          MetaCoexistence::requireUnclaimedNumber($pdo);
+        }
         $q=$pdo->prepare("SELECT * FROM channels WHERE type='whatsapp' AND external_phone_id=? AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.provider_mode')),'')<>'qr_bridge' FOR UPDATE");$q->execute([$phone]);$matches=$q->fetchAll();if(count($matches)>1)throw new RuntimeException('Activo ambiguo. Contacte al administrador.');$existing=$matches[0]??null;
+        if($target&&$existing)throw new RuntimeException('El activo de Meta ya pertenece a un canal de ZYNKO. No se reemplazó ninguna conexión.');
         if($existing&&(int)$existing['tenant_id']!==$tid)throw new RuntimeException('Este número ya está vinculado a otra empresa.');
         $checkWaba=$pdo->prepare("SELECT id FROM channels WHERE tenant_id<>? AND type='whatsapp' AND (external_account_id=? OR JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.business_id'))=?) LIMIT 1");$checkWaba->execute([$tid,$waba,$waba]);if($checkWaba->fetchColumn())throw new RuntimeException('La cuenta ya está asignada a otra empresa.');
         $providerMode=$mode==='coexistence'?'meta_coexistence':'meta_cloud';if($existing&&ChannelSecurity::mode($existing)!==$providerMode)throw new RuntimeException('El número está vinculado mediante otro tipo de conexión. No se modificó.');
         zynkoPlanRequireConnection($pdo,$tid,zynkoPlanContext($pdo,$tid,isPlatformOwner()),'whatsapp',(int)($existing['id']??0));
         // Ensure WABA identity and subscription with the customer-authorized token. No registration/migration in coexistence.
-        $ch=curl_init('https://graph.facebook.com/'.ChannelSecurity::version($cfg,'v27.0').'/'.rawurlencode($waba).'/subscribed_apps');curl_setopt_array($ch,[CURLOPT_CUSTOMREQUEST=>'POST',CURLOPT_POSTFIELDS=>'{}',CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>20,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token,'Content-Type: application/json'],CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2]);$response=curl_exec($ch);$code=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);$sub=json_decode(is_string($response)?$response:'',true);if($code<200||$code>=300||empty($sub['success']))throw new RuntimeException('Meta no confirmó la suscripción de la WABA. No se guardó un canal falso.');
+        if($target)MetaCoexistence::ensureWebhook($graph,$appId,$waba,$token,$proof);
+        elseif(empty($graph($waba.'/subscribed_apps',[],$token,'POST')['success']))throw new RuntimeException('Meta no confirmó la suscripción de la WABA. No se guardó un canal falso.');
         $settings=$existing?ChannelSecurity::settings($existing):[];$settings['provider_mode']=$providerMode;
 $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedded_signup']=true;$settings['webhook_subscribed']=true;if($existing&&$existing['status']==='connected'&&$providerMode==='meta_cloud')$settings['registration_confirmed']=true;if(empty($settings['verify_token']))$settings['verify_token']=encryptSecret(bin2hex(random_bytes(24)),'webhook');
-        $exp=($pilot['expires_in']??0)>0?date('Y-m-d H:i:s',time()+(int)$pilot['expires_in']):null;$cipher=encryptSecret($token,'channel');$js=json_encode($settings,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);$display=$data['display_phone_number'];$name=mb_substr($data['verified_name']?:('WhatsApp '.$display),0,120);
+        if($target){
+          $settings['verified_phone']=MetaCoexistence::PHONE;
+          $settings['webhook_scope']='app';
+          $settings['attention_mode']='human';
+          $settings['campaign_default']=false;
+        }
+        $exp=$expiration!==null?date('Y-m-d H:i:s',$expiration):null;$cipher=encryptSecret($token,'channel');$js=json_encode($settings,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);$display=$target?'+'.MetaCoexistence::PHONE:$data['display_phone_number'];$name=$target?'WhatsApp Business · 6844':mb_substr($data['verified_name']?:('WhatsApp '.$display),0,120);
         if($existing){$existingId=(int)$existing['id'];$pdo->prepare('UPDATE channels SET token_ciphertext=?,token_expires_at=?,settings_json=?,external_account_id=?,display_address=? WHERE id=? AND tenant_id=?')->execute([$cipher,$exp,$js,$waba,$display,$existingId,$tid]);}
-        else{$pdo->prepare("INSERT INTO channels(tenant_id,uuid,type,name,external_account_id,external_phone_id,display_address,token_ciphertext,token_expires_at,settings_json,status) VALUES(?,?,'whatsapp',?,?,?,?,?,?,?,'pending')")->execute([$tid,uuid4(),$name,$waba,$phone,$display,$cipher,$exp,$js]);$existingId=(int)$pdo->lastInsertId();}
+        else{
+          $pdo->prepare("INSERT INTO channels(tenant_id,uuid,type,name,external_account_id,external_phone_id,display_address,token_ciphertext,token_expires_at,settings_json,status) VALUES(?,?,'whatsapp',?,?,?,?,?,?,?,?)")->execute([$tid,uuid4(),$name,$waba,$phone,$display,$cipher,$exp,$js,$target?'connected':'pending']);
+          $existingId=(int)$pdo->lastInsertId();
+          if($target)$pdo->prepare('INSERT INTO channel_verified_phones(phone,channel_id,tenant_id) VALUES(?,?,?)')->execute([MetaCoexistence::PHONE,$existingId,$tid]);
+        }
         $pdo->commit();
-      }catch(Throwable $err){if($pdo->inTransaction())$pdo->rollBack();throw $err;}finally{if($locked)$pdo->query("SELECT RELEASE_LOCK('zynko_channel_assets')");}
+      }catch(Throwable $err){if($pdo->inTransaction())$pdo->rollBack();throw $err;}finally{
+        if($phoneLocked)$pdo->query("SELECT RELEASE_LOCK('zynko_verified_wa_numbers')");
+        if($locked)$pdo->query("SELECT RELEASE_LOCK('zynko_channel_assets')");
+      }
+      if($target)$reply(true,'Meta verificó el número y la suscripción al webhook.',['channel_id'=>$existingId,'connected'=>true]);
       $data['channel_id']=$existingId;$reply(true,'Cuenta autorizada. Valide el canal (Cloud puede requerir registro explícito del número).',$data);
-    }catch(Throwable $e){$reply(false,$e instanceof RuntimeException?$e->getMessage():'No se pudo completar la prueba de Meta.');}
+    }catch(Throwable $e){$reply(false,$e instanceof RuntimeException&&!($e instanceof PDOException)?$e->getMessage():'No se pudo completar la autorización de Meta.');}
   }
   if(in_array($action,['channel_save','channel_qr_start','channel_validate','channel_templates_list','channel_template_create','channel_template_update','channel_template_delete','channel_qr_pair','channel_qr_unlink','channel_x_start','channel_metrics','channel_cloud_register','channel_disconnect'],true)){
    if(!in_array($_SESSION['user']['role']??'',['owner','admin'],true))throw new RuntimeException('No autorizado.');

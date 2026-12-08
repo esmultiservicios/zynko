@@ -35,6 +35,7 @@ $exec("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type
     VALUES(?,?,?,'out','user','Hello customer','sent',NOW())",[$tenant,$visible,$uuid()]);
 $configuration=['id'=>$channel,'tenant_id'=>$tenant,'type'=>'whatsapp','status'=>'connected','settings_json'=>'{"attention_mode":"human"}'];
 $ingress=new ChannelIngress($db,dirname(__DIR__));
+$before=(int)zynkoInboxNotificationFeed($db,$tenant,null)['cursor'];
 $incoming=ChannelWebhookEvents::message('15555550102','Hello ZYNKO','wamid.reconcile.'.$uuid());
 $count=$ingress->handle($configuration,[$incoming,$incoming]);
 $q=$db->prepare("SELECT c.id,c.api_only,c.unread_count,COUNT(m.id) AS messages FROM conversations c
@@ -42,6 +43,11 @@ $q=$db->prepare("SELECT c.id,c.api_only,c.unread_count,COUNT(m.id) AS messages F
 $q->execute([$tenant]);$rows=$q->fetchAll();
 $assert($count===1 && (int)$rows[0]['id']===$visible && (int)$rows[0]['messages']===2 && (int)$rows[1]['unread_count']===8,
     'El entrante y el saliente quedan en la conversación omnicanal aun cuando la conversación API es más reciente.');
+$feed=zynkoInboxNotificationFeed($db,$tenant,$before);
+$snapshot=zynkoInboxSnapshot($db,$tenant,$visible);
+$assert(count($feed['events'])===1 && (int)$feed['events'][0]['data']['message']['conversation_id']===$visible
+    && count($snapshot['messages']??[])===2 && zynkoInboxSnapshot($db,$tenant,$hidden)===null,
+    'El duplicado no genera otro aviso y la Bandeja vuelve a leer ambos mensajes en el hilo visible.');
 
 $out=$exec("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,body,status,sent_at)
     VALUES(?,?,?,'out','system','Independent delivery','delivered',NOW())",[$tenant,$hidden,$uuid()]);
@@ -54,3 +60,19 @@ $ingress->handle($configuration,[$quoted]);
 $q=$db->prepare("SELECT COUNT(*) FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='in'");
 $q->execute([$tenant,$hidden]);
 $assert((int)$q->fetchColumn()===1,'Una cita explícita a un envío independiente conserva su conversación y su alcance.');
+
+$younger=$make(0);
+$exec("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,body,status,sent_at)
+    VALUES(?,?,?,'in','contact','Other open case','received',NOW())",[$tenant,$younger,$uuid()]);
+$reply=ChannelWebhookEvents::message('15555550102','Reply to Inbox without a quote','wamid.inbox.'.$uuid());
+$assert($ingress->handle($configuration,[$reply])===1,'Se procesa la respuesta sin una cita explícita.');
+$q=$db->prepare("SELECT conversation_id FROM messages WHERE tenant_id=? AND body=?");
+$q->execute([$tenant,$reply['text']]);
+$assert((int)$q->fetchColumn()===$visible,'Un hilo visible más nuevo no desplaza al que envió el último mensaje desde Bandeja.');
+
+$exec("UPDATE tenant_subscriptions s JOIN subscription_plans p ON p.code='api_only'
+    SET s.plan_id=p.id WHERE s.tenant_id=?",[$tenant]);
+$apiReply=ChannelWebhookEvents::message('15555550102','Independent tenant reply','wamid.api.'.$uuid());
+$assert($ingress->handle($configuration,[$apiReply])===1,'El plan exclusivo de API sigue recibiendo mensajes.');
+$q->execute([$tenant,$apiReply['text']]);
+$assert((int)$q->fetchColumn()===$hidden,'El plan exclusivo de API conserva su hilo independiente.');

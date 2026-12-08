@@ -180,13 +180,16 @@ final class NivoEngine
         return $message;
     }
 
-    private static function rankedKnowledge(PDO $pdo,int $tenantId,string $query,array $words,int $limit=3): array
+    private static function rankedKnowledge(PDO $pdo,int $tenantId,string $query,array $words,int $limit=3,?int $solutionId=null,?array &$scan=null): array
     {
         try {
-            $q=$pdo->prepare("SELECT id,name,source_type,source_ref,content,updated_at FROM knowledge_sources WHERE tenant_id=? AND status='ready' AND approval_status='approved' AND content IS NOT NULL ORDER BY updated_at DESC LIMIT 500");
-            $q->execute([$tenantId]);
+            $criteria=$solutionId===null?'':' AND solution_id=?';
+            $q=$pdo->prepare("SELECT id,name,source_type,source_ref,content,updated_at FROM knowledge_sources WHERE tenant_id=? AND status='ready' AND approval_status='approved' AND LENGTH(TRIM(content))>0".$criteria." ORDER BY updated_at DESC,id DESC LIMIT 500");
+            $q->execute($solutionId===null?[$tenantId]:[$tenantId,$solutionId]);
+            $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+            if($scan!==null)$scan['consulted']=count($rows);
             $ranked=[];
-            foreach($q->fetchAll() as $r){
+            foreach($rows as $r){
                 $score=self::knowledgeScore($query,(string)($r['name']??''),(string)($r['content']??''),$words);
                 if($score<=0)continue;
                 $ts=strtotime((string)($r['updated_at']??'')); if($ts && $ts>=time()-2592000)$score+=1;
@@ -203,110 +206,149 @@ final class NivoEngine
                 if(count($out)>=max(1,min(5,$limit)))break;
             }
             return $out;
-        } catch (Throwable $ignore) {
+        } catch (PDOException $error) {
+            if($scan!==null)$scan['error']='retrieval_error';
             // Una instalación heredada nunca debe dejar a NIVO mudo por una consulta de conocimiento.
             return [];
         }
     }
 
 
-    private static function tenantSolutions(PDO $pdo, int $tenantId): array
+    private static function tenantSolutions(PDO $pdo, int $tenantId,bool $strict=false): array
     {
         try {
             $query = $pdo->prepare(
                 "SELECT id,name,code,description FROM nivo_solutions WHERE tenant_id=? AND active=1 ORDER BY name"
             );
             $query->execute([$tenantId]);
-            return $query->fetchAll() ?: [];
-        } catch (Throwable $ignore) {
+            return $query->fetchAll(PDO::FETCH_ASSOC);
+        } catch (PDOException $error) {
+            if($strict)throw $error;
             return [];
         }
     }
 
+    /** Read-only knowledge route shared by NIVO and the visual flow engine. */
+    public static function approvedKnowledge(
+        PDO $pdo,int $tenantId,string $message,string $companyName,array $settings,
+        ?string $scope=null,string $previousTopic='',string $instructions='',bool $enabled=true,
+        bool $allowed=true,bool $english=false,bool $entityOnly=false
+    ): array {
+        $result=['reply'=>'','status'=>'no_match','query'=>$message,'sources'=>[],'consulted'=>0,'matches'=>0,
+            'topic'=>'','engine'=>'local','provider'=>'not_called'];
+        if(!$allowed)return array_replace($result,['status'=>'forbidden']);
+        if(!$enabled)return array_replace($result,['status'=>'disabled']);
+        $message=trim($message);
+        $norm=self::intentNorm($message);
+        $companyMentioned=self::norm($companyName)!==''&&str_contains($norm,self::norm($companyName));
+        $definition=(bool)preg_match('/\b(que es|quien es|que hace|para que sirve|what is|who is|about)\b/u',$norm);
+        $listing=(bool)preg_match('/\b(que|cuales|what|which)\b.{0,40}\b(productos|servicios|soluciones|products|services|solutions)\b.{0,48}\b(ofrece\w*|tienen|disponibles|offer\w*|available|provide\w*)\b/u',$norm);
+        $followUp=self::isGenericFollowUp($norm)||(bool)preg_match('/\b(features|capabilities|advantages|benefits|how does it work|tell me more)\b/u',$norm);
+        try{
+            $solutions=self::tenantSolutions($pdo,$tenantId,true);
+            $matches=[];
+            foreach($solutions as $solution){
+                foreach([$solution['name'],$solution['code']] as $alias){
+                    $alias=self::norm((string)$alias);
+                    if($alias!==''&&preg_match('/(?<![\p{L}\p{N}])'.preg_quote($alias,'/').'(?![\p{L}\p{N}])/u',$norm)){
+                        $matches[$solution['id']]=$solution;
+                    }
+                }
+            }
+            if($entityOnly&&!($definition||$listing||$followUp||$companyMentioned||$matches))return $result;
+            $selected=self::resolveKnowledgeSolution($solutions,(string)$scope);
+            if($scope!==null&&!$selected)return array_replace($result,['status'=>'unknown_scope']);
+            if($selected&&$matches&&!isset($matches[$selected['id']]))return array_replace($result,['status'=>'scope_conflict']);
+            $explicit=count($matches)===1?reset($matches):null;
+            $selected=$selected?:($explicit?:($followUp?self::resolveKnowledgeSolution($solutions,$previousTopic):null));
+            $topic=$selected['name']??'';
+            $result['topic']=$topic;
+            $bareEntity=$selected&&in_array($norm,[self::norm((string)$selected['name']),self::norm((string)$selected['code'])],true);
+            $overview=$bareEntity||($explicit&&($definition||preg_match('/\b(informacion|information|info|conocer|learn)\b/u',$norm))
+                &&!preg_match('/\b(precios?|planes?|costos?|pricing|rates?|features|funcionalidades|soporte|support|compatibilidad)\b/u',$norm));
+            $words=self::expandedWords($message);
+            $words=array_values(array_diff($words,['tiene','tener','what','which','does','with','tell','about','more','hace','sirve','hacen','ofrece','ofrecen']));
+            if($selected&&!$overview){
+                $generic=array_diff($words,self::expandedWords($topic.' '.$selected['code']));
+                if($generic)$words=array_values($generic);
+            }
+            $scopeId=$selected?(int)$selected['id']:null;
+            $scan=['consulted'=>0];
+            $ranked=$words?self::rankedKnowledge($pdo,$tenantId,implode(' ',$words),$words,3,$scopeId,$scan):[];
+            if(isset($scan['error']))return array_replace($result,['status'=>'retrieval_error']);
+            $result['consulted']=$scan['consulted'];
+            $minimum=match($settings['min_confidence']??'medium'){'high'=>7,'low'=>1,default=>min(4,max(1,count($words)))};
+            $hints=self::expandedWords($instructions);
+            $ranked=array_values(array_filter($ranked,static function(array $row)use($minimum,$words):bool{
+                if($row['_score']<$minimum)return false;
+                $text=self::norm($row['name'].' '.strip_tags((string)$row['content']));
+                foreach($words as $word){
+                    if(preg_match('/(?<![\p{L}\p{N}])'.preg_quote($word,'/').'(?![\p{L}\p{N}])/u',$text))return true;
+                }
+                return false;
+            }));
+            if(count($ranked)>1&&$hints){
+                usort($ranked,static function(array $a,array $b)use($hints):int{
+                    $bias=static fn(array $row):int=>min(3,count(array_intersect($hints,self::expandedWords((string)$row['name']))));
+                    return ($b['_score']*4+$bias($b))<=>($a['_score']*4+$bias($a));
+                });
+            }
+            $result['matches']=count($ranked);
+            if($ranked){
+                $best=$ranked[0];
+                $limit=max(260,min(1200,(int)($settings['max_response_length']??700)));
+                $reply=self::relevantExcerpt(strip_tags((string)$best['content']),$words,$limit);
+                if($reply!=='')return array_replace($result,[
+                    'reply'=>$reply,'status'=>'answered','source'=>'knowledge-entity:'.$best['name'],
+                    'sources'=>array_map(static fn(array $row):array=>['id'=>(int)$row['id'],'name'=>mb_substr((string)$row['name'],0,180),'type'=>'knowledge'], $ranked),
+                ]);
+            }
+            $describesProduct=$selected&&($overview||$followUp);
+            $description=trim((string)($selected['description']??''));
+            if($describesProduct&&$description!==''){
+                // For a follow-up, use the catalog only when it contains terms from the current request.
+                $detail=$overview||self::knowledgeScore(implode(' ',$words),'',$description,$words)>=1;
+                if($detail)return array_replace($result,['reply'=>mb_substr(strip_tags($description),0,1200),'status'=>'answered','matches'=>1,
+                    'source'=>'solution:'.$topic,'sources'=>[['id'=>(int)$selected['id'],'name'=>$topic,'type'=>'solution']]]);
+            }
+            if(!$selected&&(($companyMentioned&&$definition)||$listing)){
+                $names=array_column($solutions,'name');
+                if($listing&&!$names)return array_replace($result,['status'=>'unconfigured']);
+                $reply=$companyMentioned&&$definition
+                    ?($english?$companyName.' is the company that operates this assistant.':$companyName.' es la empresa que administra este asistente.')
+                    :'';
+                if($names)$reply.=($reply!==''?' ':'').($english?'Registered solutions: ':'Soluciones registradas: ').implode(', ',$names).'.';
+                $sources=array_map(static fn(array $solution):array=>[
+                    'id'=>(int)$solution['id'],'name'=>(string)$solution['name'],'type'=>'solution',
+                ],$solutions);
+                if($companyMentioned)array_unshift($sources,['id'=>$tenantId,'name'=>$companyName,'type'=>'company']);
+                return array_replace($result,['reply'=>$reply,'status'=>'answered','matches'=>count($sources),'source'=>'tenant:identity','sources'=>$sources]);
+            }
+            if(!$result['consulted'])$result['status']=$scopeId!==null?'scope_without_sources':($solutions?'catalog_without_match':'unconfigured');
+            return $result;
+        }catch(PDOException $error){
+            return array_replace($result,['status'=>'retrieval_error']);
+        }
+    }
+
+    private static function resolveKnowledgeSolution(array $solutions,string $name): ?array
+    {
+        $needle=self::norm($name);
+        if($needle==='')return null;
+        $names=[];
+        foreach($solutions as $solution){
+            if(self::norm((string)$solution['code'])===$needle)return $solution;
+            if(self::norm((string)$solution['name'])===$needle)$names[]=$solution;
+        }
+        return count($names)===1?$names[0]:null;
+    }
+
     private static function entityIntentReply(
-        PDO $pdo,
-        int $tenantId,
-        string $message,
-        string $companyName,
-        array $settings
+        PDO $pdo,int $tenantId,string $message,string $companyName,array $settings,bool $english=false
     ): ?array {
-        $norm = self::intentNorm($message);
-        $companyNorm = self::norm($companyName);
-        $asksDefinition = (bool) preg_match(
-            '/\b(que es|qué es|quien es|quién es|que hace|qué hace|para que sirve|para qué sirve|como funciona|cómo funciona|funciones|funcionalidades|servicios|soluciones|beneficios)\b/u',
-            $norm
-        );
-
-        $solutions = self::tenantSolutions($pdo, $tenantId);
-        $targetName = '';
-        $targetDescription = '';
-
-        foreach ($solutions as $solution) {
-            $solutionName = trim((string) ($solution['name'] ?? ''));
-            $solutionNorm = self::norm($solutionName);
-            if ($solutionNorm !== '' && str_contains($norm, $solutionNorm)) {
-                $targetName = $solutionName;
-                $targetDescription = trim((string) ($solution['description'] ?? ''));
-                break;
-            }
-        }
-
-        $companyMentioned = $companyNorm !== '' && str_contains($norm, $companyNorm);
-
-
-        if (!$asksDefinition && $targetName === '' && !$companyMentioned) {
-            return null;
-        }
-
-        $searchQuery = trim($targetName !== '' ? $targetName . ' ' . $message : $companyName . ' ' . $message);
-        $words = self::expandedWords($searchQuery);
-        $ranked = self::rankedKnowledge($pdo, $tenantId, $searchQuery, $words, 3);
-
-        if ($ranked) {
-            $limit = max(260, min(1200, (int) ($settings['max_response_length'] ?? 700)));
-            $best = $ranked[0];
-            $excerpt = self::relevantExcerpt((string) ($best['content'] ?? ''), $words, $limit);
-            if ($excerpt !== '') {
-                $label = (string) ($best['name'] ?? 'Conocimiento aprobado');
-                return [
-                    'reply' => $excerpt,
-                    'source' => 'knowledge-entity:' . $label,
-                    'confidence' => (int) ($best['_score'] ?? 0) >= 7 ? 'high' : 'medium',
-                    'sources' => [$label],
-                ];
-            }
-        }
-
-        if ($targetName !== '' && $targetDescription !== '') {
-            return [
-                'reply' => $targetDescription,
-                'source' => 'solution:' . $targetName,
-                'confidence' => 'high',
-                'sources' => ['Solución: ' . $targetName],
-            ];
-        }
-
-        if ($companyMentioned) {
-            $solutionNames = array_values(array_filter(array_map(
-                static fn(array $row): string => trim((string) ($row['name'] ?? '')),
-                $solutions
-            )));
-            $reply = $companyName . ' es la empresa propietaria de este asistente y de las soluciones configuradas en este tenant.';
-            if ($solutionNames) {
-                $reply .= ' Entre las soluciones registradas están ' . implode(', ', $solutionNames) . '.';
-            }
-            $reply .= ' Puedo explicarte sus servicios, soluciones y funciones usando únicamente el conocimiento aprobado de esta empresa.';
-
-            return [
-                'reply' => $reply,
-                'source' => 'tenant:identity',
-                'confidence' => 'high',
-                'sources' => [$companyName],
-            ];
-        }
-
-
-        return null;
+        $result=self::approvedKnowledge($pdo,$tenantId,$message,$companyName,$settings,english:$english,entityOnly:true);
+        if($result['status']!=='answered')return null;
+        return ['reply'=>$result['reply'],'source'=>$result['source'],'sources'=>array_column($result['sources'],'name'),'confidence'=>'high'];
     }
 
     private static function consecutiveUnknownCount(PDO $pdo, int $tenantId, int $conversationId): int
@@ -338,7 +380,7 @@ final class NivoEngine
         }
     }
 
-    public static function flowRequiresHuman(string $message,array $policy,array $settings,array $hours,?DateTimeImmutable $now=null): bool
+    public static function flowRequiresHuman(string $message,array $policy,array $settings,array $hours,?DateTimeImmutable $now=null,bool $checkVisitorRequest=true): bool
     {
         if(mb_strlen($message)>max(200,min(10000,(int)($policy['max_input_chars']??3000))))return true;
         if(!empty($policy['business_hours_only'])&&!self::inBusinessHours($hours,$now))return true;
@@ -347,8 +389,15 @@ final class NivoEngine
             $word=self::norm($entry);
             if($word!==''&&str_contains($normalized,$word))return true;
         }
+        return $checkVisitorRequest&&self::flowHumanRequested($message,$settings);
+    }
+
+    public static function flowHumanRequested(string $message,array $settings): bool
+    {
         $keywords=array_filter(array_map([self::class,'norm'],explode(',',(string)($settings['handoff_keywords']??'agente, asesor, persona, humano, representante'))));
-        return self::explicitHandoffRequested($message,$keywords);
+        return self::explicitHandoffRequested($message,$keywords)
+            ||preg_match('/^(?:human assistance|speak to an agent|talk to (?:a human|an agent))[.!]?$/i',trim($message))===1
+            ||preg_match('/\b(?:i (?:want|need) to|(?:could|can) i) (?:talk|speak) (?:to|with) (?:a human|an agent|an advisor)\b/i',$message)===1;
     }
 
     public static function evaluate(PDO $pdo,int $tenantId,int $conversationId,string $message,string $channelType,string $contactName,string $companyName): array
@@ -491,7 +540,7 @@ final class NivoEngine
             $rq=$pdo->prepare('SELECT name,keywords,response FROM nivo_rules WHERE tenant_id=? AND active=1 ORDER BY priority,id');$rq->execute([$tenantId]);
             foreach($rq->fetchAll() as $r){foreach(array_filter(array_map([self::class,'norm'],explode(',',(string)$r['keywords']))) as $kw){if($kw!==''&&mb_strpos($effectiveNorm,$kw)!==false)return self::finish($pdo,$tenantId,$conversationId,$policy,$result,(string)$r['response'],'rule:'.($r['name']??''),'high',false,$displayName,$english);}}
 
-            $entityReply = self::entityIntentReply($pdo, $tenantId, $effectiveNorm, $companyName, $settings);
+            $entityReply = self::entityIntentReply($pdo, $tenantId, $effectiveNorm, $companyName, $settings,$english);
             if ($entityReply !== null) {
                 $result['sources'] = $entityReply['sources'] ?? [];
                 return self::finish(

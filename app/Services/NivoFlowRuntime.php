@@ -28,7 +28,7 @@ final class NivoFlowRuntime
         $db=$this->db;
         $db->beginTransaction();
         try{
-            $record=$this->query("SELECT c.assigned_user_id,c.status AS conversation_status,ch.*,m.body AS input,b.enabled AS bot_enabled,b.channel_policy_json,b.handoff_rules_json,b.business_hours_json,t.timezone
+            $record=$this->query("SELECT c.assigned_user_id,c.team_id AS conversation_team,c.status AS conversation_status,ch.*,m.body AS input,b.enabled AS bot_enabled,b.knowledge_enabled,b.channel_policy_json,b.handoff_rules_json,b.business_hours_json,t.timezone,t.name AS tenant_name
                 FROM conversations c JOIN channels ch ON ch.tenant_id=c.tenant_id AND ch.id=c.channel_id
                 JOIN tenants t ON t.id=c.tenant_id
                 JOIN messages m ON m.tenant_id=c.tenant_id AND m.conversation_id=c.id AND m.id=? AND m.direction='in'
@@ -78,7 +78,9 @@ final class NivoFlowRuntime
             $hours=json_decode($record['business_hours_json']??'{}',true)?:[];
             $localNow=NivoFlowGraph::companyTime($now,$record['timezone']??'');
             $variables=json_decode($run['variables_json']??'{}',true,64,JSON_THROW_ON_ERROR);
-            $blocked=NivoEngine::flowRequiresHuman((string)$record['input'],$policy,$settings,$hours,$localNow);
+            $start=array_column($graph['nodes'],null,'id')['start'];
+            $english=preg_match('/\b(what|which|how|tell me|features|please)\b/i',(string)$record['input'])===1;
+            $blocked=NivoEngine::flowRequiresHuman((string)$record['input'],$policy,$settings,$hours,$localNow,empty($start['handoff']));
             $cap=max(0,min(10000,(int)($policy['max_auto_replies']??0)));
             if($cap>0&&!$blocked){
                 $sent=(int)$this->query("SELECT COUNT(*) FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='out' AND sender_type='bot'",[$tenant,$conversation])->fetchColumn();
@@ -86,8 +88,11 @@ final class NivoFlowRuntime
             }
             $turn=$blocked?['node'=>null,'variables'=>$variables,'state'=>'handoff','outputs'=>[],'trace'=>[]]:
                 NivoFlowGraph::turn($graph,$run['node_id']??null,$variables,
-                ['message'=>(string)$record['input'],'contact'=>$contact,'company'=>$company,'channel'=>$channel,'now'=>$localNow,'company_hours'=>$hours],
-                fn($query,$instructions,$solution)=>NivoConversationIntelligence::flowExcerpt($db,$tenant,$query,$instructions,$solution),
+                ['message'=>(string)$record['input'],'contact'=>$contact,'company'=>$company,'channel'=>$channel,'now'=>$localNow,'company_hours'=>$hours,'english'=>$english,
+                 'human_requested'=>NivoEngine::flowHumanRequested((string)$record['input'],$settings),
+                 'has_agent'=>fn()=>NivoFlowCatalog::hasAgent($db,$tenant,(int)$record['conversation_team'])],
+                fn($query,$instructions,$solution,$topic)=>NivoEngine::approvedKnowledge($db,$tenant,$query,(string)$record['tenant_name'],$settings,$solution,$topic,$instructions,
+                    !empty($record['knowledge_enabled']),true,$english),
                 fn($node,$variables,$resuming)=>$this->job($tenant,$conversation,(int)$record['id'],$message,$node,$variables,$resuming));
             $this->query('INSERT INTO nivo_flow_runs(tenant_id,conversation_id,flow_id,version,node_id,variables_json,state) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE node_id=VALUES(node_id),variables_json=VALUES(variables_json),state=VALUES(state)',[$tenant,$conversation,$flow,$number,$turn['node'],NivoFlowGraph::encode($turn['variables']),$turn['state']]);
             $this->recordTurn($tenant,$flow,$number,$conversation,$message,$day,$turn['state'],$turn['trace']);

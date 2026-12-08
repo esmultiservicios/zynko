@@ -87,20 +87,33 @@ $flowRow=static function(array $row=[])use($flowText,$flowPublished):void {
         </div>
         <template data-flow-row-template><table><tbody><?php $flowRow(); ?></tbody></table></template>
         <div id="nivo-flow-panel-editor" role="tabpanel" aria-labelledby="nivo-flow-tab-editor" data-flow-panel="editor" hidden>
+            <div class="nivo-flow-canvas-head">
+                <h3><i class="fa-solid fa-diagram-project" aria-hidden="true"></i> <?=$flowText('Editor de flujos','Flow editor')?></h3>
+                <div class="nivo-flow-canvas-head-actions">
+                    <button type="button" class="secondary-action" data-flow-expanded-action data-flow-action="save" hidden><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> <?=$flowText('Guardar borrador','Save draft')?></button>
+                    <button type="button" class="secondary-action" data-flow-expanded-action data-flow-action="simulate" hidden><i class="fa-solid fa-circle-play" aria-hidden="true"></i> <?=$flowText('Simular','Simulate')?></button>
+                    <button type="button" class="secondary-action" data-tone="blue" data-canvas-view="expand" aria-pressed="false"><i class="fa-solid fa-expand" aria-hidden="true"></i> <span><?=$flowText('Expandir editor','Expand editor')?></span></button>
+                </div>
+            </div>
             <div class="nivo-flow-tools" role="group" aria-label="<?=$flowText('Herramientas del lienzo','Canvas tools')?>">
                 <button type="button" class="primary nivo-flow-tool-mode" data-flow-select-mode aria-pressed="true"><i class="fa-solid fa-arrow-pointer" aria-hidden="true"></i> <?=$flowText('Seleccionar y mover','Select and move')?></button>
                 <div data-flow-tools></div>
             </div>
             <p data-flow-canvas-status role="status" hidden></p>
             <div class="nivo-flow-designer">
-                <aside class="nivo-flow-objects">
+                <aside class="nivo-flow-objects" id="nivo-flow-side-library">
                     <label class="field"><?=$flowText('Biblioteca de objetos','Block library')?> <input type="search" data-flow-palette placeholder="<?=$flowText('Buscar un bloque…','Find a block…')?>"></label>
                     <div data-flow-objects></div>
                 </aside>
-                <div class="nivo-flow-board-wrap" tabindex="0" aria-label="<?=$flowText('Lienzo de bloques','Block canvas')?>">
-                    <div class="nivo-flow-board"><canvas aria-hidden="true"></canvas><div data-flow-nodes></div></div>
+                <div class="nivo-flow-canvas-stage">
+                    <div class="nivo-flow-board-wrap" tabindex="0" aria-label="<?=$flowText('Lienzo de bloques','Block canvas')?>">
+                        <div class="nivo-flow-board"><canvas data-flow-links aria-hidden="true"></canvas><div data-flow-nodes></div></div>
+                    </div>
+                    <button type="button" class="secondary-action nivo-flow-minimap" aria-label="<?=$flowText('Minimapa del flujo. Use las flechas para navegar.','Flow minimap. Use the arrow keys to navigate.')?>">
+                        <canvas aria-hidden="true"></canvas>
+                    </button>
                 </div>
-                <aside class="nivo-flow-properties" aria-label="<?=$flowText('Propiedades','Properties')?>">
+                <aside class="nivo-flow-properties" id="nivo-flow-side-properties" aria-label="<?=$flowText('Propiedades','Properties')?>">
                     <h3><?=$flowText('Propiedades','Properties')?></h3>
                     <div data-flow-properties></div>
                 </aside>

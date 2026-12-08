@@ -86,23 +86,71 @@ main:has(#nivo-flow-builder:not([hidden])) :is([data-zynko-fold=nivo-explore],[d
 #nivo-flow-builder [data-flow-tools] button { min-height:36px; padding:6px 9px; width:auto; }
 
 #nivo-flow-builder [data-flow-canvas-status] { margin:0 0 6px; color:var(--muted); }
-#nivo-flow-builder .nivo-flow-designer { grid-template-columns:minmax(125px,16%) minmax(0,1fr) minmax(238px,24%); }
 .nivo-flow-objects { min-width:0; padding:10px; border:1px solid var(--line); border-radius:12px; background:var(--surface2); }
 .nivo-flow-objects input { width:100%; }
 .nivo-flow-objects [data-flow-objects] { display:grid; gap:5px; max-height:420px; overflow:auto; padding:3px; }
 .nivo-flow-objects [data-flow-objects] button { justify-content:flex-start; cursor:grab; white-space:normal; text-align:left; }
 #nivo-flow-builder .nivo-flow-board { overflow:hidden; }
 #nivo-flow-builder [data-flow-nodes] { inset:0 auto auto 0; transform-origin:0 0; }
+#nivo-flow-builder .nivo-flow-node{width:150px!important;max-width:none!important;box-sizing:border-box}
+#nivo-flow-builder .nivo-flow-node>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.22}
+.nivo-flow-canvas-head,.nivo-flow-canvas-head-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.nivo-flow-canvas-head{justify-content:space-between;margin-bottom:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+#nivo-flow-builder .nivo-flow-canvas-head-actions>button{width:auto!important;min-width:0;padding-inline:10px}
+.nivo-flow-canvas-head h3{margin:0;font-size:1rem}
+.nivo-flow-canvas-head h3 i{color:var(--nivo-icon-teal)}
+.nivo-flow-canvas-stage{position:relative;min-width:0;min-height:0;grid-area:stage}
+.nivo-flow-objects{grid-area:library}
+.nivo-flow-properties{grid-area:properties}
+#nivo-flow-builder .nivo-flow-board-wrap{touch-action:none;overscroll-behavior:contain}
+.nivo-flow-board{cursor:grab}
+.nivo-flow-board:active{cursor:grabbing}
+#nivo-flow-builder .nivo-flow-minimap{
+  position:absolute;inset:auto 11px 11px auto;z-index:2;width:clamp(100px,11vw,172px);
+  height:clamp(56px,7vw,98px);padding:4px;touch-action:none;cursor:crosshair;
+  background:var(--surface2)!important;border:1px solid var(--line);border-radius:9px;
+}
+.nivo-flow-minimap canvas{display:block;width:100%;height:100%}
+#nivo-flow-builder [data-flow-panel=editor].is-expanded:not([hidden]){
+  position:fixed;inset:0;z-index:1080;display:flex;flex-direction:column;
+  overflow:auto;overscroll-behavior:contain;background:var(--surface);padding:clamp(12px,2vw,28px)
+}
+#nivo-flow-builder.is-flow-portal{position:fixed;inset:0;z-index:1080;margin:0;padding:0;border:0;background:var(--surface)}
+#nivo-flow-builder.is-flow-portal > :not(.nivo-flow-workspace),
+#nivo-flow-builder.is-flow-portal .nivo-flow-workspace > :not([data-flow-panel=editor]){display:none!important}
+:is(html,body):has(#nivo-flow-builder [data-flow-panel=editor].is-expanded:not([hidden])){overflow:hidden}
+#nivo-flow-builder .nivo-flow-designer{
+  --flow-library:minmax(136px,16%);--flow-properties:minmax(220px,24%);
+  grid-template-areas:"library stage properties";grid-template-columns:var(--flow-library) minmax(0,1fr) var(--flow-properties)
+}
+#nivo-flow-builder .nivo-flow-designer.hide-library{grid-template-areas:"stage properties";grid-template-columns:minmax(0,1fr) var(--flow-properties)}
+#nivo-flow-builder .nivo-flow-designer.hide-properties{grid-template-areas:"library stage";grid-template-columns:var(--flow-library) minmax(0,1fr)}
+#nivo-flow-builder .nivo-flow-designer.hide-library.hide-properties{grid-template-areas:"stage";grid-template-columns:minmax(0,1fr)}
+.nivo-flow-designer.hide-library .nivo-flow-objects,.nivo-flow-designer.hide-properties .nivo-flow-properties{display:none}
+#nivo-flow-builder .is-expanded .nivo-flow-designer{flex:1;min-height:340px;grid-template-rows:minmax(0,1fr)}
+#nivo-flow-builder .is-expanded .nivo-flow-board-wrap{height:100%}
+#nivo-flow-builder .is-expanded :is(.nivo-flow-objects,.nivo-flow-properties){min-height:0;max-height:100%;overflow:auto}
 #nivo-flow-builder .nivo-flow-properties h3 { margin:0; font-size:1rem; }
 #nivo-flow-builder [data-flow-properties] button { width:auto; margin:0 0 8px; }
 @media(max-width:1050px) {
-  #nivo-flow-builder .nivo-flow-designer { grid-template-columns:minmax(0,1fr) minmax(200px,29%); }
-  .nivo-flow-objects { grid-column:1/-1; }
+  #nivo-flow-builder .nivo-flow-designer:not(.hide-library){grid-template-areas:"library library" "stage properties";grid-template-columns:minmax(0,1fr) minmax(200px,29%)}
+  #nivo-flow-builder .nivo-flow-designer.hide-properties:not(.hide-library){grid-template-areas:"library" "stage";grid-template-columns:minmax(0,1fr)}
+  #nivo-flow-builder .is-expanded .nivo-flow-designer:not(.hide-library){grid-template-rows:auto minmax(0,1fr)}
   .nivo-flow-objects [data-flow-objects] { display:flex; overflow:auto; }
   .nivo-flow-objects [data-flow-objects] button { flex:none; }
 }
 @media(max-width:630px) {
-  #nivo-flow-builder .nivo-flow-designer { grid-template-columns:minmax(0,1fr); }
+  #nivo-flow-builder .nivo-flow-designer:not(.hide-library){grid-template-areas:"library" "stage" "properties";grid-template-columns:minmax(0,1fr)}
+  #nivo-flow-builder .nivo-flow-designer.hide-library:not(.hide-properties){grid-template-areas:"stage" "properties";grid-template-columns:minmax(0,1fr)}
+  #nivo-flow-builder .nivo-flow-tools{display:grid;grid-template-columns:minmax(0,1fr);justify-items:start}
+  #nivo-flow-builder [data-flow-tools]{width:100%}
+  #nivo-flow-builder .nivo-flow-tools [data-flow-tools] .user-action-wrap{width:auto!important;min-width:0!important;flex:0 0 auto!important}
+  #nivo-flow-builder [data-flow-tools] .user-action-toggle{min-width:0;width:auto}
+  #nivo-flow-builder .nivo-flow-canvas-head-actions{width:100%;flex-wrap:nowrap}
+  #nivo-flow-builder .nivo-flow-canvas-head-actions>button{font-size:.77rem;padding-inline:7px;min-height:38px;white-space:normal}
+  #nivo-flow-builder .nivo-flow-objects .field{margin-bottom:5px;gap:4px}
+  #nivo-flow-builder .is-expanded .nivo-flow-designer{flex:none;min-height:0;grid-template-rows:none!important;grid-auto-rows:auto}
+  #nivo-flow-builder .is-expanded .nivo-flow-board-wrap{height:clamp(250px,100dvh - 450px,430px)}
   #nivo-flow-builder .nivo-flow-objects { grid-column:auto; }
 }
 
@@ -112,6 +160,12 @@ main:has(#nivo-flow-builder:not([hidden])) :is([data-zynko-fold=nivo-explore],[d
 .nivo-flow-anchor { position:absolute; top:0; left:0; width:1px; height:1px; pointer-events:none; }
 body.nivo-flow-entry:not(.zynko-section-ready) main #nivo-flow-builder { display:block!important; }
 body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!important; }
+:is(#nivo-flow-builder,.nivo-simulator-dialog) {
+  --nivo-button-teal:#086559;
+  --nivo-button-blue:#23558b;
+  --nivo-button-purple:#584093;
+  --nivo-button-close:#344552;
+}
 #nivo-flow-builder {
   --nivo-work-height:clamp(350px,54vh,620px);
   --nivo-icon-teal:#08796b;
@@ -121,9 +175,6 @@ body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!imp
   --nivo-icon-amber:#92520a;
   --nivo-icon-slate:#526985;
   --nivo-icon-red:#b3223b;
-  --nivo-button-teal:#086559;
-  --nivo-button-blue:#23558b;
-  --nivo-button-purple:#584093;
   --nivo-button-amber:#83480f;
   --nivo-button-slate:#364d65;
   --nivo-button-red:#a52239;
@@ -169,8 +220,8 @@ body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!imp
 }
 #nivo-flow-builder .nivo-flow-node i { color:var(--nivo-ink)!important; }
 #nivo-flow-builder .nivo-flow-tool-mode i { color:#afffdf!important; }
-#nivo-flow-builder .nivo-flow-zoom-tools { display:flex; width:max-content; margin-inline-start:auto; border-radius:9px; overflow:hidden; border:1px solid var(--line); }
-#nivo-flow-builder .nivo-flow-zoom-tools button { margin:0; border:0; border-radius:0; min-width:36px; }
+#nivo-flow-builder .nivo-flow-zoom-tools { position:absolute;inset:auto auto 11px 11px;z-index:2;display:flex;width:max-content;border-radius:9px;overflow:hidden;border:1px solid var(--line); }
+#nivo-flow-builder .nivo-flow-zoom-tools button { margin:0; border:0; border-radius:0; min-width:34px;min-height:32px;width:auto;padding:4px 8px; }
 #nivo-flow-builder .nivo-flow-zoom-tools button[data-canvas-action=zoomReset] { background:#23558b!important; min-width:62px; }
 #nivo-flow-builder [data-flow-zoom] { color:#dbeafe; font-weight:750; font-variant-numeric:tabular-nums; }
 .nivo-flow-tool-menu [data-tone=blue] { --nivo-menu-ink:#2271ac; }
@@ -210,6 +261,9 @@ body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!imp
 .nivo-flow-pagination button { width:auto!important; }
 .nivo-flow-pagination i { color:#bbd9ff!important; }
 #nivo-flow-builder :is(.nivo-flow-properties,.nivo-flow-objects) { height:var(--nivo-work-height); min-height:0; overflow:auto; align-content:start; }
+#nivo-flow-builder .is-expanded :is(.nivo-flow-properties,.nivo-flow-objects){height:100%}
+@media(max-width:1050px){#nivo-flow-builder .is-expanded .nivo-flow-objects{height:auto}}
+@media(max-width:630px){#nivo-flow-builder .is-expanded .nivo-flow-properties{height:auto;max-height:56dvh}}
 .nivo-flow-type-heading { display:flex; align-items:center; gap:7px; margin-bottom:6px; }
 #nivo-flow-builder .nivo-flow-type-heading i { color:var(--nivo-ink)!important; }
 #nivo-flow-builder .nivo-flow-connection {
@@ -260,51 +314,140 @@ body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!imp
   #nivo-flow-builder .nivo-flow-option-actions .nivo-flow-icon-button { min-width:36px!important; width:36px!important; }
 }
 .zynko-dialog-overlay:has(>.nivo-simulator-dialog){grid-template-columns:minmax(0,1fr)}
-.zynko-dialog.zynko-workspace.nivo-simulator-dialog {
-  width:min(920px,calc(100dvw - 40px))!important;min-width:0;
-  height:min(690px,calc(100dvh - 40px));max-height:calc(100dvh - 32px);
-  display:flex;flex-direction:column;overflow:hidden;transition-property:transform,opacity!important;
+.zynko-dialog.zynko-workspace.nivo-simulator-dialog{
+  --sim-panel:#fbfcfd;--sim-ink:#101d2c;--sim-secondary:#425466;--sim-edge:#dce6ec;
+  --sim-mint:#e4f8f2;--sim-chat:#f0f9f8;--sim-header:#eef6f6;--sim-active:#e1f6ee;
+  --sim-presence:var(--nivo-button-teal);--sim-action:var(--accent,#0fa58d);--sim-icon:#087a64;--sim-line:#bacdd5;
+  width:min(1200px,calc(100dvw - 40px))!important;min-width:0;
+  height:min(840px,calc(100dvh - 40px));max-height:calc(100dvh - 40px);
+  position:relative;display:flex;flex-direction:column;overflow:hidden;transition-property:transform,opacity!important;
+  color:var(--sim-ink);background:#f3f7fa;
 }
-.nivo-simulator-dialog :is(.zynko-workspace-head,.zynko-dialog-actions){flex:none}
-.zynko-dialog.zynko-workspace.nivo-simulator-dialog .zynko-dialog-content{
-  flex:1 1 auto;min-height:0;overflow:auto
+.theme-dark .zynko-dialog.zynko-workspace.nivo-simulator-dialog{
+  --sim-panel:#142635;--sim-ink:#eef6fb;--sim-secondary:#b9cbd7;--sim-edge:#354c5c;
+  --sim-mint:#173c3d;--sim-chat:#142c38;--sim-header:#193340;--sim-active:#20463c;
+  --sim-presence:#6bdcc2;--sim-icon:#6bdcc2;--sim-line:#477477;background:#10202e;
 }
-.nivo-sim-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);height:100%;min-height:0;gap:var(--zynko-field-space,16px)}
-.nivo-sim-tools{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:8px}
-.nivo-sim-channel{display:grid;gap:8px;width:min(100%,250px);font-weight:650}
-.nivo-sim-channel select,.nivo-sim-compose input,.nivo-sim-options select{
-  min-width:0;min-height:42px;padding:8px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--text)
+.nivo-simulator-dialog .zynko-workspace-head{flex:none;background:transparent!important;border:0!important;padding:22px 26px!important}
+.nivo-simulator-dialog .zynko-workspace-head .modal-title-with-icon{grid-template-columns:clamp(42px,5vw,62px) minmax(0,1fr)!important;gap:clamp(12px,1.25vw,18px)!important}
+.nivo-simulator-dialog .zynko-workspace-head .modal-title-copy>b{font-size:clamp(1.4rem,2.3vw,2.15rem);letter-spacing:-.032em;line-height:1.15}
+.nivo-simulator-dialog .zynko-workspace-head .modal-title-copy>small{font-size:clamp(.82rem,1.25vw,1.03rem);color:var(--sim-secondary)}
+.nivo-simulator-dialog .zynko-workspace-head .modal-title-icon{width:clamp(42px,5vw,62px);height:clamp(42px,5vw,62px);border-radius:18px;background:var(--sim-mint)!important;color:var(--sim-icon)!important}
+.nivo-simulator-dialog .zynko-workspace-head .modal-title-icon i{color:var(--sim-icon)!important}
+.nivo-simulator-dialog .zynko-workspace-close{background:var(--nivo-button-close)!important;color:#fff!important}
+.nivo-simulator-dialog .zynko-workspace-close i{color:#b8e2ed!important}
+.nivo-simulator-dialog .zynko-dialog-actions:empty{display:none!important}
+.zynko-dialog.zynko-workspace.nivo-simulator-dialog .zynko-dialog-content{position:static;flex:1 1 auto;min-height:0;overflow:auto;padding:0 26px 24px!important}
+.nivo-sim-layout{
+  display:grid;grid-template:"chat config" auto "chat debug" minmax(0,1fr) / minmax(0,45fr) minmax(0,55fr);
+  height:100%;min-height:0;gap:12px clamp(16px,2.5vw,32px)
 }
-.nivo-sim-chat,.nivo-sim-debug{min-width:0;min-height:0;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
-.nivo-sim-chat{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
-.nivo-sim-chat-head,.nivo-sim-compose{display:flex;align-items:center;gap:8px;padding:12px 16px}
-.nivo-sim-chat-head{border-bottom:1px solid var(--line)}
-.nivo-sim-compose{border-top:1px solid var(--line)}
-.nivo-sim-compose input{flex:1 1 auto;width:0}
-.nivo-sim-log{min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:16px;background:color-mix(in srgb,var(--surface) 88%,#0e8a82)}
-.nivo-sim-bubble{display:flex;gap:8px;max-width:min(100%,390px);align-items:flex-start}
-.nivo-sim-bubble[data-author=visitor]{align-self:flex-end}
-.nivo-sim-bubble img{width:36px;height:36px;border-radius:50%;object-fit:contain;background:var(--surface)}
-.nivo-sim-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
-.nivo-sim-bubble[data-author=visitor] .nivo-sim-card{background:color-mix(in srgb,var(--surface) 82%,#0e8a82)}
-.nivo-sim-card p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
-.nivo-sim-card time{display:block;text-align:end;font-size:.75rem;color:var(--muted)}
-.nivo-sim-options{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
-.nivo-sim-options button,.nivo-sim-tools button{background:#153445!important;color:#fff!important;width:auto}
-.nivo-sim-compose .primary{background:#08796c!important;color:#fff!important}
-.nivo-sim-chat-head i,.nivo-sim-options i{color:#41cbbb}
-.nivo-sim-tools button i{color:#80c1f8}
-.nivo-sim-debug{overflow:auto;overscroll-behavior:contain;padding:16px}
-.nivo-sim-debug h3{margin:0 0 12px}
-.nivo-sim-debug dl,.nivo-sim-debug dd{margin:0}
-.nivo-sim-debug dl{display:grid;gap:12px}
-.nivo-sim-debug dt{font-weight:700}
-.nivo-sim-debug dd{white-space:pre-wrap;overflow-wrap:anywhere}
-.nivo-sim-error{color:var(--danger,#b42330);margin:12px 0 0}
-@media(max-width:660px){
-  .nivo-sim-layout{height:auto;display:flex;flex-direction:column}
-  .nivo-sim-chat{height:clamp(290px,45dvh,420px)}
-  .nivo-sim-debug{max-height:230px}
-  .nivo-sim-channel{flex:1 1 125px}
-  .nivo-sim-compose,.nivo-sim-log{padding:10px}
+.nivo-sim-side{display:contents}
+.nivo-sim-config,.nivo-sim-chat,.nivo-sim-debug{
+  min-width:0;min-height:0;border:1px solid var(--sim-edge);border-radius:18px;background:var(--sim-panel);
+  box-shadow:0 6px 16px #12314a0a
+}
+.nivo-sim-config{grid-area:config;padding:10px}
+.nivo-sim-debug{grid-area:debug;display:flex;flex-direction:column;padding:10px;overflow:hidden}
+.nivo-sim-panel-head{display:flex;align-items:center;gap:clamp(10px,1.7vw,22px);padding:12px 16px;border-radius:13px;background:var(--sim-mint);flex:none}
+.nivo-sim-panel-head h3{margin:0;color:var(--sim-ink);font-size:clamp(1rem,1.6vw,1.24rem);letter-spacing:-.02em}
+.nivo-sim-panel-head i{font-size:1.2rem;color:var(--sim-icon)}
+.nivo-sim-setup{padding:14px 6px 4px;display:grid;gap:14px}
+.nivo-sim-field{display:block;color:var(--sim-ink);font-weight:700;font-size:.96rem;min-width:0}
+.nivo-sim-required{color:#b92d42}
+.nivo-sim-field :is(textarea,select,.select2-container){display:block;margin-top:6px;width:100%!important}
+.nivo-sim-field textarea,.nivo-sim-field select,.nivo-sim-compose input,.nivo-sim-options select{
+  min-width:0;min-height:42px;padding:9px 12px;border:1px solid var(--sim-edge);border-radius:11px;
+  background:var(--sim-panel);color:var(--sim-ink);font:inherit;font-weight:500;box-sizing:border-box
+}
+.nivo-sim-field textarea{height:62px;resize:none}
+.nivo-sim-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:6px}
+.nivo-sim-actions button{font-size:clamp(.75rem,1.2vw,.98rem);font-weight:700;padding-inline:clamp(6px,1.3vw,17px)}
+.nivo-sim-chat{grid-area:chat;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;overflow:hidden;background:var(--sim-chat)}
+.nivo-sim-chat-head{display:flex;align-items:center;gap:13px;padding:15px clamp(12px,1.65vw,22px);background:var(--sim-header);border-bottom:1px solid var(--sim-edge)}
+.nivo-sim-chat-head strong,.nivo-sim-chat-head small{display:block;color:var(--sim-ink)}
+.nivo-sim-chat-head strong{font-size:clamp(.96rem,1.4vw,1.12rem)}
+.nivo-sim-chat-head small{font-size:clamp(.72rem,1.1vw,.87rem)}
+.nivo-sim-chat-head small b{color:var(--sim-presence)}
+.nivo-sim-brand{flex:none;width:clamp(39px,4.2vw,56px);aspect-ratio:1;object-fit:contain;border-radius:50%}
+.nivo-sim-chat-tools{display:flex;align-items:center;gap:5px;margin-left:auto}
+.nivo-sim-log{min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:clamp(13px,2vw,26px);scrollbar-gutter:stable}
+.nivo-sim-empty{margin:auto!important;text-align:center;color:var(--sim-secondary)!important}
+.nivo-sim-bubble{display:flex;flex:none;gap:clamp(8px,1.1vw,16px);max-width:100%;align-items:flex-start}
+.nivo-sim-bubble[data-author=visitor]{align-self:flex-end;max-width:80%}
+.nivo-sim-bubble[data-author=nivo] .nivo-sim-card{flex:1}
+.nivo-sim-bubble img{width:clamp(43px,5vw,72px);height:clamp(43px,5vw,72px);flex:none;object-fit:contain;border-radius:50%}
+.nivo-sim-card{background:var(--sim-panel);border:1px solid var(--sim-edge);border-radius:21px;padding:13px 16px;min-width:0;box-shadow:0 4px 11px #12314a09}
+.nivo-sim-bubble[data-author=visitor] .nivo-sim-card{background:var(--sim-active);border-end-end-radius:6px}
+.nivo-sim-card p{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--sim-ink);line-height:1.42;font-size:clamp(.87rem,1.35vw,1.1rem)}
+.nivo-sim-card .nivo-sim-greeting{font-weight:750}
+.nivo-sim-card time,.nivo-sim-progress time{font-size:.77rem;color:var(--sim-secondary);white-space:nowrap}
+.nivo-sim-card time{display:block;text-align:end}
+.nivo-sim-options{display:grid;gap:8px;margin-top:12px}
+.nivo-sim-options button{justify-content:flex-start;text-align:left}
+.nivo-sim-options button i:last-child{margin-left:auto}
+.nivo-sim-compose{display:flex;align-items:center;gap:8px;padding:12px clamp(10px,1.3vw,18px)}
+.nivo-sim-compose-field{position:relative;flex:1 1 auto;min-width:0}
+.nivo-sim-compose input{width:100%;border-radius:22px;padding-right:38px}
+.nivo-sim-compose-field>button{position:absolute;right:4px;top:50%;transform:translateY(-50%)}
+.nivo-sim-emojis{position:absolute;bottom:calc(100% + 6px);right:0;display:flex;gap:5px;padding:6px;background:var(--sim-panel);border:1px solid var(--sim-edge);border-radius:12px}
+.nivo-sim-emojis[hidden]{display:none}
+.nivo-sim-powered{display:flex;justify-content:center;align-items:center;gap:4px;padding:4px 8px 16px;color:var(--sim-secondary);font-size:.84rem}
+.nivo-sim-powered i{color:var(--sim-icon);margin-right:3px}
+.nivo-sim-layout button{
+  --sim-btn:#e4f1f3;--sim-btn-hover:#cce6e8;--sim-label:#152b3a;--sim-glyph:#126e68;
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;width:auto;min-height:36px;
+  background:var(--sim-btn)!important;color:var(--sim-label)!important;border:1px solid transparent!important;
+  box-shadow:none!important;border-radius:11px;white-space:normal
+}
+.nivo-sim-layout button:hover:not(:disabled){background:var(--sim-btn-hover)!important;color:var(--sim-label)!important}
+.nivo-sim-layout button i{color:var(--sim-glyph)!important}
+.nivo-sim-layout button:disabled{opacity:.62}
+.nivo-sim-layout button:focus-visible,.nivo-sim-layout :is(input,textarea,select):focus-visible{outline:2px solid var(--sim-icon);outline-offset:2px}
+.nivo-sim-layout :is(.primary,.nivo-sim-execute),.nivo-sim-actions button:first-child,.nivo-sim-actions .nivo-sim-close,.nivo-sim-options button{
+  --sim-btn-hover:color-mix(in srgb,var(--sim-btn),#142733 16%);--sim-label:#fff
+}
+.nivo-sim-layout .primary{--sim-btn:var(--sim-action);--sim-glyph:#103a35}
+.nivo-sim-layout .nivo-sim-execute{--sim-btn:var(--nivo-button-purple);--sim-glyph:#e2ceff}
+.nivo-sim-actions button:first-child{--sim-btn:var(--nivo-button-blue);--sim-glyph:#c5e2ff}
+.nivo-sim-actions .nivo-sim-close{--sim-btn:var(--nivo-button-close);--sim-glyph:#d0e1ed}
+.nivo-sim-options button{--sim-btn:var(--nivo-button-teal);--sim-glyph:#a7ffe9;justify-content:flex-start;padding:8px 12px;font-weight:700;font-size:clamp(.85rem,1.2vw,1.03rem)}
+.nivo-sim-options[data-level=followup] button{--sim-btn:var(--nivo-button-blue);--sim-glyph:#bbd9ff}
+.nivo-sim-chat-tools button,.nivo-sim-compose button{width:36px;height:36px;min-width:36px;padding:0;border-radius:50%}
+.nivo-sim-chat-tools button,.nivo-sim-compose-field>button{width:31px;height:31px;min-width:31px;min-height:31px}
+.nivo-sim-compose .primary{width:42px;height:42px}
+.nivo-sim-debug-body{overflow:auto;min-height:0;overscroll-behavior:contain;padding:12px 6px 2px}
+.nivo-sim-progress{list-style:none;margin:0;padding:0 0 8px 12px}
+.nivo-sim-progress li{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;padding:7px 8px;border-radius:12px}
+.nivo-sim-progress li:not(:last-child)::before{content:'';position:absolute;width:2px;left:20px;top:24px;bottom:-11px;background:var(--sim-line)}
+.nivo-sim-progress li[data-tone=current]{background:var(--sim-active)}
+.nivo-sim-progress li i{position:relative;width:26px;height:26px;display:grid;place-items:center;border-radius:50%;background:var(--sim-action);color:#103a35;font-size:.68rem}
+.nivo-sim-progress li[data-tone=next] i{background:var(--sim-edge);color:#536b7a}
+.nivo-sim-progress strong,.nivo-sim-progress small{display:block}
+.nivo-sim-progress strong{color:var(--sim-ink);font-size:.88rem}
+.nivo-sim-progress small,.nivo-sim-inspection dd{color:var(--sim-secondary);font-size:.81rem}
+.nivo-sim-inspection{border-top:1px solid var(--sim-edge);padding:10px 8px 0}
+.nivo-sim-inspection dl{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;margin:0}
+.nivo-sim-inspection dt{font-weight:700;font-size:.81rem}
+.nivo-sim-inspection dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.nivo-sim-knowledge{margin:12px 8px 0;padding-top:10px;border-top:1px solid var(--sim-edge);font-size:.81rem;color:var(--sim-secondary)}
+.nivo-sim-knowledge h4{margin:0 0 8px;color:var(--sim-ink)}
+.nivo-sim-knowledge details+details{margin-top:8px}
+.nivo-sim-knowledge summary{cursor:pointer;font-weight:700;color:var(--sim-ink)}
+.nivo-sim-knowledge dl{display:grid;grid-template-columns:minmax(90px,.75fr) minmax(0,2fr);gap:6px 10px;margin:8px 0 0}
+.nivo-sim-knowledge dd{margin:0;overflow-wrap:anywhere}
+.nivo-sim-error{color:var(--danger,#b42330)!important;margin:12px 8px 0!important}
+.nivo-sim-layout.is-chat-expanded{grid-template:"chat" minmax(0,1fr) / minmax(0,1fr)}
+.nivo-sim-layout.is-chat-expanded .nivo-sim-side{display:none}
+@media(max-width:680px){
+  .zynko-dialog.zynko-workspace.nivo-simulator-dialog .zynko-dialog-content{padding:0 12px 12px!important;margin-bottom:58px;overflow:hidden}
+  .nivo-simulator-dialog .zynko-workspace-head{padding:12px!important}
+  .nivo-sim-layout{display:grid;grid-template:"side" minmax(0,37fr) "chat" minmax(0,63fr) / minmax(0,1fr)}
+  .nivo-sim-side{grid-area:side;display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto;overscroll-behavior:contain}
+  .nivo-sim-config{flex:none}
+  .nivo-sim-debug{min-height:235px;max-height:330px}
+  .nivo-sim-chat-head,.nivo-sim-compose{padding-block:8px}
+  .nivo-sim-powered{padding-bottom:8px}
+  .nivo-sim-actions{position:absolute;left:0;right:0;bottom:0;margin:0;padding:10px 12px;background:var(--sim-panel);border-top:1px solid var(--sim-edge);z-index:1}
+  .nivo-sim-layout.is-chat-expanded{grid-template:"chat" minmax(0,1fr) / minmax(0,1fr)}
 }

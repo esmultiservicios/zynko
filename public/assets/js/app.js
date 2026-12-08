@@ -514,7 +514,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    if(access){access.value='';access.placeholder=stored?'••••••••••••••••••••':zynkoUiLang('Se guardará cifrado','Stored encrypted');}
    if(help)help.textContent=stored?zynkoUiLang('Token guardado y cifrado. Déjalo vacío para conservarlo o ingresa uno nuevo para reemplazarlo.','Token saved and encrypted. Leave blank to keep it or enter a new one to replace it.'):zynkoUiLang('Ingresa el token de acceso del proveedor. Se guardará cifrado.','Enter the provider access token. It will be stored encrypted.');
    const wh=$('#providerWebhookPreview'),copy=$('#copyProviderWebhook');
-   if(wh)wh.value=config?.uuid?location.origin+location.pathname.replace(/\/[^/]*$/,'/')+'provider-webhook.php?channel='+encodeURIComponent(config.uuid):zynkoUiLang('Se generará al guardar el canal','Generated when the channel is saved');
+   if(wh)wh.value=config?.uuid?location.origin+location.pathname.replace(/\/[^/]*$/,'/')+'provider-webhook.php'+(config.app_webhook?'':'?channel='+encodeURIComponent(config.uuid)):zynkoUiLang('Se generará al guardar el canal','Generated when the channel is saved');
    if(copy)copy.disabled=!config?.uuid;
    if(window.jQuery&&jQuery.fn.select2)jQuery(channelForm).find('select').trigger('change.select2');pm?.dispatchEvent(new Event('change',{bubbles:true}));
    if(wizardMode){wizardMode.value=pm.value;if(window.jQuery)jQuery(wizardMode).trigger('change.select2');}
@@ -1871,6 +1871,10 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
       const actions=[...form.children].find(el=>el.classList?.contains('modal-actions'));
       if(actions){
         form.classList.add('zynko-modal-form');
+        if(form.querySelector(':scope > .zynko-modal-scroll-body')){
+          card.dataset.zynkoModalNormalized='1';
+          return;
+        }
         const body=document.createElement('div');
         body.className='zynko-modal-scroll-body';
         [...form.children].filter(el=>el!==actions).forEach(el=>body.appendChild(el));
@@ -2113,7 +2117,7 @@ document.addEventListener('keydown',e=>{
 
 document.addEventListener('DOMContentLoaded',()=>{document.getElementById('runServiceMonitor')?.addEventListener('click',async e=>{const b=e.currentTarget,old=b.innerHTML;b.disabled=true;b.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Revisando…';try{const fd=new FormData();fd.append('action','service_monitor_run');const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd});const j=await r.json();showNotify(j.ok?'success':'error',j.ok?'Monitoreo completado':'Error',j.message);if(j.ok)setTimeout(()=>location.reload(),550)}catch(x){showNotify('error','Error',x.message)}finally{b.disabled=false;b.innerHTML=old}})});
 
-// Embedded Signup v4: controlled platform-owner pilot. No channel persistence.
+// Embedded Signup v4: existing diagnostics and authorized channel activation.
 (()=>{
  let flow=null, sdkReady=false, loading=false, loadTimer;
  const tr=zynkoUiLang;
@@ -2124,14 +2128,51 @@ document.addEventListener('DOMContentLoaded',()=>{document.getElementById('runSe
  const failLoad=(msg)=>{clearTimeout(loadTimer);loading=false;sdkReady=false;notify('error',msg);};
  const initialize=()=>{if(sdkReady)return;try{if(typeof window.FB?.init!=='function'||typeof window.FB?.login!=='function')throw new Error('SDK initialization incomplete');window.FB.init({appId:document.getElementById('metaSignupPilot')?.dataset.appId||'1466181682143463',version:'v27.0',autoLogAppEvents:true,xfbml:true});sdkReady=true;loading=false;clearTimeout(loadTimer);status(tr('Autorización de Meta disponible.','Meta authorization available.'),'success');}catch(err){failLoad(diagnostic(err));}};
  const load=()=>{if(sdkReady||loading)return;if(window.FB?.init){initialize();return;}loading=true;window.fbAsyncInit=initialize;let script=document.getElementById('zynko-meta-sdk');if(script)script.remove();script=document.createElement('script');script.id='zynko-meta-sdk';script.src='https://connect.facebook.net/en_US/sdk.js';script.async=true;script.defer=true;script.crossOrigin='anonymous';script.onload=()=>{if(!sdkReady&&window.FB?.init)initialize();};script.onerror=()=>failLoad(tr('No se pudo cargar el SDK de Meta. Revise la conexión y los bloqueadores del navegador.','Could not load the Meta SDK. Check your connection and browser blockers.'));loadTimer=setTimeout(()=>{if(!sdkReady)failLoad(tr('El SDK de Meta no respondió. Intente nuevamente.','The Meta SDK did not respond. Try again.'));},20000);document.head.appendChild(script);};
- const api=async(action,data,f)=>{const fd=new FormData();fd.set('action',action);fd.set('csrf',f.csrf);fd.set('production',f.production?'1':'0');fd.set('mode',f.mode);for(const [k,v] of Object.entries(data))fd.set(k,v);const r=await fetch('?page=channels',{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},credentials:'same-origin',body:fd});let j;try{j=await r.json();}catch(_){throw new Error(tr('El servidor no devolvió una respuesta válida. Recargue e inicie sesión nuevamente si es necesario.','Invalid server response. Reload and sign in again if necessary.'));}if(!r.ok||!j.ok)throw new Error(j.message||tr('Meta no autorizó la operación.','Meta did not authorize the operation.'));return j.data;};
+ const api=async(action,data,f)=>{const fd=new FormData();fd.set('action',action);fd.set('csrf',f.csrf);fd.set('production',f.production?'1':'0');fd.set('mode',f.mode);if(f.intent)fd.set('intent',f.intent);for(const [k,v] of Object.entries(data))fd.set(k,v);const r=await fetch('?page=channels',{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},credentials:'same-origin',body:fd});let j;try{j=await r.json();}catch(_){throw new Error(tr('El servidor no devolvió una respuesta válida. Recargue e inicie sesión nuevamente si es necesario.','Invalid server response. Reload and sign in again if necessary.'));}if(!r.ok||!j.ok)throw new Error(j.message||tr('Meta no autorizó la operación.','Meta did not authorize the operation.'));return j.data;};
  const end=(f,kind,msg)=>{if(flow!==f)return;clearTimeout(f.timer);flow=null;notify(kind,msg);};
- const complete=async(f)=>{if(flow!==f||!f.exchanged||!f.assets||f.verifying)return;f.verifying=true;try{const a=await api('meta_signup_verify',f.assets,f);if(f.production&&a.channel_id)window.dispatchEvent(new CustomEvent('zynko:meta-signup-verified',{detail:{channelId:a.channel_id}}));end(f,'success',tr('Autorización verificada: ','Authorization verified: ')+a.display_phone_number+' · WABA '+a.waba_id+' · Phone Number ID '+a.phone_number_id+' · '+(a.channel_id?tr('Canal creado; valide la conexión.','Channel created; validate connection.'):tr('Canal actual intacto.','Existing channel unchanged.')));}catch(e){end(f,'error',e.message);}};
+ const complete=async(f)=>{
+   if(flow!==f||!f.exchanged||!f.assets||f.verifying)return;
+   f.verifying=true;
+   clearTimeout(f.timer);
+   try{
+     const a=await api('meta_signup_verify',f.assets,f);
+     if(a.connected){
+       flow=null;
+       const message=tr('Meta verificó el 6844 y la suscripción al webhook. Envía un mensaje desde otro teléfono y responde desde Bandeja para confirmar la entrega en ambos sentidos.','Meta verified the number ending in 6844 and the webhook subscription. Send a message from another phone and reply from Inbox to verify delivery both ways.');
+       status(message,'success');
+       await Swal.fire({title:tr('WhatsApp Business · 6844','WhatsApp Business · 6844'),text:message,icon:'success',confirmButtonText:tr('Ver canales','View channels')});
+       location.reload();
+       return;
+     }
+     if(f.production&&a.channel_id)window.dispatchEvent(new CustomEvent('zynko:meta-signup-verified',{detail:{channelId:a.channel_id}}));
+     end(f,'success',tr('Autorización verificada: ','Authorization verified: ')+a.display_phone_number+' · WABA '+a.waba_id+' · Phone Number ID '+a.phone_number_id+' · '+(a.channel_id?tr('Canal creado; valide la conexión.','Channel created; validate connection.'):tr('Canal actual intacto.','Existing channel unchanged.')));
+   }catch(e){end(f,'error',e.message);}
+ };
  window.addEventListener('message',e=>{if(!flow||!['https://www.facebook.com','https://web.facebook.com'].includes(e.origin))return;let d;try{d=typeof e.data==='string'?JSON.parse(e.data):e.data;}catch(_){return;}if(d?.type!=='WA_EMBEDDED_SIGNUP')return;const f=flow;if(['FINISH','FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING'].includes(d.event)){if(f.mode==='coexistence'&&d.event!=='FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING'){end(f,'warning',tr('Meta no confirmó Coexistence. No se activó ningún canal.','Meta did not confirm Coexistence. No channel was activated.'));return;}f.assets={waba_id:String(d.data?.waba_id||''),phone_number_id:String(d.data?.phone_number_id||''),signup_event:d.event};complete(f);}else if(d.event==='CANCEL'){end(f,'warning',tr('Autorización cancelada en Meta.','Authorization canceled in Meta.'));}else if(d.event==='ERROR'){const id=String(d.data?.error_id||'');end(f,'error',tr('Meta informó un error durante la autorización.','Meta reported an authorization error.')+(/^[a-zA-Z0-9_-]{1,80}$/.test(id)?' ID: '+id:''));}});
- document.addEventListener('click',async e=>{const b=e.target.closest('[data-meta-pilot]');if(!b||b.disabled)return;e.preventDefault();if(!sdkReady){load();notify('info',tr('Meta está cargando. Pulse de nuevo cuando esté disponible.','Meta is loading. Click again when ready.'));return;}if(flow){notify('warning',tr('Ya existe una autorización en curso.','An authorization is already in progress.'));return;}if(b.dataset.metaPilot==='coexistence'&&b.dataset.metaPilotApproved!=='1'){Swal.fire({title:tr('Probar Coexistencia','Test Coexistence'),text:tr('Use primero una cuenta no crítica. Continúe únicamente si Meta ofrece conectar la app WhatsApp Business existente; cancele si solicita eliminar o migrar su cuenta. ¿Abrir Meta?','Use a non-critical account first. Continue only if Meta offers to connect the existing WhatsApp Business app; cancel if asked to delete or migrate it. Open Meta?'),icon:'warning',showCancelButton:true,confirmButtonText:tr('Continuar','Continue'),cancelButtonText:tr('Cancelar','Cancel'),allowOutsideClick:false,preConfirm:()=>{b.dataset.metaPilotApproved='1';b.click();}});return;}delete b.dataset.metaPilotApproved;
- const f={csrf:b.dataset.csrf,mode:b.dataset.metaPilot,production:b.dataset.production==='1'};flow=f;status(tr('Complete la autorización en la ventana de Meta.','Complete authorization in the Meta window.'));f.timer=setTimeout(()=>end(f,'warning',tr('La prueba venció. Puede iniciarla nuevamente.','The test expired. You can start again.')),300000);
+ document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-meta-pilot]');
+ if(!b||b.disabled)return;
+ e.preventDefault();
+ if(!sdkReady){load();notify('info',tr('Meta está cargando. Pulse de nuevo cuando esté disponible.','Meta is loading. Click again when ready.'));return;}
+ if(flow){notify('warning',tr('Ya existe una autorización en curso.','An authorization is already in progress.'));return;}
+ const intent=b.dataset.metaIntent||'';
+ if(b.dataset.metaPilot==='coexistence'&&b.dataset.metaPilotApproved!=='1'){
+   Swal.fire({
+     title:intent?tr('Conectar mi WhatsApp Business existente','Connect my existing WhatsApp Business'):tr('Probar Coexistencia','Test Coexistence'),
+     text:intent?tr('En Meta, elige conectar tu app de WhatsApp Business y selecciona el 6844. Confirma desde el celular. Si Meta solicita eliminar o migrar la cuenta, cancela.','In Meta, choose to connect your WhatsApp Business app and select the number ending in 6844. Confirm on your phone. Cancel if Meta asks you to delete or migrate the account.'):tr('Use primero una cuenta no crítica. Continúe únicamente si Meta ofrece conectar la app WhatsApp Business existente; cancele si solicita eliminar o migrar su cuenta. ¿Abrir Meta?','Use a non-critical account first. Continue only if Meta offers to connect the existing WhatsApp Business app; cancel if asked to delete or migrate it. Open Meta?'),
+     icon:'warning',showCancelButton:true,confirmButtonText:tr('Continuar','Continue'),cancelButtonText:tr('Cancelar','Cancel'),allowOutsideClick:false,
+     preConfirm:()=>{b.dataset.metaPilotApproved='1';b.click();}
+   });
+   return;
+ }
+ delete b.dataset.metaPilotApproved;
+ if(intent)window.ZynkoModal.close('#channelCatalogModal');
+ const f={csrf:b.dataset.csrf,mode:b.dataset.metaPilot,production:b.dataset.production==='1',intent};
+ const configId=b.dataset.metaConfigId||document.getElementById('metaSignupPilot')?.dataset.configId||'1658678272382670';
+ const extras=intent?{featureType:'whatsapp_business_app_onboarding'}:f.mode==='coexistence'?{setup:{},featureType:'whatsapp_business_app_onboarding'}:{setup:{}};
+ flow=f;status(tr('Complete la autorización en la ventana de Meta.','Complete authorization in the Meta window.'));f.timer=setTimeout(()=>end(f,'warning',tr('La autorización venció. Puede iniciarla nuevamente.','The authorization expired. You can start again.')),300000);
  // Invoke synchronously within the click event to preserve browser user activation.
- try{window.FB.login(response=>{if(flow!==f)return;const code=response?.authResponse?.code;if(!code){end(f,'warning',tr('Meta no devolvió un código. Complete el flujo con Finish y permita las ventanas emergentes.','Meta did not return a code. Complete the flow with Finish and allow pop-ups.'));return;}(async()=>{try{status(tr('Verificando autorización con Meta…','Verifying authorization with Meta…'));await api('meta_signup_exchange',{code},f);if(flow!==f)return;f.exchanged=true;complete(f);}catch(err){end(f,'error',err.message);}})();},{config_id:document.getElementById('metaSignupPilot')?.dataset.configId||'1658678272382670',response_type:'code',override_default_response_type:true,extras:f.mode==='coexistence'?{setup:{},featureType:'whatsapp_business_app_onboarding'}:{setup:{}}});if(flow===f)notify('info',tr('Complete la autorización en la ventana de Meta.','Complete authorization in the Meta window.'));}catch(err){end(f,'error',tr('No se pudo abrir la ventana de Meta. ','Could not open the Meta window. ')+diagnostic(err));}});
+ try{window.FB.login(response=>{if(flow!==f)return;const code=response?.authResponse?.code;if(!code){end(f,'warning',tr('Meta no devolvió un código. Complete el flujo con Finish y permita las ventanas emergentes.','Meta did not return a code. Complete the flow with Finish and allow pop-ups.'));return;}(async()=>{try{status(tr('Verificando autorización con Meta…','Verifying authorization with Meta…'));await api('meta_signup_exchange',{code},f);if(flow!==f)return;f.exchanged=true;complete(f);}catch(err){end(f,'error',err.message);}})();},{config_id:configId,response_type:'code',override_default_response_type:true,extras});if(flow===f)notify('info',tr('Complete la autorización en la ventana de Meta.','Complete authorization in the Meta window.'));}catch(err){end(f,'error',tr('No se pudo abrir la ventana de Meta. ','Could not open the Meta window. ')+diagnostic(err));}});
  let lastPanel=null;const init=()=>{const panel=document.getElementById('metaSignupPilot');if(panel===lastPanel)return;lastPanel=panel;if(panel&&document.documentElement.lang==='en')panel.querySelectorAll('[data-pilot-en]').forEach(el=>{el.textContent=el.dataset.pilotEn;});if(panel?.querySelector('[data-meta-pilot]:not([disabled])')){if(!sdkReady)load();else status(tr('Autorización de Meta disponible.','Meta authorization available.'),'success');}};init();new MutationObserver(init).observe(document.body,{childList:true,subtree:true});
 })();
 

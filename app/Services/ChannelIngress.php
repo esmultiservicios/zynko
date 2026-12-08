@@ -110,11 +110,11 @@ final class ChannelIngress
                 $contact=$this->contact($ch,$from,$name);if($kind==='contact'){$this->pdo->commit();$count++;$record('processed',$eventType);continue;}
                 if($text===''){$this->pdo->commit();$record('ignored','empty_content');continue;}
                 $apiOnlyTenant=($plan['plan_code']??'')==='api_only';
+                $stamp=(int)($ev['timestamp']??0);$sentAt=$stamp>0&&$stamp<=time()+300?date('Y-m-d H:i:s',$stamp):date('Y-m-d H:i:s');
                 $conv=$this->conversation($tid,$id,$contact,$apiOnlyTenant,$historical,
-                    $type==='whatsapp'&&!$echo?(string)($ev['reply_to']??''):'',$type==='whatsapp'&&!$echo);
+                    $type==='whatsapp'&&!$echo?(string)($ev['reply_to']??''):'',$type==='whatsapp'&&!$echo,$sentAt);
                 $cid=(int)($conv['id']??0);
                 $apiOnlyConversation=$conv?(bool)$conv['api_only']:$apiOnlyTenant;
-                $stamp=(int)($ev['timestamp']??0);$sentAt=$stamp>0&&$stamp<=time()+300?date('Y-m-d H:i:s',$stamp):date('Y-m-d H:i:s');
                 if(!$cid){zynkoPlanRequireChatCapacity($this->pdo,$tid,$plan,$type);$this->pdo->prepare("INSERT INTO conversations(tenant_id,uuid,channel_id,contact_id,status,last_message_at,api_only) VALUES(?,?,?,?,?,?,?)")->execute([$tid,self::uuid(),$id,$contact,$historical?'resolved':'open',$sentAt,$apiOnlyConversation?1:0]);$cid=(int)$this->pdo->lastInsertId();}
                 $media=$ev['media']??[];if(in_array($type,['messenger','instagram'],true)){
                     $env=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW)?:[];
@@ -133,7 +133,7 @@ final class ChannelIngress
         }
         $this->pdo->prepare('UPDATE channels SET last_event_at=NOW() WHERE id=? AND tenant_id=?')->execute([$id,$tid]);return $count;
     }
-    private function conversation(int $tenant,int $channel,int $contact,bool $apiOnly,bool $historical,string $replyTo,bool $allowIndependent): ?array
+    private function conversation(int $tenant,int $channel,int $contact,bool $apiOnly,bool $historical,string $replyTo,bool $whatsappIncoming,string $sentAt): ?array
     {
         if(!$historical&&$replyTo!==''&&strlen($replyTo)<=512){
             $quoted=$this->pdo->prepare("SELECT c.id,c.api_only FROM channel_message_receipts r
@@ -145,16 +145,26 @@ final class ChannelIngress
             if($conversation=$quoted->fetch(PDO::FETCH_ASSOC))return $conversation;
         }
 
+        $params=[$tenant,$channel,$contact,(int)$apiOnly,(int)$historical];
+        $outboundOrder='';
+        if($whatsappIncoming&&!$apiOnly&&!$historical){
+            // Without a quote, use the most recent Inbox send preceding the reply.
+            $outboundOrder="(SELECT CONCAT(m.sent_at,LPAD(m.id,20,'0')) FROM messages m
+                WHERE m.tenant_id=c.tenant_id AND m.conversation_id=c.id AND m.direction='out'
+                    AND m.sender_type='user' AND m.status IN ('sent','delivered','read') AND m.sent_at<=?
+                ORDER BY m.sent_at DESC,m.id DESC LIMIT 1) DESC,";
+            $params[]=$sentAt;
+        }
         $active=$this->pdo->prepare("SELECT c.id,c.api_only FROM conversations c
             WHERE c.tenant_id=? AND c.channel_id=? AND c.contact_id=? AND c.api_only=? AND c.deleted_at IS NULL
                 AND (c.status IN ('open','pending') OR ?=1)
-            ORDER BY c.archived_at IS NOT NULL, c.id DESC LIMIT 1");
-        $active->execute([$tenant,$channel,$contact,(int)$apiOnly,(int)$historical]);
+            ORDER BY c.archived_at IS NOT NULL, $outboundOrder c.id DESC LIMIT 1");
+        $active->execute($params);
         if($conversation=$active->fetch(PDO::FETCH_ASSOC))return $conversation;
 
         // In mixed plans, only a recorded independent API send can hold a reply
         // outside Inbox when no operational conversation exists.
-        if($apiOnly||$historical||!$allowIndependent)return null;
+        if($apiOnly||$historical||!$whatsappIncoming)return null;
         $independent=$this->pdo->prepare("SELECT c.id,c.api_only FROM conversations c
             WHERE c.tenant_id=? AND c.channel_id=? AND c.contact_id=? AND c.api_only=1 AND c.deleted_at IS NULL
                 AND c.status IN ('open','pending') AND EXISTS(

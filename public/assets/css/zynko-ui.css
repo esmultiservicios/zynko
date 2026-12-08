@@ -8221,26 +8221,34 @@ fieldset.billing-status-control {
 #channelModal .modal-card {
   display:flex;
   flex-direction:column;
-  width:min(1060px,calc(100vw - 32px));
+  width:min(1040px,calc(100vw - 36px))!important;
+  height:min(768px,calc(100dvh - 36px));
   max-width:none;
   max-height:calc(100dvh - 32px);
   overflow:hidden;
 }
-#channelForm { display:flex; flex:1; flex-direction:column; min-height:0; margin:0; overflow:hidden; }
-#channelForm .channel-config-body { min-height:0; overflow:auto; padding:4px 18px 12px; }
-#channelForm .settings-grid { display:grid; grid-template-columns:repeat(var(--channel-columns,3),minmax(0,1fr))!important; gap:10px 14px; }
-#channelForm .settings-grid .field { min-width:0; margin:0; }
-#channelForm .settings-grid .full { grid-column:1/-1; }
+#channelForm { margin:0; }
+#channelForm .channel-config-body { padding:12px 20px 10px!important; }
+#channelForm .settings-grid {
+  display:grid;
+  grid-template-columns:repeat(var(--channel-columns,6),minmax(0,1fr))!important;
+  gap:12px 16px!important;
+}
+#channelForm .settings-grid > .field { grid-column:span var(--channel-field-span,2); }
+#channelForm .settings-grid > .channel-token-field { grid-column:span var(--channel-token-span,3); }
+#channelForm .settings-grid > .channel-token-field--start { grid-column:1 / span var(--channel-token-span,3); }
+#channelForm .settings-grid > .full { grid-column:1/-1!important; }
 #channelForm .settings-grid :is(input,.select2-selection) { min-height:42px; }
-#channelForm .modal-actions { flex:none; margin:0; padding:10px 18px; border-top:1px solid var(--line); }
-#channelForm .meta-note { margin-top:10px; }
+#channelForm .modal-actions { gap:8px!important; }
+#channelForm .meta-note { margin-top:10px; padding-block:8px; }
 #channelForm .channel-required { color:#c73543; }
 #channelForm .provider-field-hidden { display:none!important; }
 @media (max-width:1000px) {
-  #channelForm { --channel-columns:2; }
+  #channelForm { --channel-columns:2; --channel-field-span:1; --channel-token-span:1; }
 }
 @media (max-width:600px) {
   #channelForm { --channel-columns:1; }
+  #channelModal .modal-card { height:min(768px,calc(100dvh - 16px)); }
 }
 
 .channel-metrics-dialog .insight-kpi {
@@ -8352,8 +8360,6 @@ fieldset.billing-status-control {
   .nivo-flow-board-wrap { height:330px; }
 }
 
-#channelModal .modal-card { height:min(690px,calc(100dvh - 32px)); }
-#channelForm .channel-config-body { flex:1 1 auto; }
 #channelForm [hidden]:not(.select2-hidden-accessible) { display:none!important; }
 .wa-wizard-progress { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0 14px; padding:0; list-style:none; counter-reset:wa-step; }
 .wa-wizard-progress li {

@@ -142,19 +142,43 @@ final class NivoFlowCatalog
         }
         return $result;
     }
+    public static function hasAgent(PDO $db,int $tenant,int $team=0): bool
+    {
+        $query=$db->prepare("SELECT 1 FROM agent_presence ap
+            JOIN users u ON u.id=ap.user_id AND u.status='active'
+            JOIN tenant_users tu ON tu.tenant_id=ap.tenant_id AND tu.user_id=ap.user_id
+            WHERE ap.tenant_id=? AND ap.status='online' AND ap.updated_at>=DATE_SUB(NOW(),INTERVAL 120 SECOND)
+              AND tu.role_code IN ('owner','admin','supervisor','agent')
+              AND (?=0 OR tu.team_id=? OR EXISTS(
+                  SELECT 1 FROM department_members dm
+                  WHERE dm.tenant_id=ap.tenant_id AND dm.user_id=ap.user_id AND dm.team_id=? AND dm.enabled=1
+              )) LIMIT 1");
+        $query->execute([$tenant,$team,$team,$team]);
+        return (bool)$query->fetchColumn();
+    }
+
     public function simulateTurn(array $graph,string $channel,string $input,?string $waiting,array $variables): array
     {
         if(!in_array($channel,['webchat','whatsapp','messenger','instagram','telegram','x'],true))throw new DomainException('channel');
         if(mb_strlen($input)>2000)throw new DomainException('length');
-        $settings=$this->db->prepare('SELECT t.name,t.timezone,b.business_hours_json FROM tenants t LEFT JOIN bot_profiles b ON b.tenant_id=t.id WHERE t.id=? LIMIT 1');
+        $settings=$this->db->prepare('SELECT t.name,t.timezone,b.business_hours_json,b.handoff_rules_json,b.channel_policy_json,b.knowledge_enabled,b.tenant_id AS profile_tenant FROM tenants t LEFT JOIN bot_profiles b ON b.tenant_id=t.id WHERE t.id=? LIMIT 1');
         $settings->execute([$this->tenant]);
         $company=$settings->fetch(PDO::FETCH_ASSOC)?:[];
         $now=NivoFlowGraph::companyTime(new DateTimeImmutable(),$company['timezone']??'');
         $hours=json_decode($company['business_hours_json']??'{}',true)?:[];
+        $handoff=json_decode($company['handoff_rules_json']??'{}',true)?:[];
+        $policy=json_decode($company['channel_policy_json']??'{}',true)?:[];
+        $plan=zynkoPlanContext($this->db,$this->tenant,false);
+        $allowed=zynkoPlanAllowsChannel($plan,$channel)&&in_array($channel,(array)($policy['channels']??['webchat','whatsapp','messenger','instagram','telegram','x']),true);
         return NivoFlowGraph::turn($graph,$waiting,$variables,
             ['message'=>$input,'channel'=>$channel,'contact'=>zynkoLanguage()==='en'?'Visitor':'Visitante',
-             'company'=>$company['name']??'NIVO','now'=>$now,'company_hours'=>$hours,'simulation'=>true],
-            fn($query,$instructions,$solution)=>NivoConversationIntelligence::flowExcerpt($this->db,$this->tenant,$query,$instructions,$solution),
+             'company'=>$company['name']??'NIVO','now'=>$now,'company_hours'=>$hours,'simulation'=>true,'english'=>zynkoLanguage()==='en',
+             'human_requested'=>NivoEngine::flowHumanRequested($input,$handoff),
+             'has_agent'=>fn()=>self::hasAgent($this->db,$this->tenant)],
+            fn($query,$instructions,$solution,$topic)=>isset($company['profile_tenant'])
+                ?NivoEngine::approvedKnowledge($this->db,$this->tenant,$query,$company['name'],$handoff,$solution,$topic,$instructions,
+                    !empty($company['knowledge_enabled']),$allowed,zynkoLanguage()==='en')
+                :['reply'=>'','query'=>$query,'status'=>'unconfigured','sources'=>[],'matches'=>0,'consulted'=>0,'provider'=>'not_called'],
             static fn()=>['state'=>'failed','value'=>'']);
     }
 
