@@ -116,12 +116,7 @@ function zynkoLegalContentToHtml(string $content): string { return zynkoSanitize
 function mainTenantId(bool $allowFallback=true): int {
     try{
         $pdo=appDb();
-        $sql="SELECT id FROM tenants
-              WHERE LOWER(REPLACE(TRIM(name),' ','')) IN ('esmultiservicios','esmultsiervicios')
-                 OR LOWER(slug) LIKE 'es-multiservicios%'
-                 OR LOWER(slug) LIKE 'es-multsiervicios%'
-              ORDER BY id ASC LIMIT 1";
-        $id=(int)($pdo->query($sql)->fetchColumn()?:0);
+        $id=zynkoNamedPlatformTenantId($pdo);
         if($id>0)return $id;
         return $allowFallback?(int)$pdo->query('SELECT MIN(id) FROM tenants')->fetchColumn():0;
     }catch(Throwable $e){return 0;}

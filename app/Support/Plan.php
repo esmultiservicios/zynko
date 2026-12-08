@@ -380,6 +380,15 @@ function zynkoDecodeMap(mixed $value): array{
     return is_array($j)?$j:[];
 }
 
+function zynkoNamedPlatformTenantId(PDO $pdo): int {
+    $sql="SELECT id FROM tenants
+          WHERE LOWER(REPLACE(TRIM(name),' ','')) IN ('esmultiservicios','esmultsiervicios')
+             OR LOWER(slug) LIKE 'es-multiservicios%'
+             OR LOWER(slug) LIKE 'es-multsiervicios%'
+          ORDER BY id ASC LIMIT 1";
+    return (int)$pdo->query($sql)->fetchColumn();
+}
+
 function zynkoPlanContext(PDO $pdo,int $tenantId,bool $platformOwner=false): array{
     if($platformOwner)return [
         'unrestricted'=>true,'has_plan'=>true,'plan_id'=>0,'plan_code'=>'platform','plan_name'=>'Plataforma','subscription_status'=>'active',

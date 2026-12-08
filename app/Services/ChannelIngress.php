@@ -69,7 +69,8 @@ final class ChannelIngress
     public function handle(array $ch,array $events,?array &$details=null): int
     {
         ZynkoAccessPolicy::ensureTables($this->pdo);$count=0;$tid=(int)$ch['tenant_id'];$id=(int)$ch['id'];$type=(string)$ch['type'];$plan=zynkoPlanContext($this->pdo,$tid,false);$apiOnlyTenant=($plan['plan_code']??'')==='api_only';
-        $details=['received'=>[],'processed'=>[],'ignored'=>[],'rejected'=>[]];
+        $details=['received'=>[],'processed'=>[],'ignored'=>[],'rejected'=>[],'routing'=>[]];
+        $namedPlatformTenant=null;
         $record=static function(string $stage,string $key) use (&$details):void{
             $details[$stage][$key]=($details[$stage][$key]??0)+1;
         };
@@ -110,9 +111,14 @@ final class ChannelIngress
                 $contact=$this->contact($ch,$from,$name);if($kind==='contact'){$this->pdo->commit();$count++;$record('processed',$eventType);continue;}
                 if($text===''){$this->pdo->commit();$record('ignored','empty_content');continue;}
                 $apiOnlyTenant=($plan['plan_code']??'')==='api_only';
+                $whatsappIncoming=$type==='whatsapp'&&!$echo;
+                // The named platform can operate Inbox even with a commercial API-only subscription.
+                // Reuse its Inbox thread without changing commercial admission or API-only creation.
+                $platformInbox=$apiOnlyTenant&&$whatsappIncoming&&!$historical
+                    &&$tid===($namedPlatformTenant??=zynkoNamedPlatformTenantId($this->pdo));
                 $stamp=(int)($ev['timestamp']??0);$sentAt=$stamp>0&&$stamp<=time()+300?date('Y-m-d H:i:s',$stamp):date('Y-m-d H:i:s');
                 $conv=$this->conversation($tid,$id,$contact,$apiOnlyTenant,$historical,
-                    $type==='whatsapp'&&!$echo?(string)($ev['reply_to']??''):'',$type==='whatsapp'&&!$echo,$sentAt);
+                    $whatsappIncoming?(string)($ev['reply_to']??''):'',$whatsappIncoming,$sentAt,$platformInbox);
                 $cid=(int)($conv['id']??0);
                 $apiOnlyConversation=$conv?(bool)$conv['api_only']:$apiOnlyTenant;
                 if(!$cid){zynkoPlanRequireChatCapacity($this->pdo,$tid,$plan,$type);$this->pdo->prepare("INSERT INTO conversations(tenant_id,uuid,channel_id,contact_id,status,last_message_at,api_only) VALUES(?,?,?,?,?,?,?)")->execute([$tid,self::uuid(),$id,$contact,$historical?'resolved':'open',$sentAt,$apiOnlyConversation?1:0]);$cid=(int)$this->pdo->lastInsertId();}
@@ -126,6 +132,9 @@ final class ChannelIngress
                 else{$this->pdo->prepare("UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?),unread_count=unread_count+?,archived_at=NULL WHERE id=? AND tenant_id=?")->execute([$sentAt,$sentAt,$echo?0:1,$cid,$tid]);}
                 zynkoRealtimePublishMessage($this->pdo,$tid,$mid,['channel'=>$type,'sender'=>$sender,'historical'=>$historical]);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$type,'reason'=>$historical?'history_import':'provider_message','message_id'=>$mid],'conversation',(string)$cid);
                 $this->pdo->commit();$count++;$record('processed',$eventType);
+                if($whatsappIncoming&&!$historical){
+                    $record('routing',($apiOnlyConversation?'api':'inbox').($conv?'_existing':'_new'));
+                }
             }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();$record('rejected',$e instanceof OverflowException?'chat_limit':'processing_failed');throw $e;}
             // Never respond to a historical message, an echo, a reaction, or media without a text caption.
             if($echo||$historical||!empty($ev['passive'])||!$mid||$kind!=='message'||in_array($ev['message_type']??'text',['reaction','location','contacts'],true)||(!empty($ev['media'])&&preg_match('/^\[[^\]]+\]$/D',$text)))continue;
@@ -133,7 +142,7 @@ final class ChannelIngress
         }
         $this->pdo->prepare('UPDATE channels SET last_event_at=NOW() WHERE id=? AND tenant_id=?')->execute([$id,$tid]);return $count;
     }
-    private function conversation(int $tenant,int $channel,int $contact,bool $apiOnly,bool $historical,string $replyTo,bool $whatsappIncoming,string $sentAt): ?array
+    private function conversation(int $tenant,int $channel,int $contact,bool $apiOnly,bool $historical,string $replyTo,bool $whatsappIncoming,string $sentAt,bool $platformInbox): ?array
     {
         if(!$historical&&$replyTo!==''&&strlen($replyTo)<=512){
             $quoted=$this->pdo->prepare("SELECT c.id,c.api_only FROM channel_message_receipts r
@@ -141,13 +150,14 @@ final class ChannelIngress
                 JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id AND c.channel_id=r.channel_id
                 WHERE r.tenant_id=? AND r.channel_id=? AND c.contact_id=? AND r.provider_key=?
                     AND c.deleted_at IS NULL AND c.status IN ('open','pending') AND (?=0 OR c.api_only=1) LIMIT 1");
-            $quoted->execute([$tenant,$channel,$contact,hash('sha256',$replyTo),(int)$apiOnly]);
+            $quoted->execute([$tenant,$channel,$contact,hash('sha256',$replyTo),(int)($apiOnly&&!$platformInbox)]);
             if($conversation=$quoted->fetch(PDO::FETCH_ASSOC))return $conversation;
         }
 
-        $params=[$tenant,$channel,$contact,(int)$apiOnly,(int)$historical];
+        $params=[$tenant,$channel,$contact,(int)$apiOnly,(int)$platformInbox,(int)$historical];
+        $visibilityOrder=$platformInbox?'c.api_only ASC,':'';
         $outboundOrder='';
-        if($whatsappIncoming&&!$apiOnly&&!$historical){
+        if($whatsappIncoming&&(!$apiOnly||$platformInbox)&&!$historical){
             // Without a quote, use the most recent Inbox send preceding the reply.
             $outboundOrder="(SELECT CONCAT(m.sent_at,LPAD(m.id,20,'0')) FROM messages m
                 WHERE m.tenant_id=c.tenant_id AND m.conversation_id=c.id AND m.direction='out'
@@ -156,9 +166,9 @@ final class ChannelIngress
             $params[]=$sentAt;
         }
         $active=$this->pdo->prepare("SELECT c.id,c.api_only FROM conversations c
-            WHERE c.tenant_id=? AND c.channel_id=? AND c.contact_id=? AND c.api_only=? AND c.deleted_at IS NULL
+            WHERE c.tenant_id=? AND c.channel_id=? AND c.contact_id=? AND (c.api_only=? OR (?=1 AND c.api_only=0)) AND c.deleted_at IS NULL
                 AND (c.status IN ('open','pending') OR ?=1)
-            ORDER BY c.archived_at IS NOT NULL, $outboundOrder c.id DESC LIMIT 1");
+            ORDER BY $visibilityOrder c.archived_at IS NOT NULL, $outboundOrder c.id DESC LIMIT 1");
         $active->execute($params);
         if($conversation=$active->fetch(PDO::FETCH_ASSOC))return $conversation;
 

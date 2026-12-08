@@ -12,10 +12,13 @@ $whLabels=[
     'empty_content'=>['Sin contenido utilizable','No usable content'],'channel_plan'=>['Canal excluido por el plan','Channel denied by plan'],
     'channel_unavailable'=>['Canal inactivo','Channel unavailable'],'phone_conflict'=>['Número en conflicto','Conflicting phone number'],
     'chat_limit'=>['Límite de conversaciones','Conversation limit'],'processing_failed'=>['Error de procesamiento','Processing failed'],
-    'ambiguous_asset'=>['Activo asignado a más de un canal','Asset assigned to multiple channels']
+    'ambiguous_asset'=>['Activo asignado a más de un canal','Asset assigned to multiple channels'],
+    'inbox_existing'=>['Hilo existente de Bandeja','Existing Inbox thread'],'inbox_new'=>['Hilo nuevo de Bandeja','New Inbox thread'],
+    'api_existing'=>['Hilo existente de solo API','Existing API-only thread'],'api_new'=>['Hilo nuevo de solo API','New API-only thread']
 ];
 $whGroups=['received'=>['Recibidos','Received'],'processed'=>['Procesados','Processed'],
-    'ignored'=>['Ignorados y motivo','Ignored and reason'],'rejected'=>['Rechazados y motivo','Rejected and reason']];
+    'ignored'=>['Ignorados y motivo','Ignored and reason'],'rejected'=>['Rechazados y motivo','Rejected and reason'],
+    'routing'=>['Destino de mensajes entrantes','Inbound message destination']];
 try{
     $whQuery=appDb()->prepare("SELECT ch.id AS bound_channel_id,ch.name,ch.status,h.*,
         (SELECT MAX(m.created_at) FROM conversations c JOIN messages m ON m.tenant_id=c.tenant_id AND m.conversation_id=c.id
@@ -58,10 +61,10 @@ try{
       <article class="record-detail-section">
         <h3><?=$whEscape($wh['name'])?></h3><p><?=$whEscape($whReason)?></p>
         <dl>
-            <dt><?=$whText('Último webhook','Last webhook')?></dt><dd><?=$whEscape(!empty($wh['last_received_at'])??'—')?><?=!empty($wh['last_received_at'])?' UTC':''?></dd>
+            <dt><?=$whText('Último webhook','Last webhook')?></dt><dd><?=$whEscape($wh['last_received_at']??'—')?><?=!empty($wh['last_received_at'])?' UTC':''?></dd>
             <dt><?=$whText('Último mensaje entrante','Latest incoming message')?></dt><dd><?=$whEscape($wh['inbound_at']??'—')?></dd>
             <dt><?=$whText('Último mensaje saliente','Latest outgoing message')?></dt><dd><?=$whEscape($wh['outbound_at']??'—')?></dd>
-            <dt><?=$whText('Último evento procesado','Last processed event')?></dt><dd><?=$whEscape(!empty($wh['last_processed_at'])??'—')?><?=!empty($wh['last_processed_at'])?' UTC':''?></dd>
+            <dt><?=$whText('Último evento procesado','Last processed event')?></dt><dd><?=$whEscape($wh['last_processed_at']??'—')?><?=!empty($wh['last_processed_at'])?' UTC':''?></dd>
             <dt>HTTP</dt><dd><?=$whEscape($wh['last_http']??'—')?></dd>
             <dt><?=$whText('Procesados / omitidos / rechazados','Processed / skipped / rejected')?></dt>
             <dd><?=(int)$wh['accepted_count']?> / <?=(int)$wh['skipped_count']?> / <?=(int)$wh['rejected_count']?></dd>

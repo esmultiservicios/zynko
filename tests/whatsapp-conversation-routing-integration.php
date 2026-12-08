@@ -70,9 +70,45 @@ $q=$db->prepare("SELECT conversation_id FROM messages WHERE tenant_id=? AND body
 $q->execute([$tenant,$reply['text']]);
 $assert((int)$q->fetchColumn()===$visible,'Un hilo visible más nuevo no desplaza al que envió el último mensaje desde Bandeja.');
 
+$exec("INSERT IGNORE INTO subscription_plans(code,name,allowed_channels_json) VALUES('api_only','API test',JSON_ARRAY('whatsapp'))");
 $exec("UPDATE tenant_subscriptions s JOIN subscription_plans p ON p.code='api_only'
     SET s.plan_id=p.id WHERE s.tenant_id=?",[$tenant]);
 $apiReply=ChannelWebhookEvents::message('15555550102','Independent tenant reply','wamid.api.'.$uuid());
 $assert($ingress->handle($configuration,[$apiReply])===1,'El plan exclusivo de API sigue recibiendo mensajes.');
 $q->execute([$tenant,$apiReply['text']]);
 $assert((int)$q->fetchColumn()===$hidden,'El plan exclusivo de API conserva su hilo independiente.');
+
+// The platform owner can use Inbox even while the commercial subscription says API-only.
+$platform=$exec("INSERT INTO tenants(uuid,name,slug,status) VALUES(?,'ES MULTISERVICIOS',?,'active')",[$uuid(),$uuid()]);
+$exec("INSERT INTO tenant_subscriptions(tenant_id,plan_id,status,starts_at)
+    SELECT ?,id,'active',NOW() FROM subscription_plans WHERE code='api_only'",[$platform]);
+$platformChannel=$exec("INSERT INTO channels(tenant_id,uuid,type,name,status,settings_json)
+    VALUES(?,?,'whatsapp','Regression platform','connected',JSON_OBJECT('attention_mode','human'))",[$platform,$uuid()]);
+$platformContact=$exec("INSERT INTO contacts(tenant_id,uuid,name,phone) VALUES(?,?,'Contact','15555550102')",[$platform,$uuid()]);
+$exec("INSERT INTO contact_identities(tenant_id,contact_id,channel_id,external_id) VALUES(?,?,?,'15555550102')",[$platform,$platformContact,$platformChannel]);
+$platformVisible=$exec("INSERT INTO conversations(tenant_id,uuid,channel_id,contact_id,status,api_only)
+    VALUES(?,?,?,?,'open',0)",[$platform,$uuid(),$platformChannel,$platformContact]);
+$platformHidden=$exec("INSERT INTO conversations(tenant_id,uuid,channel_id,contact_id,status,api_only)
+    VALUES(?,?,?,?,'open',1)",[$platform,$uuid(),$platformChannel,$platformContact]);
+$exec("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,body,status,sent_at)
+    VALUES(?,?,?,'out','user','Platform Inbox send','delivered',NOW())",[$platform,$platformVisible,$uuid()]);
+$platformConfig=array_replace($configuration,['id'=>$platformChannel,'tenant_id'=>$platform]);
+$platformReply=ChannelWebhookEvents::message('15555550102','Reply to platform Inbox','wamid.platform.'.$uuid());
+$platformCursor=(int)zynkoInboxNotificationFeed($db,$platform,null)['cursor'];
+$assert($ingress->handle($platformConfig,[$platformReply,$platformReply],$platformDetails)===1,'La plataforma procesa una sola vez el entrante WhatsApp.');
+$q->execute([$platform,$platformReply['text']]);
+$assert((int)$q->fetchColumn()===$platformVisible,'La respuesta de la plataforma queda en su Bandeja aunque la suscripción comercial sea solo API.');
+$platformFeed=zynkoInboxNotificationFeed($db,$platform,$platformCursor);
+$platformSnapshot=zynkoInboxSnapshot($db,$platform,$platformVisible);
+$assert(count($platformFeed['events'])===1
+    && (int)$platformFeed['events'][0]['data']['message']['conversation_id']===$platformVisible
+    && count($platformSnapshot['messages']??[])===2
+    && $platformDetails['routing']===['inbox_existing'=>1]
+    && $platformDetails['ignored']===['duplicate'=>1],
+    'La Bandeja de plataforma muestra ambos mensajes al recargar y ofrece un solo aviso.');
+
+$exec("UPDATE conversations SET status='resolved' WHERE tenant_id=? AND id=?",[$platform,$platformVisible]);
+$platformApiReply=ChannelWebhookEvents::message('15555550102','Platform API fallback','wamid.platform.api.'.$uuid());
+$ingress->handle($platformConfig,[$platformApiReply]);
+$q->execute([$platform,$platformApiReply['text']]);
+$assert((int)$q->fetchColumn()===$platformHidden,'Sin Bandeja abierta, la suscripción solo API de plataforma conserva su hilo técnico.');
