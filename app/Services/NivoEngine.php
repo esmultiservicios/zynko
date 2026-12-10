@@ -60,6 +60,11 @@ final class NivoEngine
         return self::words($s);
     }
 
+    private static function knowledgeTerms(string $text): string
+    {
+        return preg_replace('/\b(funcionamiento|funcionar)\b/u','funciona',self::norm($text))??self::norm($text);
+    }
+
 
     private static function recentConversationTopic(PDO $pdo,int $tenantId,int $conversationId): string
     {
@@ -83,7 +88,7 @@ final class NivoEngine
 
     private static function knowledgeScore(string $query,string $name,string $content,array $words): int
     {
-        $q=self::norm($query);$n=self::norm($name);$c=self::norm($content);$score=0;
+        $q=self::knowledgeTerms($query);$n=self::knowledgeTerms($name);$c=self::knowledgeTerms($content);$score=0;
         if($q!==''&&$n!==''&&($n===$q||str_contains($n,$q)||str_contains($q,$n)))$score+=7;
         foreach($words as $word){if(mb_strpos($n,$word)!==false)$score+=4;if(mb_strpos($c,$word)!==false)$score+=1;}
         if(count($words)>=2){$phrase=implode(' ',$words);if($phrase!==''&&mb_strpos($c,$phrase)!==false)$score+=4;}
@@ -93,7 +98,7 @@ final class NivoEngine
     private static function relevantExcerpt(string $content,array $words,int $limit): string
     {
         $parts=preg_split('/\n{2,}|(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ])/u',trim($content))?:[];$ranked=[];
-        foreach($parts as $idx=>$part){$part=trim($part);if($part==='')continue;$hay=self::norm($part);$score=0;foreach($words as $w)if(mb_strpos($hay,$w)!==false)$score++;$ranked[]=['text'=>$part,'score'=>$score,'idx'=>$idx];}
+        foreach($parts as $idx=>$part){$part=trim($part);if($part==='')continue;$hay=self::knowledgeTerms($part);$score=0;foreach($words as $w)if(mb_strpos($hay,$w)!==false)$score++;$ranked[]=['text'=>$part,'score'=>$score,'idx'=>$idx];}
         usort($ranked,fn($a,$b)=>$b['score']<=>$a['score'] ?: $a['idx']<=>$b['idx']);$picked=[];$len=0;
         foreach($ranked as $r){if($r['score']<=0&&$picked)continue;$t=$r['text'];if($len+mb_strlen($t)>$limit&&$picked)continue;$picked[]=$t;$len+=mb_strlen($t)+2;if($len>=$limit||count($picked)>=3)break;}
         if(!$picked)$picked=[trim($content)];$reply=implode("
@@ -276,7 +281,7 @@ final class NivoEngine
             $bareEntity=$selected&&in_array($norm,[self::norm((string)$selected['name']),self::norm((string)$selected['code'])],true);
             $overview=$bareEntity||($explicit&&($definition||preg_match('/\b(informacion|information|info|conocer|learn)\b/u',$norm))
                 &&!preg_match('/\b(precios?|planes?|costos?|pricing|rates?|features|funcionalidades|soporte|support|compatibilidad)\b/u',$norm));
-            $words=self::expandedWords($message);
+            $words=self::expandedWords(self::knowledgeTerms($message));
             $words=array_values(array_diff($words,['tiene','tener','what','which','does','with','tell','about','more','hace','sirve','hacen','ofrece','ofrecen']));
             if($selected&&!$overview){
                 $generic=array_diff($words,self::expandedWords($topic.' '.$selected['code']));
@@ -296,7 +301,7 @@ final class NivoEngine
             $hints=self::expandedWords($instructions);
             $ranked=array_values(array_filter($ranked,static function(array $row)use($minimum,$words):bool{
                 if($row['_score']<$minimum)return false;
-                $text=self::norm($row['name'].' '.strip_tags((string)$row['content']));
+                $text=self::knowledgeTerms($row['name'].' '.strip_tags((string)$row['content']));
                 foreach($words as $word){
                     if(preg_match('/(?<![\p{L}\p{N}])'.preg_quote($word,'/').'(?![\p{L}\p{N}])/u',$text))return true;
                 }
@@ -330,7 +335,10 @@ final class NivoEngine
             $description=trim((string)($selected['description']??''));
             if($describesProduct&&$description!==''){
                 // An overview can use the catalog summary. Specific follow-ups need supporting text.
-                $detail=$overview||$catalogOverview||self::knowledgeScore(implode(' ',$words),'',$description,$words)>=1;
+                $operationOnly=$words===['funciona'];
+                $detail=$overview||$catalogOverview||($operationOnly
+                    ? preg_match('/\bfunciona\b/u',self::knowledgeTerms($description))
+                    : self::knowledgeScore(implode(' ',$words),'',$description,$words)>=1);
                 if($detail)return array_replace($result,['reply'=>mb_substr(strip_tags($description),0,1200),'status'=>'answered','matches'=>1,
                     'source'=>'solution:'.$topic,'sources'=>[['id'=>(int)$selected['id'],'name'=>$topic,'type'=>'solution']]]);
             }

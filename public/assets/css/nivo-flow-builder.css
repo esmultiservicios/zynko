@@ -294,6 +294,13 @@ body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!imp
 }
 
 #nivo-flow-builder [data-flow-properties] textarea{font:inherit}
+#nivo-flow-builder [data-flow-properties] :is(.field,.nivo-flow-option-fields label){
+  display:grid;gap:7px!important;min-width:0;margin:0 0 16px!important;line-height:1.35;overflow-wrap:anywhere
+}
+#nivo-flow-builder [data-flow-properties] .nivo-flow-option-fields{row-gap:0}
+#nivo-flow-builder [data-flow-properties] .field :is(input,textarea,select,.select2-container){margin-block:0}
+#nivo-flow-builder [data-flow-properties] .nivo-flow-connection .nivo-flow-icon-button{margin:0}
+#nivo-flow-builder [data-node-id].is-branch-muted{opacity:.22}
 .nivo-flow-type-heading { display:flex; align-items:center; gap:7px; margin-bottom:6px; }
 #nivo-flow-builder .nivo-flow-type-heading i { color:var(--nivo-ink)!important; }
 #nivo-flow-builder .nivo-flow-connection {

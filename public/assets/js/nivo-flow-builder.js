@@ -192,14 +192,14 @@
   const selectedIds=new Set();
   const undoStack=[],redoStack=[];
   const minZoom=.08,maxZoom=1.75;
-  let zoom=1, logicalWidth=570, logicalHeight=360, padX=0,padY=0, connection=null, multiSelect=false;
+  let zoom=1, logicalWidth=570, logicalHeight=360, padX=0,padY=0, connection=null, multiSelect=false, focusedBranch=null;
   let fitPending=false, parkedCanvas=null;
   const maxX=2180,maxY=1600;
   const snapshot=()=>structuredClone(flow.graph.nodes);
   const identifier=()=> 'n'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');
   const selectedNodes=()=>flow.graph.nodes.filter(node=>selectedIds.has(node.id));
   const resetCanvas=()=>{
-    selectedIds.clear();selectedIds.add('start');connection=null;multiSelect=false;
+    selectedIds.clear();selectedIds.add('start');connection=null;multiSelect=false;focusedBranch=null;
     undoStack.length=0;redoStack.length=0;zoom=1;
     parkedCanvas=null;
     geometry=null;viewport.scrollTo(0,0);setHint('');
@@ -229,12 +229,56 @@
   const syncSelection=()=>{
     for(const card of nodes.children)card.setAttribute('aria-pressed',String(selectedIds.has(card.dataset.nodeId)));
   };
+  const connectionRoute=(source,target,fraction,boxes)=>{
+    const x=source.x+source.w*fraction,y=source.y+source.h;
+    const tx=target.x+target.w/2,ty=target.y;
+    const above=ty-18,below=y+18;
+    const obstacles=boxes.filter(box=>box!==source&&box!==target);
+    const clear=points=>{
+      for(let i=2;i<points.length;i+=2){
+        const [a,b,c,d]=points.slice(i-2,i+2);
+        if(obstacles.some(box=>Math.min(a,c)<box.x+box.w+5&&Math.max(a,c)>box.x-5
+          &&Math.min(b,d)<box.y+box.h+5&&Math.max(b,d)>box.y-5))return false;
+      }
+      return true;
+    };
+    const middle=(y+ty)/2;
+    const direct=[x,y,x,middle,tx,middle,tx,ty];
+    if(above>=below&&clear(direct))return direct;
+    const lanes=[...new Set(boxes.flatMap(box=>[box.x-14,box.x+box.w+14]))]
+      .sort((a,b)=>Math.abs(a-x)+Math.abs(a-tx)-Math.abs(b-x)-Math.abs(b-tx));
+    for(const lane of lanes){
+      if(lane>source.x-6&&lane<source.x+source.w+6||lane>target.x-6&&lane<target.x+target.w+6)continue;
+      const route=[x,y,x,below,lane,below,lane,above,tx,above,tx,ty];
+      if(clear(route))return route;
+    }
+    return direct;
+  };
+  const branchNodes=()=>{
+    if(!focusedBranch)return null;
+    const graph=new Map(flow.graph.nodes.map(node=>[node.id,edges(node).map(port=>port.target[port.key]).filter(Boolean)]));
+    if(!graph.has(focusedBranch))return null;
+    const parents=new Map([['start',null]]),pending=['start'];
+    for(const id of pending)for(const child of graph.get(id)??[]){
+      if(!parents.has(child)){parents.set(child,id);pending.push(child);}
+    }
+    const visible=new Set();
+    for(let id=parents.get(focusedBranch);id;id=parents.get(id))visible.add(id);
+    const descendants=[focusedBranch];
+    for(const id of descendants){
+      if(visible.has(id))continue;
+      visible.add(id);
+      for(const child of graph.get(id)??[])if(!visible.has(child))descendants.push(child);
+    }
+    return visible;
+  };
   const graphGeometry=()=>{
     const cards=new Map([...nodes.children].map(card=>[card.dataset.nodeId,card]));
     const rectangles=new Map(flow.graph.nodes.map(node=>{
       const card=cards.get(node.id);
       return [node.id,{x:node.x,y:node.y,w:card?.offsetWidth||150,h:card?.offsetHeight||44,tone:tones[node.type]}];
     }));
+    const boxes=[...rectangles.values()];
     const links=[];
     for(const node of flow.graph.nodes){
       const source=rectangles.get(node.id),ports=edges(node);
@@ -242,18 +286,9 @@
         const target=rectangles.get(port.target[port.key]);
         if(!target)return;
         const fraction=(index+1)/(ports.length+1);
-        if(target.y>=source.y+source.h+20){
-          const x=source.x+source.w*fraction,y=source.y+source.h,tx=target.x+target.w/2,ty=target.y;
-          const mid=(y+ty)/2;
-          links.push({points:[x,y,x,mid,tx,mid,tx,ty],vertical:true,port});
-        }else{
-          const x=source.x+source.w,y=source.y+source.h*fraction,tx=target.x,ty=target.y+target.h/2;
-          const bend=Math.max(25,Math.abs(tx-x)/2);
-          links.push({points:[x,y,x+bend,y,tx-bend,ty,tx,ty],vertical:false,port});
-        }
+        links.push({points:connectionRoute(source,target,fraction,boxes),from:node.id,to:port.target[port.key],port});
       });
     }
-    const boxes=[...rectangles.values()];
     const xs=links.flatMap(link=>link.points.filter((_,i)=>i%2===0));
     const ys=links.flatMap(link=>link.points.filter((_,i)=>i%2===1));
     return {boxes,links,left:Math.min(...boxes.map(b=>b.x),...xs)-18,top:Math.min(...boxes.map(b=>b.y),...ys)-18,
@@ -320,20 +355,40 @@
     ctx.lineWidth=2;
     ctx.translate(-geometry.left,-geometry.top);
     const style=getComputedStyle(board);
-    for(const {points,vertical,port} of geometry.links){
-        const [x,y,bx,by,cx,cy,tx,ty]=points;
+    const focused=branchNodes(), labels=[];
+    for(const card of nodes.children)card.classList.toggle('is-branch-muted',!!focused&&!focused.has(card.dataset.nodeId));
+    for(const {points,port,from,to} of geometry.links){
+        const [x,y]=points,[tx,ty]=points.slice(-2);
+        const muted=focused&&(!focused.has(from)||!focused.has(to));
+        ctx.globalAlpha=muted ? .18 : 1;
         ctx.strokeStyle=style.getPropertyValue('--nivo-icon-'+port.tone).trim()||'#59809c';
         ctx.fillStyle=ctx.strokeStyle;
         ctx.beginPath();ctx.moveTo(x,y);
-        ctx.bezierCurveTo(bx,by,cx,cy,tx,ty);ctx.stroke();
+        for(let i=2;i<points.length;i+=2)ctx.lineTo(points[i],points[i+1]);
+        ctx.stroke();
         ctx.beginPath();ctx.moveTo(tx,ty);
-        ctx.lineTo(tx-(vertical?4:7),ty-(vertical?7:4));
-        ctx.lineTo(tx+(vertical?4:-7),ty+(vertical?-7:4));ctx.fill();
-        if(port.label&&zoom>=.47){
+        const arrowSide=points.at(-3)>ty?7:-7;
+        ctx.lineTo(tx-4,ty+arrowSide);ctx.lineTo(tx+4,ty+arrowSide);ctx.fill();
+        if(port.label&&zoom>=.47&&!muted){
           ctx.font='12px sans-serif';
-          ctx.fillText(port.label,x+5,y+(vertical?14:-4));
+          const w=ctx.measureText(port.label).width+10;
+          for(let i=2;i<points.length;i+=2){
+            const [a,b,c,d]=points.slice(i-2,i+2);
+            if(Math.abs(a-c)+Math.abs(b-d)<28)continue;
+            const box={x:(a+c-w)/2+(a===c?w/2+8:0),y:(b+d)/2-24,w,h:17};
+            if([...geometry.boxes,...labels].some(other=>box.x<other.x+other.w+5&&box.x+box.w+5>other.x
+              &&box.y<other.y+other.h+5&&box.y+box.h+5>other.y))continue;
+            labels.push(box);
+            const ink=ctx.fillStyle;
+            ctx.fillStyle=style.getPropertyValue('--surface').trim()||'#fff';
+            ctx.fillRect(box.x,box.y,box.w,box.h);
+            ctx.fillStyle=ink;
+            ctx.fillText(port.label,box.x+5,box.y+12);
+            break;
+          }
         }
     }
+    ctx.globalAlpha=1;
     drawMinimap();
   };
   const reposition=()=>{
@@ -485,7 +540,8 @@
     const visit=node=>{
       if(visited.has(node.id))return;
       visiting.add(node.id);
-      const children=edges(node).map(port=>port.target[port.key]).filter(id=>byId.has(id)&&!visiting.has(id));
+      const ports=node.id==='start'?edges(node).filter(port=>port.key==='next'):edges(node);
+      const children=ports.map(port=>port.target[port.key]).filter(id=>byId.has(id)&&!visiting.has(id));
       outgoing.set(node.id,children);
       children.forEach(id=>visit(byId.get(id)));
       visiting.delete(node.id);visited.add(node.id);order.unshift(node.id);
@@ -524,7 +580,7 @@
       if(deep)return {node,x:24+Math.floor(index/20)*Math.floor(2150/lanes),y:30+index%20*80};
       const row=rows.findIndex(list=>list.includes(node));
       const column=rows[row].indexOf(node)+(width-rows[row].length)/2;
-      return {node,x:24+Math.round(column*200),y:30+row*80};
+      return {node,x:24+Math.round(column*200),y:30+row*Math.min(112,Math.floor(1570/Math.max(1,rows.length-1)))};
     });
     if(points.some(({node,x,y})=>node.x!==x||node.y!==y)){
       record();points.forEach(({node,x,y})=>Object.assign(node,{x,y}));reposition();
@@ -615,6 +671,10 @@
   const toolButtons=new Map();
   const actions=[
     ['arrange',t('Organizar automáticamente','Auto arrange'),'diagram-project',arrange],
+    ['focusBranch',t('Enfocar rama','Focus branch'),'crosshairs',()=>{
+      focusedBranch=focusedBranch?null:selection;
+      draw();syncTools();
+    }],
     ['multi',t('Selección múltiple','Multiple selection'),'square-check',()=>{multiSelect=!multiSelect;syncTools();}],
     ['selectAll',t('Seleccionar todo','Select all'),'object-group',()=>{flow.graph.nodes.forEach(node=>selectedIds.add(node.id));selection=selectedNodes().at(-1)?.id;syncSelection();renderProperties();syncTools();}],
     ['duplicate',t('Duplicar','Duplicate'),'copy',duplicate],
@@ -652,9 +712,12 @@
   }
   const syncTools=()=>{
     const canRemove=selectedNodes().some(n=>n.id!=='start');
-    const disabled={duplicate:!canRemove,delete:!canRemove,alignX:selectedIds.size<2,alignY:selectedIds.size<2,undo:!undoStack.length,redo:!redoStack.length,zoomOut:zoom<=minZoom,zoomIn:zoom>=maxZoom};
+    const disabled={duplicate:!canRemove,delete:!canRemove,focusBranch:!focusedBranch&&!selection,alignX:selectedIds.size<2,alignY:selectedIds.size<2,undo:!undoStack.length,redo:!redoStack.length,zoomOut:zoom<=minZoom,zoomIn:zoom>=maxZoom};
     for(const [key,control] of toolButtons)control.disabled=!!disabled[key];
     const multi=toolButtons.get('multi');
+    const branch=toolButtons.get('focusBranch');
+    branch.setAttribute('aria-pressed',String(!!focusedBranch));
+    branch.querySelector('b').textContent=focusedBranch?t('Vista completa','Full view'):t('Enfocar rama','Focus branch');
     multi.setAttribute('aria-pressed',String(multiSelect));
     multi.querySelector('b').textContent=multiSelect?t('Salir de selección múltiple','Exit multiple selection'):t('Selección múltiple','Multiple selection');
     q('[data-flow-select-mode]').setAttribute('aria-pressed',String(!multiSelect&&!connection));
@@ -764,8 +827,8 @@
     });
     const link=button(t('Conectar','Connect'),'link',()=>{
       connection={target,key};
-      if(editorPanel.dataset.expandedArea==='properties'){
-        q('[data-flow-area-toggle=properties]').click();
+      if(narrowWorkspace.matches){
+        setPanelVisible('properties',false);
         viewport.scrollIntoView({block:'nearest',inline:'nearest'});
       }
       setHint(t('Selecciona un bloque en el lienzo. Pulsa Escape para cancelar.','Select a block on the canvas. Press Escape to cancel.'));

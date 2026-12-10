@@ -57,7 +57,9 @@ final class NivoFlowPresets
                     $options[]=$option($labels[$intent],$intent,$intent==='products'?($company?'products':'product_ask'):$intent.'_ask');
                 }
                 $options[]=$option($labels['human'],'human','request_human');
-                $add('main','menu',1,1,['text'=>$t("¡Bienvenido a {{company}}! 👋\n¿En qué podemos ayudarle hoy?","Welcome to {{company}}! 👋\nHow can we help you today?"),'variable'=>'intent','options'=>$options,'fallback'=>'lookup']);
+                $greeting=$key==='general'?$t('Elige una opción o escribe tu pregunta','Choose an option or type your question'):
+                    $t("¡Bienvenido a {{company}}! 👋\n¿En qué podemos ayudarle hoy?","Welcome to {{company}}! 👋\nHow can we help you today?");
+                $add('main','menu',1,1,['text'=>$greeting,'variable'=>'intent','options'=>$options,'fallback'=>'lookup']);
             }
             if($company){
                 $add('products','menu',1,2,['text'=>$t('¿Sobre qué producto desea información?','Which product would you like to learn about?'),'variable'=>'product','options'=>[
@@ -136,7 +138,7 @@ final class NivoFlowPresets
             $choices[]=$option($labels['human'],'human','request_human');
             $choices[]=$option($labels['finish'],'finish','end');
             $add('followup','menu',5,5,['text'=>$followUp,'variable'=>'intent','options'=>$choices,'fallback'=>$company?'general_lookup':'lookup']);
-            $add('unavailable','message',6,4,['text'=>$t('No encontré información autorizada para responder con certeza. Puede precisar su consulta o solicitar atención humana.','I could not find enough approved information to answer. You can clarify your question or request human assistance.'),'next'=>'followup']);
+            $add('unavailable','message',6,4,['text'=>$t('No encontré información autorizada para responder con certeza. Puede precisar qué tarea o función desea conocer, o solicitar atención humana.','I could not find enough approved information to answer. You can specify the task or feature you want to learn about, or request human assistance.'),'next'=>'followup']);
 
             $add('request_human','variable',4,9,['label'=>$t('Motivo de atención humana','Human assistance reason'),'variable'=>'handoff_reason','value'=>'visitor_request','next'=>'hours']);
             $add('hours','schedule',4,10,['label'=>$t('Horario de atención','Business hours'),'scheduleMode'=>'company','yes'=>'availability','no'=>'no_human']);

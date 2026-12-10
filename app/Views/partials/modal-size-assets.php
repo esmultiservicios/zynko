@@ -1,0 +1,3 @@
+<?php $modalSizeAssets=dirname(__DIR__,3).'/public/assets'; ?>
+<link rel="stylesheet" href="assets/css/zynko-modal-size.css?v=<?=filemtime($modalSizeAssets.'/css/zynko-modal-size.css')?>">
+<script defer src="assets/js/zynko-modal-size.js?v=<?=filemtime($modalSizeAssets.'/js/zynko-modal-size.js')?>"></script>
