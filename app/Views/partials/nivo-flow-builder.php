@@ -109,13 +109,12 @@ $flowAreaButton=static function(string $area,string $es,string $en)use($flowText
                 <button type="button" class="primary nivo-flow-tool-mode" data-flow-select-mode aria-pressed="true"><i class="fa-solid fa-arrow-pointer" aria-hidden="true"></i> <?=$flowText('Seleccionar y mover','Select and move')?></button>
                 <div data-flow-tools></div>
             </div>
-            <div class="nivo-flow-panel-controls" data-flow-panel-controls role="group" aria-label="<?=$flowText('Paneles del editor','Editor panels')?>"></div>
             <p data-flow-canvas-status role="status" hidden></p>
             <div class="nivo-flow-designer">
+                <div class="nivo-flow-panel-edge" data-flow-panel-edge="library"></div>
                 <aside class="nivo-flow-objects" id="nivo-flow-side-library">
                     <div class="nivo-flow-area-head">
                         <h3><i class="fa-solid fa-shapes" aria-hidden="true"></i> <?=$flowText('Biblioteca','Library')?></h3>
-                        <?php $flowAreaButton('library','biblioteca','library'); ?>
                     </div>
                     <label class="field"><input type="search" data-flow-palette aria-label="<?=$flowText('Buscar un bloque','Find a block')?>" placeholder="<?=$flowText('Buscar un bloque…','Find a block…')?>"></label>
                     <div data-flow-objects></div>
@@ -135,10 +134,10 @@ $flowAreaButton=static function(string $area,string $es,string $en)use($flowText
                 <aside class="nivo-flow-properties" id="nivo-flow-side-properties" aria-labelledby="nivo-flow-properties-title">
                     <div class="nivo-flow-area-head">
                         <h3 id="nivo-flow-properties-title"><i class="fa-solid fa-sliders" aria-hidden="true"></i> <?=$flowText('Configuración del paso','Step settings')?></h3>
-                        <?php $flowAreaButton('properties','configuración del paso','step settings'); ?>
                     </div>
                     <div data-flow-properties></div>
                 </aside>
+                <div class="nivo-flow-panel-edge" data-flow-panel-edge="properties"></div>
             </div>
         </div>
         <div id="nivo-flow-panel-settings" role="tabpanel" aria-labelledby="nivo-flow-tab-settings" data-flow-panel="settings" hidden>

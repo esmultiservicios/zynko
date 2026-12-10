@@ -576,18 +576,37 @@
   const narrowWorkspace=window.matchMedia('(max-width:1050px)');
   const panelControls=new Map();
   const setPanelVisible=(key,visible)=>{
+    const {control,head,edge,label,collapse,open}=panelControls.get(key);
     designer.classList.toggle('hide-'+key,!visible);
-    panelControls.get(key).setAttribute('aria-expanded',String(visible));
+    control.setAttribute('aria-expanded',String(visible));
+    const caption=(visible?t('Plegar','Collapse'):t('Abrir','Open'))+' '+label;
+    control.setAttribute('aria-label',caption);
+    control.title=caption;
+    control.firstElementChild.className='fa-solid fa-chevron-'+(visible?collapse:open);
+    const target=visible?head:edge;
+    if(control.parentElement!==target)target.append(control);
   };
-  for(const [key,label,icon] of [['library',t('Biblioteca','Library'),'shapes'],['properties',t('Configuración del paso','Step settings'),'sliders']]){
-    const control=button(label,icon,()=>setPanelVisible(key,designer.classList.contains('hide-'+key)));
-    control.dataset.tone='slate';
-    q('[data-flow-panel-controls]').append(control);
-    panelControls.set(key,control);
+  for(const [key,label,collapse,open] of [['library',t('Biblioteca','Library'),'left','right'],['properties',t('Configuración del paso','Step settings'),'right','left']]){
+    const control=document.createElement('button');
+    const head=q('#nivo-flow-side-'+key+' .nivo-flow-area-head'),edge=q('[data-flow-panel-edge="'+key+'"]');
+    control.type='button';control.className='nivo-flow-panel-chevron';
+    control.append(mark('chevron-'+collapse));
+    panelControls.set(key,{control,head,edge,label,collapse,open});
     control.dataset.canvasView=key;
-    control.setAttribute('aria-expanded','true');
     control.setAttribute('aria-controls','nivo-flow-side-'+key);
+    control.addEventListener('click',()=>{
+      const visible=designer.classList.contains('hide-'+key);
+      if(visible&&narrowWorkspace.matches)setPanelVisible(key==='library'?'properties':'library',false);
+      setPanelVisible(key,visible);
+      control.focus({preventScroll:true});
+    });
+    setPanelVisible(key,!narrowWorkspace.matches);
   }
+  narrowWorkspace.addEventListener('change',()=>{
+    if(narrowWorkspace.matches&&!designer.classList.contains('hide-library')&&!designer.classList.contains('hide-properties')){
+      setPanelVisible('library',false);
+    }
+  });
   const zoomTools=document.createElement('div');
   zoomTools.className='nivo-flow-zoom-tools';
   zoomTools.role='group';
@@ -662,7 +681,9 @@
         previousPanels=[...panelControls.keys()].map(key=>[key,!designer.classList.contains('hide-'+key)]);
         resetWorkspacePanels();
       }else{
-        for(const [key,visible] of previousPanels??[])setPanelVisible(key,visible);
+        for(const [key,visible] of previousPanels??[]){
+          setPanelVisible(key,visible&&(!narrowWorkspace.matches||key==='properties'||!previousPanels.find(([panel])=>panel==='properties')?.[1]));
+        }
         previousPanels=null;
       }
     }
