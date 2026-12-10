@@ -573,11 +573,21 @@
   };
   viewButton(t('Ajustar a vista','Fit to view'),'expand','teal',fitFlow).dataset.canvasView='fit';
   viewButton(t('Centrar','Center'),'crosshairs','slate',centerFlow).dataset.canvasView='center';
+  const narrowWorkspace=window.matchMedia('(max-width:1050px)');
+  const panelControls=new Map();
+  const setPanelVisible=(key,visible)=>{
+    designer.classList.toggle('hide-'+key,!visible);
+    panelControls.get(key).setAttribute('aria-expanded',String(visible));
+  };
   for(const [key,label,icon] of [['library',t('Biblioteca','Library'),'shapes'],['properties',t('Configuración del paso','Step settings'),'sliders']]){
     const control=viewButton(label,icon,'slate',()=>{
-      const collapsed=designer.classList.toggle('hide-'+key);
-      control.setAttribute('aria-expanded',String(!collapsed));
+      const visible=designer.classList.contains('hide-'+key);
+      if(visible&&narrowWorkspace.matches&&editorPanel.dataset.expandedArea==='canvas'){
+        setPanelVisible(key==='library'?'properties':'library',false);
+      }
+      setPanelVisible(key,visible);
     });
+    panelControls.set(key,control);
     control.dataset.canvasView=key;
     control.setAttribute('aria-expanded','true');
     control.setAttribute('aria-controls','nivo-flow-side-'+key);
@@ -640,6 +650,13 @@
   const editorPanel=q('[data-flow-panel=editor]');
   const areaButtons=[...editorPanel.querySelectorAll('[data-flow-area-toggle]')];
   const editorHome=document.createComment('NIVO flow builder');
+  let previousPanels=null;
+  const resetWorkspacePanels=()=>{
+    for(const key of panelControls.keys())setPanelVisible(key,!narrowWorkspace.matches);
+  };
+  narrowWorkspace.addEventListener('change',()=>{
+    if(editorPanel.dataset.expandedArea==='canvas')resetWorkspacePanels();
+  });
   const toggleArea=control=>{
     const area=control.dataset.flowAreaToggle;
     const expanded=editorPanel.dataset.expandedArea!==area;
@@ -647,6 +664,15 @@
       parkedCanvas={left:viewport.scrollLeft,top:viewport.scrollTop};
     }
     editorPanel.classList.toggle('is-expanded',expanded);
+    if(area==='canvas'){
+      if(expanded){
+        previousPanels=[...panelControls.keys()].map(key=>[key,!designer.classList.contains('hide-'+key)]);
+        resetWorkspacePanels();
+      }else{
+        for(const [key,visible] of previousPanels??[])setPanelVisible(key,visible);
+        previousPanels=null;
+      }
+    }
     if(expanded){
       editorPanel.dataset.expandedArea=area;
       root.before(editorHome);

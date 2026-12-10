@@ -122,7 +122,7 @@ $flowAreaButton=static function(string $area,string $es,string $en)use($flowText
                 <section class="nivo-flow-canvas-stage" id="nivo-flow-side-canvas">
                     <div class="nivo-flow-area-head">
                         <h3><i class="fa-solid fa-sitemap" aria-hidden="true"></i> <?=$flowText('Lienzo','Canvas')?></h3>
-                        <?php $flowAreaButton('canvas','lienzo','canvas'); ?>
+                        <?php $flowAreaButton('canvas','área de trabajo','workspace'); ?>
                     </div>
                     <div class="nivo-flow-board-wrap" tabindex="0" aria-label="<?=$flowText('Lienzo de bloques','Block canvas')?>">
                         <div class="nivo-flow-board"><canvas data-flow-links aria-hidden="true"></canvas><div data-flow-nodes></div></div>

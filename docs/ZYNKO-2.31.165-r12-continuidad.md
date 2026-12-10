@@ -161,3 +161,9 @@ Cambios principales en `app/Services/NivoFlow*.php`, `app/Support/NivoFlowRoutes
 
 - El historial inicial y el refresco de Bandeja consultan la misma identidad externa de la conversación, acotada a la empresa. Si falta un nombre o solo existe un identificador de canal, se muestra Contacto o Visitante web. No se usa el nombre del agente asignado.
 - PHP y JavaScript conservan el encabezado de las salidas y sus controles. La prueba del renderizador confirmó encabezado, orden, escape del nombre y controles para texto, PDF y PDF con comentario, así como los nombres genéricos en Messenger y NIVO Web Chat. La tarjeta PDF se representó con un sustituto de prueba. Quedan pendientes la validación en navegador con mensajes entrantes reales, la apertura del PDF y la inspección visual en escritorio y móvil. Los servicios del entorno aislado no estaban escuchando durante esta comprobación.
+
+## NIVO Flow Builder · Área de trabajo ampliada
+
+- Expandir desde Lienzo conserva la Biblioteca, el Lienzo y Configuración del paso en la misma instancia del editor. Los controles existentes de Biblioteca y Configuración permiten plegarlas y reabrirlas en escritorio. En pantalla estrecha se abren a demanda sobre el área de trabajo, una a la vez.
+- Restaurar recupera la visibilidad anterior de los paneles. El cambio de vista conserva el borrador y el bloque seleccionado porque no reemplaza el editor. Se mantienen zoom, minimapa, Guardar borrador y Simular.
+- Validación disponible mediante sintaxis PHP y JavaScript y el smoke de flujos. Queda pendiente la evidencia de Atención general en navegador a ambos tamaños. No se publicó ningún flujo.
