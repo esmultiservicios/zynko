@@ -518,10 +518,15 @@
     record();for(const node of group)node[axis]=value;
     reposition();
   };
-  const scale=(next,anchorX=padX,anchorY=padY)=>{
+  const scale=(next,anchorX=workingView?viewport.clientWidth/2:padX,anchorY=workingView?viewport.clientHeight/2:padY)=>{
     if(workingView){
-      workZoom=Math.max(minZoom,Math.min(maxZoom,next));
+      const offset=workMap.getBoundingClientRect().left-viewport.getBoundingClientRect().left+viewport.scrollLeft;
+      const pointX=(viewport.scrollLeft+anchorX-offset)/workZoom;
+      const pointY=(viewport.scrollTop+anchorY)/workZoom;
+      workZoom=Math.max(workMinZoom(),Math.min(maxZoom,next));
       workMap.style.zoom=String(workZoom);
+      const newOffset=workMap.getBoundingClientRect().left-viewport.getBoundingClientRect().left+viewport.scrollLeft;
+      viewport.scrollTo(pointX*workZoom+newOffset-anchorX,pointY*workZoom-anchorY);
       q('[data-flow-zoom]').value=Math.round(workZoom*100)+'%';
       try{const key=workZoomKey();if(key)localStorage.setItem(key,String(workZoom));}catch(_){}
       syncTools();return;
@@ -542,6 +547,7 @@
   viewTools.setAttribute('aria-label',t('Vistas del flujo','Flow views'));
   viewport.parentElement.querySelector('.nivo-flow-area-head').before(viewTools);
   let workingView=false, activeBranch=null, workZoom=.85;
+  const workMinZoom=()=>viewport.clientWidth<520?1:.6;
   const workZoomKey=()=>flow?.id?'zynko.flow-work-zoom.'+flow.id:null;
   const focusWorkNode=id=>[...workMap.querySelectorAll('[data-work-node]')]
     .find(card=>card.dataset.workNode===id)?.focus();
@@ -572,67 +578,127 @@
       if(node.type==='menu'||edges(node).filter(port=>graph.has(port.target[port.key])).length>1&&node!==start)break;
     }
     const hub=path.at(-1);
-    const ports=hub?edges(hub).filter(port=>graph.has(port.target[port.key])):[];
+    const ports=hub?edges(hub).filter(port=>graph.has(port.target[port.key])&&!(hub===start&&port.key==='query')):[];
     const column=document.createElement('div');column.className='nivo-flow-work-path';
-    path.forEach(node=>column.append(workCard(node)));
     const branches=document.createElement('div');branches.className='nivo-flow-work-branches';
-    const shortcut=(id,returning=false,edgeLabel='')=>{
+    const shortcut=(id,returning=false,edgeLabel='',direct=false)=>{
       const node=graph.get(id);
       const title=returning&&node.type==='menu'?t('Volver al menú','Return to menu'):nodeName(node);
-      const control=button(edgeLabel?edgeLabel+' · '+title:title,'arrow-turn-up',()=>{
+      const caption=direct?edgeLabel:edgeLabel?edgeLabel+' · '+title:title;
+      const control=button(caption,direct?'comment':'arrow-turn-up',()=>{
         selectNode(id);
         renderWorkMap();
         focusWorkNode(id);
-      },'secondary-action nivo-flow-work-return');
+      },'nivo-flow-work-return');
       control.title=nodeName(node);
       return control;
     };
-    if(start&&hub!==start){
-      for(const port of edges(start))if(port.key!=='next'&&graph.has(port.target[port.key])){
-        column.append(shortcut(port.target[port.key],false,port.label));
+    for(const node of path){
+      const card=workCard(node);
+      const row=document.createElement('div');row.className='nivo-flow-work-stage';
+      row.append(card);
+      if(node===start&&graph.has(start.query)){
+        const direct=shortcut(start.query,false,t('Pregunta directa','Direct question'),true);
+        direct.classList.add('nivo-flow-work-direct');
+        row.append(direct);
       }
+      column.append(row);
     }
+    let steps=null;
     for(const [index,port] of ports.entries()){
       const destination=graph.get(port.target[port.key]);
-      const detail=document.createElement('section');detail.className='nivo-flow-work-branch';
       const title=hub.type==='menu'&&port.key!=='fallback'?port.target.label:port.key==='fallback'?port.label:nodeName(destination);
-      const opener=button(title||nodeName(destination),'code-branch',()=>{
+      const opener=button(title||nodeName(destination),types[destination.type][2],()=>{
         activeBranch=activeBranch===index?null:index;renderWorkMap();
         workMap.querySelector('[data-work-branch="'+index+'"]')?.focus({preventScroll:true});
-      });
+      },'nivo-flow-work-branch');
+      opener.lastChild.replaceWith(text('span',title||nodeName(destination)));
       opener.dataset.workBranch=String(index);
-      opener.setAttribute('aria-expanded',String(activeBranch===index));detail.append(opener);
+      opener.setAttribute('aria-expanded',String(activeBranch===index));
+      branches.append(opener);
       if(activeBranch===index){
-        const steps=document.createElement('div');steps.className='nivo-flow-work-path';
+        steps=document.createElement('div');steps.className='nivo-flow-work-path nivo-flow-work-detail';
         const visited=new Set(seen);
         const appendSteps=(container,id,edgeLabel='')=>{
           if(visited.has(id)){container.append(shortcut(id,true,edgeLabel));return;}
           const node=graph.get(id);
           if(!node)return;
+          if(node.type==='menu'&&id!==destination.id){container.append(shortcut(id,true,edgeLabel));return;}
           visited.add(id);container.append(workCard(node,edgeLabel?edgeLabel+' · '+nodeName(node):nodeName(node)));
           const outgoing=edges(node).filter(edge=>graph.has(edge.target[edge.key]));
-          const routes=outgoing.length>1?document.createElement('div'):container;
-          if(routes!==container){routes.className='nivo-flow-work-branches';container.append(routes);}
-          for(const edge of outgoing){
-            const next=edge.target[edge.key];
-            const lane=routes!==container?document.createElement('div'):container;
-            if(lane!==container){lane.className='nivo-flow-work-path';routes.append(lane);}
-            const label=node.type==='menu'&&edge.key==='next'?edge.target.label:edge.label;
-            appendSteps(lane,next,label);
+          if(node.type==='menu'){
+            for(const edge of outgoing){
+              container.append(shortcut(edge.target[edge.key],false,edge.key==='next'?edge.target.label:edge.label));
+            }
+            return;
+          }
+          if(outgoing.length)appendSteps(container,outgoing[0].target[outgoing[0].key]);
+          if(outgoing.length>1){
+            const alternatives=document.createElement('div');alternatives.className='nivo-flow-work-alternatives';
+            for(const edge of outgoing.slice(1))alternatives.append(shortcut(edge.target[edge.key],true,edge.label));
+            container.append(alternatives);
           }
         };
         appendSteps(steps,destination.id);
-        detail.append(steps);
       }
-      branches.append(detail);
     }
-    workMap.replaceChildren(column,branches);
+    workMap.replaceChildren(column);
+    if(ports.length)workMap.append(branches);
+    if(steps)workMap.append(steps);
     if(graph.has(selection)&&![...workMap.querySelectorAll('[data-work-node]')].some(card=>card.dataset.workNode===selection)){
       const selected=document.createElement('div');selected.className='nivo-flow-work-selected';
       selected.append(text('small',t('Bloque seleccionado','Selected block')),workCard(graph.get(selection)));
       workMap.append(selected);
     }
     workMap.style.zoom=String(workZoom);
+    layoutWorkMap();
+  };
+  const layoutWorkMap=()=>{
+    if(!workingView||!viewport.clientWidth)return;
+    if(workZoom<workMinZoom()){
+      workZoom=workMinZoom();
+      workMap.style.zoom=String(workZoom);
+      q('[data-flow-zoom]').value=Math.round(workZoom*100)+'%';
+      syncTools();
+    }
+    workMap.style.width=Math.floor(viewport.clientWidth/(viewport.clientWidth<520?1:.85))+'px';
+    const base=workMap.getBoundingClientRect(),toLocal=(value,offset)=>(value-offset)/workZoom;
+    const branchRow=workMap.querySelector('.nivo-flow-work-branches');
+    if(!branchRow)return;
+    const hub=workMap.querySelector('.nivo-flow-work-stage:last-child [data-work-node]').getBoundingClientRect();
+    const controls=[...branchRow.children];
+    const active=controls.find(control=>control.getAttribute('aria-expanded')==='true');
+    const detail=workMap.querySelector('.nivo-flow-work-detail');
+    if(active&&detail){
+      const box=active.getBoundingClientRect();
+      detail.style.setProperty('--work-branch-center',toLocal((box.left+box.right)/2,base.left)+'px');
+    }
+    workMap.querySelector('.nivo-flow-work-links')?.remove();
+    const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+    svg.classList.add('nivo-flow-work-links');svg.setAttribute('aria-hidden','true');
+    const addLine=d=>{
+      const line=document.createElementNS(svg.namespaceURI,'path');
+      line.setAttribute('d',d);svg.append(line);
+    };
+    const x=toLocal((hub.left+hub.right)/2,base.left),y=toLocal(hub.bottom,base.top);
+    const boxes=controls.map(control=>control.getBoundingClientRect());
+    const busY=toLocal(boxes[0].top,base.top)-12;
+    const wraps=boxes.some(box=>Math.abs(box.top-boxes[0].top)>2);
+    for(const box of boxes){
+      const endX=toLocal((box.left+box.right)/2,base.left),endY=toLocal(box.top,base.top);
+      addLine(wraps?`M${x} ${y}V${busY}H8V${endY-5}H${endX}V${endY}`:`M${x} ${y}V${busY}H${endX}V${endY}`);
+      addLine(`M${endX-3} ${endY-4}L${endX} ${endY}L${endX+3} ${endY-4}`);
+    }
+    if(active&&detail?.firstElementChild){
+      const from=active.getBoundingClientRect(),to=detail.firstElementChild.getBoundingClientRect();
+      const startX=toLocal((from.left+from.right)/2,base.left),startY=toLocal(from.bottom,base.top);
+      const endX=toLocal((to.left+to.right)/2,base.left),endY=toLocal(to.top,base.top);
+      const bendY=endY-10;
+      if(!wraps)addLine(`M${startX} ${startY}V${bendY}H${endX}V${endY}`);
+      else addLine(`M${startX} ${startY}v4H12V${bendY}H${endX}V${endY}`);
+      addLine(`M${endX-3} ${endY-4}L${endX} ${endY}L${endX+3} ${endY-4}`);
+    }
+    workMap.prepend(svg);
   };
   const showWorkView=enabled=>{
     if(!flow)return;
@@ -643,18 +709,29 @@
     fullViewButton.setAttribute('aria-pressed',String(!enabled));
     if(enabled){
       try{const stored=Number(localStorage.getItem(workZoomKey()));if(stored>=minZoom&&stored<=maxZoom)workZoom=stored;}catch(_){}
+      workZoom=Math.max(workMinZoom(),workZoom);
       geometry=graphGeometry();
       renderWorkMap();viewport.scrollTo(0,0);drawMinimap();
       q('[data-flow-zoom]').value=Math.round(workZoom*100)+'%';
     }else if(viewport.clientWidth){updateLayout();draw();centerFlow();}
     syncTools();
   };
-  const workViewButton=button(t('Vista de trabajo','Work view'),'sitemap',()=>showWorkView(true));
-  const fullViewButton=button(t('Vista completa','Full view'),'layer-group',()=>showWorkView(false));
+  const workViewButton=button(t('Vista de trabajo','Work view'),'sitemap',()=>showWorkView(true),'nivo-flow-map-view');
+  const fullViewButton=button(t('Vista completa','Full view'),'layer-group',()=>showWorkView(false),'nivo-flow-map-view');
   workViewButton.setAttribute('aria-pressed','false');fullViewButton.setAttribute('aria-pressed','true');
   viewTools.append(workViewButton,fullViewButton);
   const fitFlow=()=>{
-    if(workingView)return;
+    if(workingView){
+      if(!viewport.clientHeight)return;
+      const height=workMap.scrollHeight;
+      scale(Math.min(1,viewport.clientWidth/workMap.offsetWidth,(viewport.clientHeight-16)/height),0,0);
+      layoutWorkMap();
+      const detail=workMap.querySelector('.nivo-flow-work-detail');
+      if(detail&&height*workZoom>viewport.clientHeight){
+        viewport.scrollTo(0,viewport.scrollTop+detail.getBoundingClientRect().top-viewport.getBoundingClientRect().top-32);
+      }else centerFlow();
+      return;
+    }
     fitPending=!viewport.clientWidth||!viewport.clientHeight;
     if(fitPending)return;
     updateLayout();
@@ -755,7 +832,7 @@
     tools.append(control);
     return control;
   };
-  viewButton(t('Ajustar a vista','Fit to view'),'expand','teal',()=>{if(workingView)showWorkView(false);fitFlow();}).dataset.canvasView='fit';
+  viewButton(t('Ajustar a vista','Fit to view'),'expand','teal',fitFlow).dataset.canvasView='fit';
   viewButton(t('Centrar','Center'),'crosshairs','slate',centerFlow).dataset.canvasView='center';
   const narrowWorkspace=window.matchMedia('(max-width:1050px)');
   const panelControls=new Map();
@@ -841,7 +918,7 @@
   const syncTools=()=>{
     const canRemove=selectedNodes().some(n=>n.id!=='start');
     const activeZoom=workingView?workZoom:zoom;
-    const disabled={duplicate:!canRemove,delete:!canRemove,focusBranch:workingView||!focusedBranch&&!selection,alignX:selectedIds.size<2,alignY:selectedIds.size<2,undo:!undoStack.length,redo:!redoStack.length,zoomOut:activeZoom<=minZoom,zoomIn:activeZoom>=maxZoom};
+    const disabled={duplicate:!canRemove,delete:!canRemove,focusBranch:workingView||!focusedBranch&&!selection,alignX:selectedIds.size<2,alignY:selectedIds.size<2,undo:!undoStack.length,redo:!redoStack.length,zoomOut:activeZoom<=(workingView?workMinZoom():minZoom),zoomIn:activeZoom>=maxZoom};
     for(const [key,control] of toolButtons)control.disabled=!!disabled[key];
     const multi=toolButtons.get('multi');
     const branch=toolButtons.get('focusBranch');
@@ -1580,7 +1657,7 @@
     event.preventDefault();
     const rect=viewport.getBoundingClientRect();
     const factor=Math.exp(-Math.sign(event.deltaY)*Math.min(.22,Math.abs(event.deltaY)*.0025*(event.deltaMode?16:1)));
-    scale(zoom*factor,event.clientX-rect.left,event.clientY-rect.top);
+    scale((workingView?workZoom:zoom)*factor,event.clientX-rect.left,event.clientY-rect.top);
   },{passive:false});
   viewport.addEventListener('scroll',drawMinimap,{passive:true});
   const navigateMini=event=>{
@@ -1637,7 +1714,8 @@
     });
   });
   new ResizeObserver(()=>{
-    if(!flow||!viewport.clientWidth||workingView)return;
+    if(!flow||!viewport.clientWidth)return;
+    if(workingView){layoutWorkMap();return;}
     if(fitPending)fitFlow();
     else{updateLayout();draw();}
   }).observe(viewport);
