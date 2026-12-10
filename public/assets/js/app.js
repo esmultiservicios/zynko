@@ -1184,8 +1184,11 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
  const stateLabel=state=>messageState[state]?zynkoUiLang(...messageState[state].slice(0,2)):zynkoUiLang('Sin confirmación','Not confirmed');
  const messageHtml=m=>{
    const out=m.direction==='out',bot=m.sender_type==='bot',body=cleanAgentBody(m),at=String(m.sent_at||''),state=out&&!['webchat','email'].includes(current().box?.dataset.channelType||'webchat')?String(m.status||''):'';
-   const sender=bot?'NIVO · '+zynkoUiLang('Agente virtual','Virtual agent'):out?(m.sender_type==='system'?zynkoUiLang('Sistema','System'):zynkoUiLang('Agente','Agent')+(m.sender_name?' · '+m.sender_name:'')):'';
-   const who=sender?`<b class="message-sender ${bot?'sender-nivo':'sender-agent'}"><i class="fa-solid ${bot?'fa-robot':'fa-user'}" aria-hidden="true"></i> ${esc(sender)}</b>`:'';
+   const incoming=current().box?.dataset;
+   const sender=out
+     ? (bot?'NIVO · '+zynkoUiLang('Agente virtual','Virtual agent'):m.sender_type==='system'?zynkoUiLang('Sistema','System'):zynkoUiLang('Agente','Agent')+(m.sender_name?' · '+m.sender_name:''))
+     : incoming?.incomingSenderName||(incoming?.channelType==='webchat'?zynkoUiLang('Visitante web','Web visitor'):zynkoUiLang('Contacto','Contact'));
+   const who=sender?`<b class="message-sender ${out&&bot?'sender-nivo':'sender-agent'}"><i class="fa-solid ${out&&bot?'fa-robot':'fa-user'}" aria-hidden="true"></i> ${esc(sender)}</b>`:'';
    let media='';try{media=window.ZynkoInboxMedia.html(m)}catch(_){}
    const receipt=messageState[state]?`<span class="message-receipt" data-delivery="${esc(state)}" title="${esc(stateLabel(state))}" aria-label="${esc(stateLabel(state))}"><i class="fa-solid ${messageState[state][2]}" aria-hidden="true"></i></span>`:'';
    const failure=state==='failed'?`<div class="message-failure"><span title="${esc(m.delivery_error||'')}"><i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i> ${zynkoUiLang('No entregado','Not delivered')}</span>${m.delivery_error?`<button type="button" class="message-retry" data-message-action="info" title="${esc(zynkoUiLang('Ver motivo del error','View failure reason'))}"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> ${zynkoUiLang('Motivo','Reason')}</button>`:''}${m.outbox_state!=='superseded'?`<button type="button" class="message-retry" data-message-action="retry"><i class="fa-solid fa-rotate-right"></i> ${zynkoUiLang('Reintentar','Retry')}</button>`:''}</div>`:'';
@@ -1265,7 +1268,8 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
      if(fact&&value&&fact.textContent!==value)fact.textContent=value;
    }
    box.dataset.today=data.today;box.dataset.yesterday=data.yesterday;
-   const signature=JSON.stringify([data.today,data.messages]);
+   box.dataset.incomingSenderName=data.conversation.incoming_sender_name||'';
+   const signature=JSON.stringify([data.today,box.dataset.incomingSenderName,data.messages]);
    if(box!==lastBox||signature!==last){lastBox=box;last=signature;render(box,data.messages);}
  };
  const refreshList=async()=>{

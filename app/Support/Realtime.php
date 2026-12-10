@@ -171,12 +171,27 @@ function zynkoInboxSnapshot(PDO $pdo, int $tenant, int $conversation): ?array
 {
     $chat=zynkoInboxConversation($pdo,$tenant,$conversation);
     if(!$chat)return null;
+    $chat['incoming_sender_name']=zynkoInboxIncomingSenderName($pdo,$tenant,$conversation);
     $q=$pdo->prepare('SELECT m.id,m.direction,m.sender_type,m.sender_user_id,m.type,m.body,m.media_json,m.status,m.sent_at,u.name sender_name,o.last_error delivery_error,o.state outbox_state
         FROM messages m LEFT JOIN users u ON u.id=m.sender_user_id
         LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id
         WHERE m.tenant_id=? AND m.conversation_id=? ORDER BY m.sent_at,m.id');
     $q->execute([$tenant,$conversation]);
     return ['conversation'=>$chat,'messages'=>$q->fetchAll(PDO::FETCH_ASSOC),'today'=>date('Y-m-d'),'yesterday'=>date('Y-m-d',strtotime('-1 day'))];
+}
+
+/** Inbox threads have one external contact, independent of the assigned agent. */
+function zynkoInboxIncomingSenderName(PDO $pdo, int $tenant, int $conversation): string
+{
+    $q=$pdo->prepare("SELECT TRIM(ct.name) FROM conversations c
+        JOIN contacts ct ON ct.id=c.contact_id AND ct.tenant_id=c.tenant_id
+        WHERE c.id=? AND c.tenant_id=?
+          AND NOT EXISTS (SELECT 1 FROM contact_identities ci
+            WHERE ci.tenant_id=c.tenant_id AND ci.channel_id=c.channel_id AND ci.contact_id=ct.id
+              AND ci.external_id=TRIM(ct.name))");
+    $q->execute([$conversation,$tenant]);
+    $name=trim((string)$q->fetchColumn());
+    return preg_match('/^\+?[0-9][0-9 ().-]*$/D',$name)?'':$name;
 }
 
 function zynkoInboxNotificationContext(PDO $pdo, int $tenant, int $conversation, int $message): ?array
