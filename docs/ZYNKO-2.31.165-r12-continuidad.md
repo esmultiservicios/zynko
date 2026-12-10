@@ -188,3 +188,9 @@ Cambios principales en `app/Services/NivoFlow*.php`, `app/Support/NivoFlowRoutes
 - **Modales.** El control compartido amplía el modal activo al viewport sin reconstruir sus campos. A 1440 y 390 px se comprobaron el simulador, Configurar WhatsApp Business y el visor PDF, verificando dimensiones completas y conservación de la conversación y la referencia del archivo. En una pantalla de prueba con los componentes reales, solo la confirmación superior se amplió y el dato del formulario inferior siguió presente al cerrarla. El PDF llegó al visor integrado, que no mostró la página del documento en la captura inicial.
 - **Editor.** La medición de rutas de Atención general redujo de 59 a 37 las intersecciones ortogonales entre 40 conexiones; los datos del grafo, excepto las coordenadas, permanecieron idénticos. Se capturaron antes y después en escritorio y la vista ampliada estrecha. Enfocar rama y Vista completa se probaron en el editor. Configuración midió 7 px entre etiqueta y campo y 16 px entre grupos a 1440 y 390 px, normal y ampliado.
 - Se retiraron la empresa, cuenta, datos y archivos ficticios. No se publicó el flujo.
+
+## NIVO · Autoacomodo compacto y botón de tamaño del modal
+
+- Atención general conserva el tamaño de las tarjetas. El autoacomodo reduce el paso horizontal de 200 a 188 px y el vertical de 112 a 100 px. La geometría de prueba bajó de 814 × 1106 a 778 × 998 px con 37 cruces y 40 conexiones en ambas mediciones. El cambio solo se aplica al ejecutar Organizar.
+- Se registró el antes y después al 60 % en Laragon. Configuración del paso midió 7 px entre etiqueta y campo y 12 px entre grupos a 1440 y 390 px.
+- El botón general de tamaño queda en verde petróleo sólido con icono blanco. Se verificaron Expandir, Restaurar y foco visible, con capturas del simulador en escritorio y móvil. Se conservaron la X azul y el control del chat. Se retiró la cuenta temporal. No se guardó ni se publicó el borrador.

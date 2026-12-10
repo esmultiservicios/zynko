@@ -1,11 +1,12 @@
 .zynko-modal-size {
   display:inline-grid!important;place-items:center;flex:0 0 40px!important;
   width:40px!important;min-width:40px!important;height:40px!important;
-  padding:0!important;margin:0 0 0 auto!important;border:1px solid var(--line,#dce8ed)!important;
-  border-radius:10px;background:var(--surface2,#edf5f9)!important;color:var(--text,#102b40)!important;
+  padding:0!important;margin:0 0 0 auto!important;border:1px solid var(--nivo-button-teal,#086559)!important;
+  border-radius:10px;background:var(--nivo-button-teal,#086559)!important;color:#fff!important;
   cursor:pointer;
 }
-.zynko-modal-size:hover,.zynko-modal-size[aria-pressed=true] {border-color:currentColor!important}
+.zynko-modal-size i {color:inherit!important}
+.zynko-modal-size:hover {background:#07554c!important}
 .zynko-modal-size:focus-visible {outline:2px solid var(--accent,#00877c);outline-offset:2px}
 .zynko-modal-size + :is(.modal-close,.zc-close,[data-security-close],#closeSearch) {margin-inline-start:4px!important}
 .zynko-modal-size-corner {position:absolute;inset:12px 12px auto auto;z-index:1}

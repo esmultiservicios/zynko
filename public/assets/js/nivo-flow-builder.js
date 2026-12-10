@@ -580,7 +580,7 @@
       if(deep)return {node,x:24+Math.floor(index/20)*Math.floor(2150/lanes),y:30+index%20*80};
       const row=rows.findIndex(list=>list.includes(node));
       const column=rows[row].indexOf(node)+(width-rows[row].length)/2;
-      return {node,x:24+Math.round(column*200),y:30+row*Math.min(112,Math.floor(1570/Math.max(1,rows.length-1)))};
+      return {node,x:24+Math.round(column*188),y:30+row*Math.min(100,Math.floor(1570/Math.max(1,rows.length-1)))};
     });
     if(points.some(({node,x,y})=>node.x!==x||node.y!==y)){
       record();points.forEach(({node,x,y})=>Object.assign(node,{x,y}));reposition();
