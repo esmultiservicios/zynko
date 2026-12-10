@@ -580,13 +580,9 @@
     panelControls.get(key).setAttribute('aria-expanded',String(visible));
   };
   for(const [key,label,icon] of [['library',t('Biblioteca','Library'),'shapes'],['properties',t('Configuración del paso','Step settings'),'sliders']]){
-    const control=viewButton(label,icon,'slate',()=>{
-      const visible=designer.classList.contains('hide-'+key);
-      if(visible&&narrowWorkspace.matches&&editorPanel.dataset.expandedArea==='canvas'){
-        setPanelVisible(key==='library'?'properties':'library',false);
-      }
-      setPanelVisible(key,visible);
-    });
+    const control=button(label,icon,()=>setPanelVisible(key,designer.classList.contains('hide-'+key)));
+    control.dataset.tone='slate';
+    q('[data-flow-panel-controls]').append(control);
     panelControls.set(key,control);
     control.dataset.canvasView=key;
     control.setAttribute('aria-expanded','true');
@@ -654,9 +650,6 @@
   const resetWorkspacePanels=()=>{
     for(const key of panelControls.keys())setPanelVisible(key,!narrowWorkspace.matches);
   };
-  narrowWorkspace.addEventListener('change',()=>{
-    if(editorPanel.dataset.expandedArea==='canvas')resetWorkspacePanels();
-  });
   const toggleArea=control=>{
     const area=control.dataset.flowAreaToggle;
     const expanded=editorPanel.dataset.expandedArea!==area;
@@ -1312,10 +1305,17 @@
     setup.addEventListener('submit',event=>{event.preventDefault();submit(initial.value);});
     form.addEventListener('submit',event=>{event.preventDefault();submit(input.value);});
     side.append(config,debug);layout.append(side,chat);tracking();
+    const expanded=editorPanel.classList.contains('is-expanded');
     Swal.fire({title:t('Simulador de NIVO','NIVO simulator'),width:'min(1200px, calc(100vw - 40px))',
       customClass:{popup:'nivo-simulator-dialog'},workspace:{icon:'fa-solid fa-play',subtitle:simulationName},
       html:layout,showConfirmButton:false,
-      didOpen:()=>initial.focus({preventScroll:true}),willClose:()=>{dismissed=true;}});
+      didOpen:()=>{
+        if(expanded)editorPanel.inert=true;
+        initial.focus({preventScroll:true});
+      },willClose:()=>{
+        if(expanded)editorPanel.inert=false;
+        dismissed=true;
+      }});
   };
   const newDraft=(title,graph)=>{
     activeTab='editor';library.open=false;

@@ -109,6 +109,7 @@ $flowAreaButton=static function(string $area,string $es,string $en)use($flowText
                 <button type="button" class="primary nivo-flow-tool-mode" data-flow-select-mode aria-pressed="true"><i class="fa-solid fa-arrow-pointer" aria-hidden="true"></i> <?=$flowText('Seleccionar y mover','Select and move')?></button>
                 <div data-flow-tools></div>
             </div>
+            <div class="nivo-flow-panel-controls" data-flow-panel-controls role="group" aria-label="<?=$flowText('Paneles del editor','Editor panels')?>"></div>
             <p data-flow-canvas-status role="status" hidden></p>
             <div class="nivo-flow-designer">
                 <aside class="nivo-flow-objects" id="nivo-flow-side-library">

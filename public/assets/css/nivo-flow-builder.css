@@ -80,6 +80,8 @@ main:has(#nivo-flow-builder:not([hidden])) :is([data-zynko-fold=nivo-explore],[d
 .theme-dark .nivo-section-choice[data-tone=sky] { --nivo-section-color:#93e2ef; }
 .select2-results__option--highlighted .nivo-section-choice i { color:#cff9f1; }
 #nivo-flow-builder .nivo-flow-tools { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+#nivo-flow-builder .nivo-flow-panel-controls { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:8px; }
+#nivo-flow-builder .nivo-flow-panel-controls button { width:auto; margin:0; }
 #nivo-flow-builder .nivo-flow-tool-mode { min-height:36px; padding:6px 9px; width:auto; margin:0; font-weight:700; }
 #nivo-flow-builder .nivo-flow-tool-mode[aria-pressed=false] { background:#1e4665!important; }
 #nivo-flow-builder [data-flow-tools] { flex:1; display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
@@ -277,7 +279,7 @@ body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!imp
 #nivo-flow-builder [data-expanded-area=properties]{--nivo-expanded-grid:"properties"}
 #nivo-flow-builder [data-expanded-area=library] :is(.nivo-flow-canvas-stage,.nivo-flow-properties),
 #nivo-flow-builder [data-expanded-area=properties] :is(.nivo-flow-objects,.nivo-flow-canvas-stage),
-#nivo-flow-builder [data-expanded-area]:not([data-expanded-area=canvas]) :is(.nivo-flow-tools,[data-flow-canvas-status]),
+#nivo-flow-builder [data-expanded-area]:not([data-expanded-area=canvas]) :is(.nivo-flow-tools,.nivo-flow-panel-controls,[data-flow-canvas-status]),
 #nivo-flow-builder [data-expanded-area=canvas] [data-flow-area-toggle]:not([data-flow-area-toggle=canvas]){display:none}
 #nivo-flow-builder [data-expanded-area] :is(.nivo-flow-objects,.nivo-flow-properties,.nivo-flow-canvas-stage){height:100%}
 #nivo-flow-builder [data-expanded-area=canvas] .nivo-flow-designer{grid-template-rows:minmax(0,1fr)}
@@ -291,6 +293,12 @@ body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!imp
   }
   #nivo-flow-builder [data-expanded-area=canvas] .nivo-flow-properties{justify-self:end}
   #nivo-flow-builder [data-expanded-area=canvas] .nivo-flow-objects [data-flow-objects]{display:grid}
+  #nivo-flow-builder [data-expanded-area=canvas] .nivo-flow-designer:not(.hide-library):not(.hide-properties) .nivo-flow-objects{
+    align-self:start;max-height:calc(50% - 50px)
+  }
+  #nivo-flow-builder [data-expanded-area=canvas] .nivo-flow-designer:not(.hide-library):not(.hide-properties) .nivo-flow-properties{
+    align-self:end;max-height:calc(50% - 4px);margin-top:0
+  }
 }
 #nivo-flow-builder [data-expanded-area=library] .nivo-flow-objects{display:grid;grid-template-rows:auto auto minmax(0,1fr);align-content:stretch}
 #nivo-flow-builder [data-expanded-area=library] [data-flow-objects]{
