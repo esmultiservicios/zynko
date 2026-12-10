@@ -1,3 +1,16 @@
+function zynkoInboxAttachments(message) {
+ const raw=message?.media_json;
+ if(Array.isArray(raw))return raw;
+ try{const assets=JSON.parse(raw||'[]');return Array.isArray(assets)?assets:[]}catch(_){return []}
+}
+function zynkoInboxDocument(message) {
+ for(const asset of zynkoInboxAttachments(message)){
+   if(!asset||typeof asset!=='object')continue;
+   const pdf=String(asset.mime||'').toLowerCase()==='application/pdf';
+   if(pdf||asset.provider_type==='document'||message.type==='document')return {pdf};
+ }
+ return null;
+}
 const app=document.querySelector('.app');
 const zynkoUiLang=(es,en)=>document.documentElement.lang==='en'?en:es;
 
@@ -292,7 +305,8 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    const channelLabels={whatsapp:'WhatsApp',messenger:'Messenger',instagram:'Instagram',webchat:'NIVO Web Chat',threads:'Threads',thread:'Threads',telegram:'Telegram',x:'X / Twitter',twitter:'X / Twitter',email:tr('Correo','Email')};
    const channelName=channelLabels[channelType]||'';
    const contact=String(event.data?.contact_name||event.data?.conversation_name||conversation?.dataset.contactName||tr('Nuevo mensaje','New message')).slice(0,90);
-   const body=String(message.body||tr('Tienes un mensaje nuevo en ZYNKO.','You have a new message in ZYNKO.')).replace(/\s+/g,' ').slice(0,140);
+   const attachment=zynkoInboxDocument(message);
+   const body=attachment?(attachment.pdf?tr('📎 Recibiste un PDF','📎 You received a PDF'):tr('📎 Recibiste un documento','📎 You received a document')):String(message.body||tr('Tienes un mensaje nuevo en ZYNKO.','You have a new message in ZYNKO.')).replace(/\s+/g,' ').slice(0,140);
    try{
      const title=(channelName?'ZYNKO · '+channelName:'ZYNKO')+' · '+contact;
      await alerts.show(title,{body,icon:new URL('assets/img/favicon.svg',location.href).href,tag:'zynko-msg-'+id,silent:!soundEnabled()},{scope:alerts.scope,conversation:cid,message:mid});
@@ -1165,7 +1179,7 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  let revision=0,last='',lastBox=null,lastList='',lastListUrl='',timer=0,fetching=false,queued=false,connected=false,expired=false;
  const current=()=>{const form=$('#messageForm'),box=$('#messages'),cid=form?.querySelector('[name=conversation_id]')?.value||document.querySelector('.chat[data-current-conversation]')?.dataset.currentConversation||'';return{form,box,cid}};
- const cleanAgentBody=m=>{let body=String(m?.body||'');if(m?.direction==='out'&&m?.sender_type!=='bot'){body=body.replace(/\\n/g,'\n').replace(/^\*\*(?:Agente|Agent)\s*[-·:]\s*[^\n]+\*\*\s*\n?/iu,'').trim()}return body};
+ const cleanAgentBody=m=>{let body=String(m?.body||'');if(m?.direction==='out'&&m?.sender_type!=='bot'){body=body.replace(/\\n/g,'\n').replace(/^\*\*(?:Agente|Agent)\s*[-·:]\s*[^\n]+\*\*\s*\n?/iu,'').trim()}return body.trim()==='[document]'&&zynkoInboxDocument(m)?'':body};
  const messageState={queued:['Pendiente','Pending','fa-clock'],retrying:['Reintentando','Retrying','fa-rotate'],sending:['Enviando','Sending','fa-clock'],sent:['Enviado','Sent','fa-check'],delivered:['Entregado','Delivered','fa-check-double'],read:['Leído','Read','fa-check-double'],failed:['Fallido','Failed','fa-circle-exclamation'],uncertain:['Revisar envío','Check delivery','fa-circle-question'],partial:['Envío parcial','Partial delivery','fa-triangle-exclamation']};
  const stateLabel=state=>messageState[state]?zynkoUiLang(...messageState[state].slice(0,2)):zynkoUiLang('Sin confirmación','Not confirmed');
  const messageHtml=m=>{
@@ -2236,7 +2250,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const safeRemote=u=>{try{const x=new URL(u);return x.protocol==='https:'&&!x.username&&!x.password?x.href:''}catch(_){return ''}};
  const urlFor=(f,id,k)=>{const u=String(f.url||'');if(f.provider_id||/^uploads\/(chat|quick-replies|quick_replies)\/\d+\/[A-Za-z0-9_./-]+$/.test(u)&&!u.includes('..'))return `channel-media.php?message_id=${Number(id)}&index=${Number(k)}`;return f.remote?safeRemote(u):''};
- const html=m=>{let rows=[];try{rows=JSON.parse(m.media_json||'[]')}catch(_){}if(!Array.isArray(rows))return '';const items=rows.map((f,k)=>{if(!f||typeof f!=='object')return '';const u=urlFor(f,m.id,k);if(!u)return '';const name=esc(f.name||'Adjunto'),attrs=`data-media-preview-url="${esc(u)}" data-media-preview-name="${name}"`;if(['image/jpeg','image/png','image/webp','image/gif'].includes(f.mime))return `<button type="button" class="message-image-preview" ${attrs} data-media-preview-kind="image"><img loading="lazy" referrerpolicy="no-referrer" src="${esc(u)}" alt="${name}"></button>`;if(f.mime==='application/pdf')return `<button type="button" class="soft message-pdf-preview" ${attrs} data-media-preview-kind="pdf"><i class="fa-solid fa-file-pdf"></i><span>${name}</span></button>`;return `<a class="message-file" href="${esc(u)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-paperclip"></i><span>${name}</span></a>`}).join('');return items?`<div class="message-media">${items}</div>`:''};
+ const html=m=>{const rows=zynkoInboxAttachments(m);const items=rows.map((f,k)=>{if(!f||typeof f!=='object')return '';const u=urlFor(f,m.id,k);if(!u)return '';const name=esc(f.name||'Adjunto'),attrs=`data-media-preview-url="${esc(u)}" data-media-preview-name="${name}"`;if(['image/jpeg','image/png','image/webp','image/gif'].includes(f.mime))return `<button type="button" class="message-image-preview" ${attrs} data-media-preview-kind="image"><img loading="lazy" referrerpolicy="no-referrer" src="${esc(u)}" alt="${name}"></button>`;if(f.mime==='application/pdf')return `<button type="button" class="soft message-pdf-preview" ${attrs} data-media-preview-kind="pdf"><i class="fa-solid fa-file-pdf"></i><span>${name}</span></button>`;return `<a class="message-file" href="${esc(u)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-paperclip"></i><span>${name}</span></a>`}).join('');return items?`<div class="message-media">${items}</div>`:''};
  let previewUrls=[],quickMedia=[];
  const releasePreviews=()=>{previewUrls.forEach(u=>URL.revokeObjectURL(u));previewUrls=[]};
  const fileState=()=>{

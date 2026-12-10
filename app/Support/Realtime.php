@@ -132,7 +132,7 @@ function zynkoInboxNotificationFeed(PDO $pdo, int $tenantId, ?int $after): array
         $q->execute([$tenantId]);
         return ['cursor'=>(string)$q->fetchColumn(),'events'=>[]];
     }
-    $q = $pdo->prepare("SELECT e.id AS event_id, m.id, m.conversation_id, m.body, ch.type AS channel_type, ct.name AS contact_name
+    $q = $pdo->prepare("SELECT e.id AS event_id, m.id, m.conversation_id, m.body, m.type, m.media_json, ch.type AS channel_type, ct.name AS contact_name
         FROM realtime_events e
         JOIN messages m ON m.tenant_id=e.tenant_id AND m.id=CAST(e.entity_id AS UNSIGNED)
         JOIN conversations c ON c.tenant_id=m.tenant_id AND c.id=m.conversation_id
