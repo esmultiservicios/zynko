@@ -102,6 +102,25 @@ main:has(#nivo-flow-builder:not([hidden])) :is([data-zynko-fold=nivo-explore],[d
 .nivo-flow-editor-heading{min-width:0}
 .nivo-flow-editor-heading p{margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}
 .nivo-flow-canvas-stage{position:relative;display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px;min-width:0;min-height:0;grid-area:stage}
+#nivo-flow-builder .nivo-flow-canvas-stage{grid-template-rows:auto auto minmax(0,1fr)}
+#nivo-flow-builder .nivo-flow-map-views{display:flex;flex-wrap:wrap;gap:8px}
+#nivo-flow-builder .nivo-flow-map-views button[aria-pressed="true"],
+#nivo-flow-builder .nivo-flow-work-branch button[aria-expanded="true"]{border-color:var(--nivo-icon-teal);color:var(--nivo-icon-teal)}
+#nivo-flow-builder :is(.nivo-flow-board,[data-flow-work-map])[hidden]{display:none!important}
+#nivo-flow-builder [data-flow-work-map]{box-sizing:border-box;min-height:100%;padding:20px 12px 110px}
+#nivo-flow-builder .nivo-flow-work-path{display:grid;justify-items:center;gap:16px;min-width:0}
+#nivo-flow-builder .nivo-flow-work-branches{display:flex;align-items:start;justify-content:center;flex-wrap:wrap;gap:12px;margin-top:16px}
+#nivo-flow-builder .nivo-flow-work-branch{display:grid;justify-items:center;gap:16px;min-width:0}
+#nivo-flow-builder .nivo-flow-work-branch > button,
+#nivo-flow-builder .nivo-flow-work-return{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+#nivo-flow-builder .nivo-flow-work-path > :not(:first-child){position:relative}
+#nivo-flow-builder .nivo-flow-work-path > :not(:first-child)::before{content:"";position:absolute;left:50%;top:-17px;height:16px;border-left:1px solid var(--nivo-icon-teal);pointer-events:none}
+#nivo-flow-builder .nivo-flow-work-card.nivo-flow-node{position:relative;inset:auto;width:min(190px,100%)!important;height:auto;min-height:44px;white-space:normal;overflow-wrap:anywhere}
+#nivo-flow-builder .nivo-flow-work-card[aria-pressed="true"]{outline:2px solid var(--nivo-icon-teal);outline-offset:2px}
+#nivo-flow-builder .nivo-flow-work-selected{display:grid;justify-items:center;gap:8px;margin-top:20px}
+@media (max-width:560px){
+  #nivo-flow-builder .nivo-flow-work-branches{display:grid}
+}
 .nivo-flow-objects{grid-area:library}
 .nivo-flow-properties{grid-area:properties}
 .nivo-flow-area-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}

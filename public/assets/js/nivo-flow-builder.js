@@ -134,10 +134,10 @@
     flow = next;
     for(const node of flow?.graph.nodes||[])if(node.type==='menu'&&!Array.isArray(node.options))node.options=normalizeMenu(node);
     dirty = false;
-    if(!preserveCanvas){resetCanvas();selection = 'start';}
+    if(!preserveCanvas){resetCanvas();selection = 'start';activeBranch=null;workZoom=.85;}
     updateStatus('');
     render();
-    if(!preserveCanvas&&flow)fitFlow();
+    if(!preserveCanvas&&flow){if(workingView)showWorkView(true);else fitFlow();}
   };
   const load = (id,tab='editor') => run(async () => {
     if (!(await guard())) return;
@@ -332,6 +332,7 @@
       ctx.fillStyle=style.getPropertyValue('--nivo-icon-'+box.tone).trim();
       ctx.fillRect(x+(box.x-geometry.left)*ratio,y+(box.y-geometry.top)*ratio,Math.max(2,box.w*ratio),Math.max(2,box.h*ratio));
     }
+    if(workingView)return;
     const left=x+(viewport.scrollLeft-padX)/zoom*ratio,top=y+(viewport.scrollTop-padY)/zoom*ratio;
     ctx.strokeStyle=style.getPropertyValue('--nivo-icon-teal').trim();ctx.lineWidth=1.5;
     ctx.setLineDash([3,2]);ctx.strokeRect(Math.max(1,left),Math.max(1,top),
@@ -392,6 +393,7 @@
     drawMinimap();
   };
   const reposition=()=>{
+    if(workingView){renderWorkMap();return;}
     for(const node of flow.graph.nodes){
       const card=nodes.querySelector('[data-node-id="'+node.id+'"]');
       if(card){card.style.left=node.x+'px';card.style.top=node.y+'px';}
@@ -517,6 +519,13 @@
     reposition();
   };
   const scale=(next,anchorX=padX,anchorY=padY)=>{
+    if(workingView){
+      workZoom=Math.max(minZoom,Math.min(maxZoom,next));
+      workMap.style.zoom=String(workZoom);
+      q('[data-flow-zoom]').value=Math.round(workZoom*100)+'%';
+      try{const key=workZoomKey();if(key)localStorage.setItem(key,String(workZoom));}catch(_){}
+      syncTools();return;
+    }
     if(!geometry)return;
     const worldX=geometry.left+(viewport.scrollLeft+anchorX-padX)/zoom;
     const worldY=geometry.top+(viewport.scrollTop+anchorY-padY)/zoom;
@@ -525,8 +534,127 @@
     viewport.scrollTo((worldX-geometry.left)*zoom+padX-anchorX,(worldY-geometry.top)*zoom+padY-anchorY);
     syncTools();
   };
-  const centerFlow=()=>viewport.scrollTo(logicalWidth*zoom/2,logicalHeight*zoom/2);
+  const centerFlow=()=>workingView?viewport.scrollTo(0,0):viewport.scrollTo(logicalWidth*zoom/2,logicalHeight*zoom/2);
+  const workMap=q('[data-flow-work-map]');
+  const viewTools=document.createElement('div');
+  viewTools.className='nivo-flow-map-views';
+  viewTools.setAttribute('role','group');
+  viewTools.setAttribute('aria-label',t('Vistas del flujo','Flow views'));
+  viewport.parentElement.querySelector('.nivo-flow-area-head').before(viewTools);
+  let workingView=false, activeBranch=null, workZoom=.85;
+  const workZoomKey=()=>flow?.id?'zynko.flow-work-zoom.'+flow.id:null;
+  const focusWorkNode=id=>[...workMap.querySelectorAll('[data-work-node]')]
+    .find(card=>card.dataset.workNode===id)?.focus();
+  const workCard=(node,label=nodeName(node))=>{
+    const control=button(label,types[node.type][2],event=>{
+      if(connection){
+        if(node.id==='start'){setHint(t('Selecciona un destino distinto de Inicio.','Select a destination other than Start.'));return;}
+        if(!busy){record();connection.target[connection.key]=node.id;}
+        connection=null;setHint('');reposition();renderProperties();
+      }else{
+        selectNode(node.id,multiSelect||event.shiftKey||event.ctrlKey||event.metaKey);
+        renderWorkMap();
+      }
+      focusWorkNode(node.id);
+    },'nivo-flow-node nivo-flow-work-card');
+    control.dataset.workNode=node.id;
+    control.dataset.tone=tones[node.type];
+    control.setAttribute('aria-pressed',String(selectedIds.has(node.id)));
+    return control;
+  };
+  const renderWorkMap=()=>{
+    if(!workingView||!flow)return;
+    const graph=new Map(flow.graph.nodes.map(node=>[node.id,node]));
+    const start=graph.get('start'),path=[];
+    const seen=new Set();
+    for(let node=start;node&&!seen.has(node.id);node=graph.get(node.next)){
+      path.push(node);seen.add(node.id);
+      if(node.type==='menu'||edges(node).filter(port=>graph.has(port.target[port.key])).length>1&&node!==start)break;
+    }
+    const hub=path.at(-1);
+    const ports=hub?edges(hub).filter(port=>graph.has(port.target[port.key])):[];
+    const column=document.createElement('div');column.className='nivo-flow-work-path';
+    path.forEach(node=>column.append(workCard(node)));
+    const branches=document.createElement('div');branches.className='nivo-flow-work-branches';
+    const shortcut=(id,returning=false,edgeLabel='')=>{
+      const node=graph.get(id);
+      const title=returning&&node.type==='menu'?t('Volver al menú','Return to menu'):nodeName(node);
+      const control=button(edgeLabel?edgeLabel+' · '+title:title,'arrow-turn-up',()=>{
+        selectNode(id);
+        renderWorkMap();
+        focusWorkNode(id);
+      },'secondary-action nivo-flow-work-return');
+      control.title=nodeName(node);
+      return control;
+    };
+    if(start&&hub!==start){
+      for(const port of edges(start))if(port.key!=='next'&&graph.has(port.target[port.key])){
+        column.append(shortcut(port.target[port.key],false,port.label));
+      }
+    }
+    for(const [index,port] of ports.entries()){
+      const destination=graph.get(port.target[port.key]);
+      const detail=document.createElement('section');detail.className='nivo-flow-work-branch';
+      const title=hub.type==='menu'&&port.key!=='fallback'?port.target.label:port.key==='fallback'?port.label:nodeName(destination);
+      const opener=button(title||nodeName(destination),'code-branch',()=>{
+        activeBranch=activeBranch===index?null:index;renderWorkMap();
+        workMap.querySelector('[data-work-branch="'+index+'"]')?.focus({preventScroll:true});
+      });
+      opener.dataset.workBranch=String(index);
+      opener.setAttribute('aria-expanded',String(activeBranch===index));detail.append(opener);
+      if(activeBranch===index){
+        const steps=document.createElement('div');steps.className='nivo-flow-work-path';
+        const visited=new Set(seen);
+        const appendSteps=(container,id,edgeLabel='')=>{
+          if(visited.has(id)){container.append(shortcut(id,true,edgeLabel));return;}
+          const node=graph.get(id);
+          if(!node)return;
+          visited.add(id);container.append(workCard(node,edgeLabel?edgeLabel+' · '+nodeName(node):nodeName(node)));
+          const outgoing=edges(node).filter(edge=>graph.has(edge.target[edge.key]));
+          const routes=outgoing.length>1?document.createElement('div'):container;
+          if(routes!==container){routes.className='nivo-flow-work-branches';container.append(routes);}
+          for(const edge of outgoing){
+            const next=edge.target[edge.key];
+            const lane=routes!==container?document.createElement('div'):container;
+            if(lane!==container){lane.className='nivo-flow-work-path';routes.append(lane);}
+            const label=node.type==='menu'&&edge.key==='next'?edge.target.label:edge.label;
+            appendSteps(lane,next,label);
+          }
+        };
+        appendSteps(steps,destination.id);
+        detail.append(steps);
+      }
+      branches.append(detail);
+    }
+    workMap.replaceChildren(column,branches);
+    if(graph.has(selection)&&![...workMap.querySelectorAll('[data-work-node]')].some(card=>card.dataset.workNode===selection)){
+      const selected=document.createElement('div');selected.className='nivo-flow-work-selected';
+      selected.append(text('small',t('Bloque seleccionado','Selected block')),workCard(graph.get(selection)));
+      workMap.append(selected);
+    }
+    workMap.style.zoom=String(workZoom);
+  };
+  const showWorkView=enabled=>{
+    if(!flow)return;
+    workingView=enabled;
+    board.hidden=enabled;workMap.hidden=!enabled;
+    viewport.parentElement.classList.toggle('is-work-map',enabled);
+    workViewButton.setAttribute('aria-pressed',String(enabled));
+    fullViewButton.setAttribute('aria-pressed',String(!enabled));
+    if(enabled){
+      try{const stored=Number(localStorage.getItem(workZoomKey()));if(stored>=minZoom&&stored<=maxZoom)workZoom=stored;}catch(_){}
+      geometry=graphGeometry();
+      renderWorkMap();viewport.scrollTo(0,0);drawMinimap();
+      q('[data-flow-zoom]').value=Math.round(workZoom*100)+'%';
+    }else if(viewport.clientWidth){updateLayout();draw();centerFlow();}
+    syncTools();
+  };
+  const workViewButton=button(t('Vista de trabajo','Work view'),'sitemap',()=>showWorkView(true));
+  const fullViewButton=button(t('Vista completa','Full view'),'layer-group',()=>showWorkView(false));
+  workViewButton.setAttribute('aria-pressed','false');fullViewButton.setAttribute('aria-pressed','true');
+  viewTools.append(workViewButton,fullViewButton);
   const fitFlow=()=>{
+    if(workingView)return;
     fitPending=!viewport.clientWidth||!viewport.clientHeight;
     if(fitPending)return;
     updateLayout();
@@ -627,7 +755,7 @@
     tools.append(control);
     return control;
   };
-  viewButton(t('Ajustar a vista','Fit to view'),'expand','teal',fitFlow).dataset.canvasView='fit';
+  viewButton(t('Ajustar a vista','Fit to view'),'expand','teal',()=>{if(workingView)showWorkView(false);fitFlow();}).dataset.canvasView='fit';
   viewButton(t('Centrar','Center'),'crosshairs','slate',centerFlow).dataset.canvasView='center';
   const narrowWorkspace=window.matchMedia('(max-width:1050px)');
   const panelControls=new Map();
@@ -683,9 +811,9 @@
     ['undo',t('Deshacer','Undo'),'rotate-left',()=>restoreStep(undoStack,redoStack)],
     ['redo',t('Rehacer','Redo'),'rotate-right',()=>restoreStep(redoStack,undoStack)],
     ['delete',t('Eliminar selección','Delete selection'),'trash',()=>removeBlocks(selectedNodes())],
-    ['zoomOut',t('Alejar','Zoom out'),'minus',()=>scale(zoom-.1)],
+    ['zoomOut',t('Alejar','Zoom out'),'minus',()=>scale((workingView?workZoom:zoom)-.1)],
     ['zoomReset',t('Restablecer zoom','Reset zoom'),'magnifying-glass',()=>scale(1)],
-    ['zoomIn',t('Acercar','Zoom in'),'plus',()=>scale(zoom+.1)]
+    ['zoomIn',t('Acercar','Zoom in'),'plus',()=>scale((workingView?workZoom:zoom)+.1)]
   ];
   for(const [key,label,icon,action] of actions){
     const control=button(label,icon,()=>{if(flow&&!busy)action();});
@@ -712,12 +840,13 @@
   }
   const syncTools=()=>{
     const canRemove=selectedNodes().some(n=>n.id!=='start');
-    const disabled={duplicate:!canRemove,delete:!canRemove,focusBranch:!focusedBranch&&!selection,alignX:selectedIds.size<2,alignY:selectedIds.size<2,undo:!undoStack.length,redo:!redoStack.length,zoomOut:zoom<=minZoom,zoomIn:zoom>=maxZoom};
+    const activeZoom=workingView?workZoom:zoom;
+    const disabled={duplicate:!canRemove,delete:!canRemove,focusBranch:workingView||!focusedBranch&&!selection,alignX:selectedIds.size<2,alignY:selectedIds.size<2,undo:!undoStack.length,redo:!redoStack.length,zoomOut:activeZoom<=minZoom,zoomIn:activeZoom>=maxZoom};
     for(const [key,control] of toolButtons)control.disabled=!!disabled[key];
     const multi=toolButtons.get('multi');
     const branch=toolButtons.get('focusBranch');
     branch.setAttribute('aria-pressed',String(!!focusedBranch));
-    branch.querySelector('b').textContent=focusedBranch?t('Vista completa','Full view'):t('Enfocar rama','Focus branch');
+    branch.querySelector('b').textContent=focusedBranch?t('Mostrar todas las ramas','Show all branches'):t('Enfocar rama','Focus branch');
     multi.setAttribute('aria-pressed',String(multiSelect));
     multi.querySelector('b').textContent=multiSelect?t('Salir de selección múltiple','Exit multiple selection'):t('Selección múltiple','Multiple selection');
     q('[data-flow-select-mode]').setAttribute('aria-pressed',String(!multiSelect&&!connection));
@@ -1455,6 +1584,7 @@
   },{passive:false});
   viewport.addEventListener('scroll',drawMinimap,{passive:true});
   const navigateMini=event=>{
+    if(workingView)showWorkView(false);
     if(!geometry)return;
     const rect=miniCanvas.getBoundingClientRect();
     const {ratio,x,y}=miniMetrics();
@@ -1507,7 +1637,7 @@
     });
   });
   new ResizeObserver(()=>{
-    if(!flow||!viewport.clientWidth)return;
+    if(!flow||!viewport.clientWidth||workingView)return;
     if(fitPending)fitFlow();
     else{updateLayout();draw();}
   }).observe(viewport);

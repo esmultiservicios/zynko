@@ -26,6 +26,7 @@ try{
     $tenant=(int)$db->lastInsertId();
     $db->prepare('INSERT INTO bot_profiles(tenant_id,knowledge_enabled) VALUES(?,1)')->execute([$tenant]);
     $db->prepare("INSERT INTO nivo_solutions(tenant_id,name,code,description) VALUES(?,'IZZY','izzy','Ficha de prueba sobre facturación de IZZY.')")->execute([$tenant]);
+    $izzy=(int)$db->lastInsertId();
     $source=$db->prepare("INSERT INTO knowledge_sources(tenant_id,name,source_type,content,status,approval_status) VALUES(?,?,'text',?,'ready',?)");
     $source->execute([$tenant,'Manual de facturación','El trámite se realiza en el portal. Para consultas contacte a NIVO.','approved']);
     $source->execute([$tenant,'NIVO','NIVO es la fuente pendiente de revisión.','pending']);
@@ -58,6 +59,25 @@ try{
     $result=NivoEngine::approvedKnowledge($db,$tenant,'¿Qué es NIVO?','ES MULTISERVICIOS',[],null,'IZZY');
     $check($result['status']==='answered'&&$result['sources'][0]['name']==='Ficha de NIVO'&&$result['provider']==='not_called',
         'La definición usa una fuente pertinente y aprobada del mismo tenant');
+    $graph=NivoFlowGraph::validate($presets['general']['graph'],true);
+    $run=static fn(?array $turn,string $input)=>$catalog->simulateTurn($graph,'webchat',$input,$turn['node']??null,$turn['variables']??[]);
+    $start=$run(null,'Hola');
+    $definition=$run($start,'¿Qué es IZZY?');
+    $check($definition['knowledge'][0]['topic']==='IZZY', 'una pregunta desde el menú principal llega a conocimiento');
+    $noGuide=$run($definition,'¿Y cómo funciona?');
+    $check($noGuide['knowledge'][0]['query']==='¿Y cómo funciona?'&&$noGuide['knowledge'][0]['topic']==='IZZY'
+        &&$noGuide['knowledge'][0]['sources']===[]&&str_contains($noGuide['outputs'][0]['text'],'función'), 'sin guía operativa pide una función concreta y conserva IZZY');
+    $source->execute([$tenant,'Funcionamiento de IZZY QA','IZZY funciona con un catálogo de prueba y una pantalla de facturación ficticia.','approved']);
+    $db->prepare('UPDATE knowledge_sources SET solution_id=? WHERE id=? AND tenant_id=?')->execute([$izzy,(int)$db->lastInsertId(),$tenant]);
+    $source->execute([$tenant,'Ficha ZYNKO QA','ZYNKO es el producto ficticio de atención omnicanal de esta prueba.','approved']);
+    foreach([[$definition,'¿Y cómo funciona?'],[$run($definition,'question'),'¿Y cómo funciona?'],[$definition,'¿Cómo funciona IZZY?']] as [$turn,$query]){
+        $answer=$run($turn,$query);
+        $check($answer['knowledge'][0]['query']===$query&&($answer['knowledge'][0]['sources'][0]['name']??'')==='Funcionamiento de IZZY QA',
+            'la consulta efectiva recupera la guía operativa de IZZY con o sin el botón');
+    }
+    $changed=$run($answer,'¿Qué es ZYNKO?');
+    $check($changed['knowledge'][0]['topic']==='ZYNKO'&&$changed['knowledge'][0]['sources'][0]['name']==='Ficha ZYNKO QA',
+        'una pregunta explícita cambia a la fuente de ZYNKO');
 }finally{
     $db->rollBack();
 }

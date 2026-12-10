@@ -126,6 +126,7 @@ $flowAreaButton=static function(string $area,string $es,string $en)use($flowText
                     </div>
                     <div class="nivo-flow-board-wrap" tabindex="0" aria-label="<?=$flowText('Lienzo de bloques','Block canvas')?>">
                         <div class="nivo-flow-board"><canvas data-flow-links aria-hidden="true"></canvas><div data-flow-nodes></div></div>
+                        <div data-flow-work-map hidden></div>
                     </div>
                     <button type="button" class="secondary-action nivo-flow-minimap" aria-label="<?=$flowText('Minimapa del flujo. Use las flechas para navegar.','Flow minimap. Use the arrow keys to navigate.')?>">
                         <canvas aria-hidden="true"></canvas>

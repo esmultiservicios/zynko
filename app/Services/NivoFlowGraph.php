@@ -220,9 +220,14 @@ final class NivoFlowGraph
                     }
                 }
                 $fallback=$node['fallback']??'';
+                // A typed question uses the free-text branch even when it mentions a menu option.
+                // Exact labels, values and interactive selections still use their configured edges.
+                $asksQuestion=preg_match('/[¿?]|^(?:qu[eé]|c[oó]mo|cu[aá]l(?:es)?|d[oó]nde|cu[aá]ndo|por\s+qu[eé]|what|how|which|where|when|why)\b/iu',$input)===1;
                 if($option===null&&$fallback!==''&&!ctype_digit($input)){
                     $matching=array_filter($options,static fn(array $choice):bool=>
                         mb_strtolower($choice['label'])===mb_strtolower($choice['value'])
+                        &&(!$asksQuestion||(($nodes[$choice['next']]['type']??'')==='knowledge'
+                            &&($nodes[$choice['next']]['scope']??'')===$node['variable']))
                         &&preg_match('/(?<![\p{L}\p{N}_-])'.preg_quote($choice['value'],'/').'(?![\p{L}\p{N}_-])/iu',$input)===1);
                     if(count($matching)===1)$option=reset($matching);
                 }
