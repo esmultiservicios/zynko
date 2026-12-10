@@ -128,7 +128,9 @@
         if(first)show(first[0]);
       });
       clear.addEventListener('click',()=>{search.value='';clear.hidden=true;search.focus()});
-      show(entries[0]?.[0]||'design');
+      const showLocation=()=>show(location.hash==='#installations'?'installations':'design');
+      window.addEventListener('hashchange',showLocation);
+      showLocation();
       root.classList.add('zynko-webchat-ready');
     }
   }

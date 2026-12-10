@@ -70,7 +70,7 @@ final class NivoFlowPresets
                     $option($labels['features'],'features','features'),$option($labels['pricing'],'pricing','pricing'),
                     $option($labels['demo'],'demo','demo_ask'),$option($labels['human'],'human','request_human'),
                     $option($labels['finish'],'finish','end'),
-                ],'fallback'=>'lookup']);
+                ],'fallback'=>'general_lookup']);
                 foreach(['features','pricing'] as $index=>$intent){
                     $query=$intent==='features'?$t('funcionalidades características','features capabilities'):$t('planes precios tarifas','plans pricing rates');
                     $add($intent,'knowledge',1+$index,5,['label'=>$labels[$intent],'text'=>$query,'scope'=>'product','yes'=>'product_actions','no'=>'product_unavailable']);
@@ -115,7 +115,7 @@ final class NivoFlowPresets
                     $add('request_demo','variable',3,10,['label'=>$labels['demo'],'variable'=>'handoff_reason','value'=>'demo_request','next'=>'hours']);
                 }
             }
-            $add('question','ask',5,1,['text'=>$t('¿En qué puedo ayudarle? Puede indicarme el producto, servicio o trámite.','How may I help? You can include the product, service or request.'),'variable'=>'question','next'=>'lookup']);
+            $add('question','ask',5,1,['text'=>$t('¿En qué puedo ayudarle? Puede indicarme el producto, servicio o trámite.','How may I help? You can include the product, service or request.'),'variable'=>'question','next'=>$company?'general_lookup':'lookup']);
             if($company){
                 $add('lookup','condition',5,2,['variable'=>'product','operator'=>'empty','yes'=>'general_lookup','no'=>'scoped_lookup']);
                 $add('scoped_lookup','knowledge',6,3,['text'=>'{{question}}','scope'=>$scope,'yes'=>'product_actions','no'=>'product_unavailable']);
@@ -135,7 +135,7 @@ final class NivoFlowPresets
             $choices[]=$option($t('Hacer otra consulta','Ask another question'),'question','question');
             $choices[]=$option($labels['human'],'human','request_human');
             $choices[]=$option($labels['finish'],'finish','end');
-            $add('followup','menu',5,5,['text'=>$followUp,'variable'=>'intent','options'=>$choices,'fallback'=>'lookup']);
+            $add('followup','menu',5,5,['text'=>$followUp,'variable'=>'intent','options'=>$choices,'fallback'=>$company?'general_lookup':'lookup']);
             $add('unavailable','message',6,4,['text'=>$t('No encontré información autorizada para responder con certeza. Puede precisar su consulta o solicitar atención humana.','I could not find enough approved information to answer. You can clarify your question or request human assistance.'),'next'=>'followup']);
 
             $add('request_human','variable',4,9,['label'=>$t('Motivo de atención humana','Human assistance reason'),'variable'=>'handoff_reason','value'=>'visitor_request','next'=>'hours']);

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../app/Support/ZynkoTransport.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
+require_once __DIR__ . '/../app/Support/WebchatSurvey.php';
 
 $root=dirname(__DIR__);require_once $root.'/app/Support/Cors.php';require_once $root.'/app/Support/Realtime.php';require_once $root.'/app/Support/AccessPolicy.php';require_once $root.'/app/Services/NivoEngine.php';require_once $root.'/app/Services/AutomationEngine.php';require_once $root.'/app/Services/ChannelProviderGateway.php';require_once $root.'/app/Support/ChannelSchema.php';
 header('Content-Type: application/json; charset=utf-8');
@@ -100,13 +101,74 @@ function requireApiPlan(int $tenantId): void {
 function monthlyChatLimit(int $tid): ?int {try{$q=db()->prepare('SELECT sp.max_monthly_chats FROM tenant_subscriptions ts JOIN subscription_plans sp ON sp.id=ts.plan_id WHERE ts.tenant_id=? AND ts.status IN ("active","grace","trial") LIMIT 1');$q->execute([$tid]);$v=$q->fetchColumn();if($v===false||$v===null)return null;$n=(int)$v;return $n>0?$n:null;}catch(Throwable $e){return null;}}
 function enforceMonthlyChatLimit(int $tid): void {$limit=monthlyChatLimit($tid);if($limit===null)return;try{$q=db()->prepare("SELECT COUNT(*) FROM conversations WHERE tenant_id=? AND api_only=0 AND created_at>=DATE_FORMAT(CURDATE(),'%Y-%m-01') AND created_at<DATE_ADD(LAST_DAY(CURDATE()),INTERVAL 1 DAY)");$q->execute([$tid]);$used=(int)$q->fetchColumn();if($used>=$limit)out(429,false,'La empresa alcanzó el límite de '.number_format($limit).' chats nuevos de este mes.',['limit'=>$limit,'used'=>$used,'period'=>'month']);}catch(Throwable $e){}}
 function logReq(int $tid,int $keyId,string $endpoint,string $idem,int $status,array $payload): void {try{db()->prepare('INSERT INTO api_request_logs(tenant_id,api_key_id,endpoint,idempotency_key,http_status,payload_hash,created_at) VALUES(?,?,?,?,?,?,NOW())')->execute([$tid,$keyId,$endpoint,$idem?:null,$status,hash('sha256',json_encode($payload))]);}catch(Throwable $e){}}
+function billingHelp(int $tid,array $input,string $product,string $moduleName,string $moduleCode, ?array $installation = null): never {
+  if(($input['operation']??'')==='authorize')out(200,true,'Ayuda de Facturación autorizada.', ['module'=>$moduleCode, 'installation_id'=>$installation['id']??null, 'survey_questions'=>WebchatSurvey::questions($installation['survey_questions']??null)]);
+  $question=is_string($input['question']??null)?trim($input['question']):'';
+  $previous=is_string($input['previous_question']??null)?trim($input['previous_question']):'';
+  if($question===''||mb_strlen($question)>500||mb_strlen($previous)>500)out(400,false,'Pregunta inválida.');
+  if($moduleCode==='facturas'&&preg_match('/\bfactura\s*(?:n(?:[úu]m(?:ero)?\.?|[.º°])\s*|#\s*)?\d+/iu',$question)){
+   out(200,true,'Consulta de ayuda procesada.',[
+    'reply'=>'La consulta de facturas reales todavía no está habilitada en NIVO. Abre Facturas en IZZY y busca el documento en el historial.',
+    'sources'=>[],'continuation'=>false,
+   ]);
+  }
+  $q=db()->prepare("SELECT m.id FROM nivo_solution_modules m JOIN nivo_solutions s ON s.id=m.solution_id AND s.tenant_id=m.tenant_id JOIN tenants t ON t.id=s.tenant_id WHERE m.tenant_id=? AND m.active=1 AND s.active=1 AND s.name=? AND m.name=? AND t.status NOT IN ('closed','suspended')");
+  $q->execute([$tid,$product,$moduleName]);$module=(int)$q->fetchColumn();
+  $continuation=$previous!==''&&preg_match('/^[¿\s]*(?:ya (?:abr[ií](?: el formulario)?|entr[eé](?: al formulario)?|lo hice)|(?:y )?(?:ahora )?qu[eé] sigue)[.!? ]*$/iu',$question);
+  $query=$continuation?$previous:$question;
+  $answer=$module?NivoEngine::approvedKnowledge(db(),$tid,$query,'',[],$product,'','',true,true,false,false,$module,$continuation?'Siguiente paso':''):[];
+  if(($answer['status']??'')==='retrieval_error')out(503,false,'La base de conocimiento no está disponible.');
+  out(200,true,'Consulta de ayuda procesada.',[
+      'reply'=>($answer['reply']??'')?:'No encontré información aprobada suficiente para responder sobre este módulo.',
+      'sources'=>isset($answer['sources'][0]['name'])?[$answer['sources'][0]['name']]:[],
+      'continuation'=>(bool)$continuation,
+  ]);
+
+}
 try{
  if(!ZynkoTransport::isHttps($_SERVER,envCfg(zynkoEnvFile($root))))out(403,false,'La API exige transporte HTTPS.');
  $method=$_SERVER['REQUEST_METHOD']??'GET';$path=trim($_GET['r']??($_SERVER['PATH_INFO']??''),'/');
+ if($method==='POST'&&$path==='v1/native/help'){
+  header('Cache-Control: no-store');
+  $raw=file_get_contents('php://input',false,null,0,4097);
+  $system=(string)($_SERVER['HTTP_X_ZYNKO_NATIVE_INSTALLATION']??'');
+  $timestamp=(string)($_SERVER['HTTP_X_ZYNKO_NATIVE_TIME']??'');
+  $signature=(string)($_SERVER['HTTP_X_ZYNKO_NATIVE_SIGNATURE']??'');
+  $registry=json_decode(envCfg(zynkoEnvFile($root))['ZYNKO_NATIVE_HELP_INSTALLATIONS']??'',true);
+  $entry=is_array($registry)?($registry[$system]??null):null;
+  $secret=is_array($entry)?($entry['secret']??''):'';
+  if(!is_string($raw)||strlen($raw)>4096||!is_string($secret)||!preg_match('/^[a-f0-9]{64}$/D',$secret)
+      ||!preg_match('/^[0-9]{10}$/D',$timestamp)||abs(time()-(int)$timestamp)>45
+      ||($_SERVER['REMOTE_ADDR']??'')!==($entry['ip']??null)
+      ||!hash_equals(hash_hmac('sha256',"POST\nv1/native/help\n".$system."\n".$timestamp."\n".$raw,hex2bin($secret)),$signature)){
+   out(403,false,'Instalación nativa sin autorización.',[],'NATIVE_INSTALLATION_DENIED');
+  }
+  $input=json_decode($raw,true);
+  $company=is_string($input['company']??null)?$input['company']:'';
+  $module=is_string($input['module']??null)?$input['module']:'';
+  $tenant=(int)($entry['companies'][$company]??0);
+  $moduleName=$entry['modules'][$module]??null;
+  if($tenant<1||!is_string($moduleName)||!is_int($input['actor']??null)||$input['actor']<1
+      ||($input['permission']??null)!==$module.':read'){
+   out(403,false,'Empresa, usuario o permiso sin autorización nativa.',[],'NATIVE_CONTEXT_DENIED');
+  }
+  $site=db()->prepare("SELECT i.* FROM webchat_installations i JOIN webchat_widgets w ON w.id=i.widget_id AND w.tenant_id=i.tenant_id JOIN tenants t ON t.id=i.tenant_id WHERE i.tenant_id=? AND i.domain=? AND i.enabled=1 AND w.enabled=1 AND t.status NOT IN ('closed','suspended') ORDER BY i.id LIMIT 2");
+  $site->execute([$tenant,(string)($entry['domain']??'')]);
+  $sites=$site->fetchAll();
+  if(!$sites)out(403,false,'El sitio oficial no está autorizado en esta empresa.',[],'NATIVE_SITE_DENIED');
+  billingHelp($tenant,$input,(string)($entry['product']??''),$moduleName,$module,count($sites)===1?$sites[0]:null);
+ }
  $key=auth($method==='GET'&&$path==='v1/health/functional');$tid=(int)$key['tenant_id'];$keyChannel=(int)($key['channel_id']??0);
  $apiOnly=(string)($key['delivery_mode']??'inbox')==='independent'||(zynkoPlanContext(db(),$tid,false)['plan_code']??'')==='api_only';
  if($method==='GET'&&($path===''||$path==='v1/health'))out(200,true,'ZYNKO API disponible.',['version'=>'v1','tenant_id'=>$tid]);
- requireApiPlan($tid);if($method==='POST')ChannelSchema::ensure(db());
+ requireApiPlan($tid);
+ if($method==='POST'&&$path==='v1/izzy/billing-help'){
+  header('Cache-Control: no-store');
+  hasScope($key,'izzy:billing-help:read');
+  if(empty($key['expires_at']))out(403,false,'La clave de ayuda requiere vencimiento.');
+  billingHelp($tid,body(),'IZZY','Facturación','facturas');
+ }
+ if($method==='POST')ChannelSchema::ensure(db());
  if($method==='GET'&&$path==='v1/health/functional'){
   header('Cache-Control: no-store');
   hasScope($key,'health:read');

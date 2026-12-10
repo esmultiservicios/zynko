@@ -550,6 +550,7 @@ a.soft:hover,a.soft:focus,a.primary:hover,a.primary:focus,a.secondary-action:hov
 #solutions{margin-bottom:20px!important}.nivo-grid{gap:20px!important;align-items:stretch!important;margin-bottom:20px!important}
 .nivo-grid>.panel{height:100%;display:flex!important;flex-direction:column!important;margin:0!important}
 .nivo-grid>.panel .panel-head{flex:0 0 auto}.nivo-grid>.panel .empty-compact{flex:1 1 auto;min-height:170px}
+.nivo-grid > #knowledge{grid-column:1 / -1}
 #knowledge .knowledge-import-meta{margin-top:auto!important;padding-top:18px!important;border-top:1px solid var(--line)!important;display:grid!important;grid-template-columns:1fr 1fr;gap:12px!important}
 #knowledge .nivo-upload{margin-top:12px!important;background:var(--surface2)!important;border-radius:13px!important}
 .solution-cards{gap:16px!important}.solution-card{padding:16px!important;background:var(--surface)!important}

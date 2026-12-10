@@ -626,7 +626,9 @@ $pdo->prepare(
     'UPDATE webchat_installations SET first_seen_at=COALESCE(first_seen_at,NOW()),last_seen_at=NOW() WHERE id=?'
 )->execute([$installation['id']]);
 
+require_once __DIR__.'/../app/Support/WebchatSurvey.php';
 $experience = json_decode((string) ($w['experience_json'] ?? '{}'), true) ?: [];
+$experience['survey_questions'] = WebchatSurvey::questions($installation['survey_questions'] ?? null);
 $tenantNameQuery = $pdo->prepare('SELECT name,slug FROM tenants WHERE id=? LIMIT 1');
 $tenantNameQuery->execute([$tid]);
 $tenantRecord = $tenantNameQuery->fetch() ?: [];

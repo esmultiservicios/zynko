@@ -27,6 +27,7 @@
   const list = q('[data-flow-list]');
   const palette = q('[data-flow-palette]');
   const name = q('[data-flow-name]');
+  const displayName = q('[data-flow-display-name]');
   const library = q('[data-flow-library]');
   const tabs = [...root.querySelectorAll('[data-flow-tab]')];
   const directory=q('[data-flow-directory]');
@@ -136,7 +137,7 @@
     if(!preserveCanvas){resetCanvas();selection = 'start';}
     updateStatus('');
     render();
-    if(!preserveCanvas&&flow&&viewport.clientWidth)centerFlow();
+    if(!preserveCanvas&&flow)fitFlow();
   };
   const load = (id,tab='editor') => run(async () => {
     if (!(await guard())) return;
@@ -192,6 +193,7 @@
   const undoStack=[],redoStack=[];
   const minZoom=.08,maxZoom=1.75;
   let zoom=1, logicalWidth=570, logicalHeight=360, padX=0,padY=0, connection=null, multiSelect=false;
+  let fitPending=false, parkedCanvas=null;
   const maxX=2180,maxY=1600;
   const snapshot=()=>structuredClone(flow.graph.nodes);
   const identifier=()=> 'n'+Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -199,6 +201,7 @@
   const resetCanvas=()=>{
     selectedIds.clear();selectedIds.add('start');connection=null;multiSelect=false;
     undoStack.length=0;redoStack.length=0;zoom=1;
+    parkedCanvas=null;
     geometry=null;viewport.scrollTo(0,0);setHint('');
   };
   const setHint=message=>{hint.textContent=message;hint.hidden=!message;};
@@ -334,11 +337,12 @@
     drawMinimap();
   };
   const reposition=()=>{
-    updateLayout();
     for(const node of flow.graph.nodes){
       const card=nodes.querySelector('[data-node-id="'+node.id+'"]');
       if(card){card.style.left=node.x+'px';card.style.top=node.y+'px';}
     }
+    if(!viewport.clientWidth)return;
+    updateLayout();
     draw();
   };
   const moveGroup=(original,dx,dy)=>{
@@ -400,7 +404,8 @@
     syncSelection();reposition();
   };
   const redraw=()=>{renderNodes();renderProperties();syncTools();};
-  const addNode=(type,x=geometry.left+viewport.scrollLeft/zoom-75,y=geometry.top+viewport.scrollTop/zoom-22)=>{
+  const addNode=(type,x=(geometry?.left??0)+(parkedCanvas?.left??viewport.scrollLeft)/zoom-75,
+    y=(geometry?.top??0)+(parkedCanvas?.top??viewport.scrollTop)/zoom-22)=>{
     if(!flow||busy||type==='start'||!types[type])return;
     if(flow.graph.nodes.length>=60){setHint(t('El flujo admite hasta 60 bloques.','A flow supports up to 60 blocks.'));return;}
     record();
@@ -467,7 +472,8 @@
   };
   const centerFlow=()=>viewport.scrollTo(logicalWidth*zoom/2,logicalHeight*zoom/2);
   const fitFlow=()=>{
-    if(!viewport.clientWidth)return;
+    fitPending=!viewport.clientWidth||!viewport.clientHeight;
+    if(fitPending)return;
     updateLayout();
     scale(Math.min(1,(viewport.clientWidth-24)/logicalWidth,(viewport.clientHeight-24)/logicalHeight));
     centerFlow();
@@ -567,7 +573,7 @@
   };
   viewButton(t('Ajustar a vista','Fit to view'),'expand','teal',fitFlow).dataset.canvasView='fit';
   viewButton(t('Centrar','Center'),'crosshairs','slate',centerFlow).dataset.canvasView='center';
-  for(const [key,label,icon] of [['library',t('Biblioteca','Library'),'shapes'],['properties',t('Propiedades','Properties'),'sliders']]){
+  for(const [key,label,icon] of [['library',t('Biblioteca','Library'),'shapes'],['properties',t('Configuración del paso','Step settings'),'sliders']]){
     const control=viewButton(label,icon,'slate',()=>{
       const collapsed=designer.classList.toggle('hide-'+key);
       control.setAttribute('aria-expanded',String(!collapsed));
@@ -632,25 +638,42 @@
     multiSelect=false;connection=null;setHint('');syncTools();
   });
   const editorPanel=q('[data-flow-panel=editor]');
-  const expandEditor=q('[data-canvas-view=expand]');
+  const areaButtons=[...editorPanel.querySelectorAll('[data-flow-area-toggle]')];
   const editorHome=document.createComment('NIVO flow builder');
-  const toggleEditor=()=>{
-    const expanded=editorPanel.classList.toggle('is-expanded');
+  const toggleArea=control=>{
+    const area=control.dataset.flowAreaToggle;
+    const expanded=editorPanel.dataset.expandedArea!==area;
+    if(expanded&&area!=='canvas'){
+      parkedCanvas={left:viewport.scrollLeft,top:viewport.scrollTop};
+    }
+    editorPanel.classList.toggle('is-expanded',expanded);
     if(expanded){
+      editorPanel.dataset.expandedArea=area;
       root.before(editorHome);
       document.body.append(root);
-    }else if(editorHome.isConnected){
-      editorHome.replaceWith(root);
+    }else{
+      delete editorPanel.dataset.expandedArea;
+      if(editorHome.isConnected)editorHome.replaceWith(root);
     }
     root.classList.toggle('is-flow-portal',expanded);
-    expandEditor.setAttribute('aria-pressed',String(expanded));
-    expandEditor.firstElementChild.className='fa-solid fa-'+(expanded?'compress':'expand');
-    expandEditor.lastElementChild.textContent=expanded?t('Restaurar editor','Restore editor'):t('Expandir editor','Expand editor');
+    const title=expanded?control.dataset.restoreLabel:control.dataset.expandLabel;
+    control.setAttribute('aria-pressed',String(expanded));
+    control.setAttribute('aria-label',title);
+    if(control.hasAttribute('data-zynko-tooltip'))control.dataset.zynkoTooltip=title;
+    else control.title=title;
+    control.firstElementChild.className='fa-solid fa-'+(expanded?'compress':'expand');
+    control.lastElementChild.textContent=expanded?t('Restaurar','Restore'):t('Expandir','Expand');
     for(const action of editorPanel.querySelectorAll('[data-flow-expanded-action]'))action.hidden=!expanded;
     window.ZynkoActionMenu?.close(root);
-    expandEditor.focus({preventScroll:true});
+    if(area==='canvas')fitFlow();
+    else if(!expanded&&parkedCanvas){
+      if(viewport.clientWidth){updateLayout();viewport.scrollTo(parkedCanvas.left,parkedCanvas.top);draw();}
+      parkedCanvas=null;
+    }
+    control.focus({preventScroll:true});
+    if(!expanded)control.scrollIntoView({block:'nearest',inline:'nearest'});
   };
-  expandEditor.addEventListener('click',toggleEditor);
+  for(const control of areaButtons)control.addEventListener('click',()=>toggleArea(control));
   editorPanel.addEventListener('keydown',event=>{
     if(!flow||busy)return;
     const expanded=editorPanel.classList.contains('is-expanded');
@@ -661,12 +684,14 @@
       if(event.shiftKey&&event.target===first){event.preventDefault();last.focus();}
       if(!event.shiftKey&&event.target===last){event.preventDefault();first.focus();}
     }
-    if(event.target.closest('input,textarea,select,[contenteditable=true]'))return;
-    if(event.key==='Escape'&&!connection&&expanded){
+    if(event.key==='Escape'&&!event.defaultPrevented&&!connection&&expanded){
+      if(editorPanel.querySelector('.select2-container--open'))return;
+      event.preventDefault();
       if(editorPanel.querySelector('.user-action-toggle[aria-expanded=true]'))window.ZynkoActionMenu?.close(editorPanel);
-      else toggleEditor();
+      else areaButtons.find(control=>control.dataset.flowAreaToggle===editorPanel.dataset.expandedArea)?.click();
       return;
     }
+    if(event.target.closest('input,textarea,select,[contenteditable=true]'))return;
     if(event.key==='Escape'){connection=null;setHint('');selectNode(null);return;}
     if(event.key==='Delete'){toolButtons.get('delete').click();return;}
     if(!(event.ctrlKey||event.metaKey))return;
@@ -699,6 +724,10 @@
     });
     const link=button(t('Conectar','Connect'),'link',()=>{
       connection={target,key};
+      if(editorPanel.dataset.expandedArea==='properties'){
+        q('[data-flow-area-toggle=properties]').click();
+        viewport.scrollIntoView({block:'nearest',inline:'nearest'});
+      }
       setHint(t('Selecciona un bloque en el lienzo. Pulsa Escape para cancelar.','Select a block on the canvas. Press Escape to cancel.'));
       viewport.focus({preventScroll:true});
     });
@@ -983,6 +1012,7 @@
       return;
     }
     name.value=flow.name;
+    syncDisplayName();
     const published=!!flow.id&&(catalog.channels||[]).some(ch=>Number(ch.flow_id)===Number(flow.id));
     const badge=q('[data-flow-state]');
     badge.classList.toggle('connected',published);
@@ -1014,6 +1044,7 @@
     return true;
   };
   const simulate = () => {
+    const simulationName=name.value.trim()||t('Flujo sin nombre','Untitled flow');
     const graph=structuredClone(flow.graph);
     const graphNodes=new Map(graph.nodes.map(node=>[node.id,node]));
     const nodeLabel=id=>graphNodes.has(id)?nodeName(graphNodes.get(id)):'—';
@@ -1256,7 +1287,7 @@
     form.addEventListener('submit',event=>{event.preventDefault();submit(input.value);});
     side.append(config,debug);layout.append(side,chat);tracking();
     Swal.fire({title:t('Simulador de NIVO','NIVO simulator'),width:'min(1200px, calc(100vw - 40px))',
-      customClass:{popup:'nivo-simulator-dialog'},workspace:{icon:'fa-solid fa-play',subtitle:t('Prueba el comportamiento de tu flujo antes de publicarlo.','Test how your flow behaves before publishing.')},
+      customClass:{popup:'nivo-simulator-dialog'},workspace:{icon:'fa-solid fa-play',subtitle:simulationName},
       html:layout,showConfirmButton:false,
       didOpen:()=>initial.focus({preventScroll:true}),willClose:()=>{dismissed=true;}});
   };
@@ -1282,10 +1313,7 @@
     await Swal.fire({title:t('Plantillas de flujo','Flow templates'),html:gallery,closeOnly:true,
       workspace:{icon:'fa-solid fa-layer-group',subtitle:t('Abra una plantilla para crear un borrador editable.','Open a template to create an editable draft.')},
       confirmButtonText:t('Cerrar','Close')});
-    if(selected&&await guard()){
-      newDraft(selected.name,selected.graph);
-      fitFlow();
-    }
+    if(selected&&await guard())newDraft(selected.name,selected.graph);
   };
   renderPalette();
   let pan;
@@ -1332,7 +1360,11 @@
     if(delta){event.preventDefault();viewport.scrollBy(...delta);}
     if(event.key==='Enter'||event.key===' '){event.preventDefault();centerFlow();}
   });
-  name.addEventListener('input',change);
+  const syncDisplayName=()=>{
+    displayName.textContent=name.value.trim();
+    displayName.hidden=displayName.textContent==='';
+  };
+  name.addEventListener('input',()=>{syncDisplayName();change();});
   for(const input of root.querySelectorAll('[data-flow-setting]')) input.addEventListener('input',()=>{
     flow.graph[input.dataset.flowSetting]=input.value;change();
   });
@@ -1364,7 +1396,11 @@
       }
     });
   });
-  new ResizeObserver(()=>{if(flow&&viewport.clientWidth){updateLayout();draw();}}).observe(viewport);
+  new ResizeObserver(()=>{
+    if(!flow||!viewport.clientWidth)return;
+    if(fitPending)fitFlow();
+    else{updateLayout();draw();}
+  }).observe(viewport);
   if(catalog.error)updateStatus(catalog.error,true);
   else for(const row of list.rows)bindDirectoryRow(row);
 })();

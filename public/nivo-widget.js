@@ -3,13 +3,18 @@
 
   const script = document.currentScript;
   const key = script?.dataset.zynkoKey;
+  const privateEndpoint = script?.dataset.zynkoSessionEndpoint;
+  const sessionMount = privateEndpoint ? script.parentElement : null;
+  const sessionLife = sessionMount ? new AbortController() : null;
+  sessionMount?.addEventListener('nivo:dispose', () => sessionLife.abort(), {once:true});
 
   if (!key) {
     return;
   }
 
-  const apiUrl = new URL('webchat-api.php', script.src);
-  apiUrl.searchParams.set('key', key);
+  const apiUrl = privateEndpoint ? new URL(privateEndpoint, location.href) : new URL('webchat-api.php', script.src);
+  if (privateEndpoint && apiUrl.origin !== location.origin) return;
+  if (!privateEndpoint) apiUrl.searchParams.set('key', key);
 
   const api = apiUrl.href;
   const mascotUrl = new URL('assets/img/nivo-email.png', script.src).href;
@@ -88,7 +93,9 @@
       method: 'POST',
       body: form,
       mode: 'cors',
-      credentials: 'omit'
+      credentials: privateEndpoint ? 'same-origin' : 'omit',
+      headers: privateEndpoint ? {'X-Nivo-Context': key} : undefined,
+      signal: sessionLife?.signal
     });
     const raw = await response.text();
     let json;
@@ -125,7 +132,10 @@
       if(value !== undefined && value !== null) form.append(field,String(value));
     });
     files.forEach(file => form.append('attachments[]',file,file.name));
-    const response = await fetch(api,{method:'POST',body:form,credentials:'omit'});
+    const response = await fetch(api,{
+      method:'POST',body:form,credentials:privateEndpoint?'same-origin':'omit',
+      headers:privateEndpoint?{'X-Nivo-Context':key}:undefined
+    });
     const raw = await response.text();
     let json;
     try{json=JSON.parse(raw)}catch(_){throw new Error('ZYNKO no devolvió una respuesta válida del Web Chat.');}
@@ -140,7 +150,7 @@
 
   window.addEventListener('storage', event => {
     if (event.key === storagePrefix && typeof event.newValue === 'string') state.visitor_token = event.newValue;
-  });
+  }, sessionLife ? {signal:sessionLife.signal} : undefined);
 
   const brandedLauncher = widget => {
     const raw = String(widget.launcher_label || '').trim();
@@ -306,6 +316,7 @@
   const boot = async () => {
     try {
       const data = await call({ action: 'bootstrap' });
+      if (sessionMount && !sessionMount.isConnected) return;
       const experience = data.widget?.experience || {};
       const timeout = Math.max(15, Math.min(10080, parseInt(experience.session_timeout_minutes || 1440, 10))) * 60000;
       const last = parseInt(localStorage.getItem(`${storagePrefix}.last`) || '0', 10);
@@ -356,9 +367,9 @@
       localStorage.setItem(storagePrefix, state.visitor_token);
       touchSession();
       mount(data);
-      connect(data);
+      if (!privateEndpoint) connect(data);
       renderMessages(state.initialMessages, false);
-      scheduleInactivity();
+      if (!privateEndpoint) scheduleInactivity();
     } catch (error) {
       if(window.ZYNKO_DEBUG===true)console.warn('NIVO Web Chat:', error.message);
     }
@@ -446,6 +457,14 @@
     host.id = 'zynko-nivo-host';
     host.style.cssText = 'all:initial!important;position:static!important;display:block!important;width:0!important;height:0!important;margin:0!important;padding:0!important;border:0!important;font-size:16px!important;line-height:normal!important;color-scheme:light!important';
     document.body.appendChild(host);
+    sessionLife?.signal.addEventListener('abort', () => host.remove(), {once:true});
+    if (sessionMount) {
+      const syncVisibility = () => host.style.setProperty('display', sessionMount.hidden ? 'none' : 'block', 'important');
+      const observer = new MutationObserver(syncVisibility);
+      observer.observe(sessionMount, {attributes:true,attributeFilter:['hidden']});
+      sessionLife.signal.addEventListener('abort', () => observer.disconnect(), {once:true});
+      syncVisibility();
+    }
 
     const shadow = host.attachShadow({ mode: 'open' });
     const privacy = widget.privacy_enabled
@@ -457,6 +476,30 @@
 
     shadow.innerHTML = `
       <style>
+        ${privateEndpoint ? `
+          .launch-label,.profile,.profile-summary,.expand{display:none!important}
+          .wrap{bottom:max(4px,env(safe-area-inset-bottom))!important;right:max(12px,env(safe-area-inset-right))!important}
+          .launch{width:44px;height:44px}.launch-logo{width:36px;height:36px}.launch-logo img{width:34px;height:34px}
+          .box{max-height:calc(100dvh - 70px - env(safe-area-inset-bottom))}
+          .composer.composer-native{grid-template-columns:auto minmax(0,1fr) auto!important;align-items:stretch!important;flex-shrink:0}
+          .composer-native .attach{grid-column:1;grid-row:2}
+          .composer-native .text{grid-column:2;grid-row:2}
+          .composer-native .send{grid-column:3;grid-row:2}
+          .composer-native .attachment-tray{grid-column:1/-1;grid-row:1}
+          .box .finish-chat{width:auto;min-height:34px;padding:5px 10px;gap:6px;background:#344552;color:#fff;border:1px solid #344552;box-shadow:none}
+          .box .finish-chat .finish-icon{width:auto;height:auto;min-width:0;background:none;color:#c4ece6}
+          .box .finish-chat:hover{background:#263744;border-color:#263744;transform:none}
+          .box .finish-chat:focus-visible,.invoice-preview-action:focus-visible{outline:2px solid #0a8072;outline-offset:2px}
+          .invoice-preview-action{display:inline-flex;align-items:center;gap:7px;margin-top:7px;padding:6px 10px;border:0;border-radius:8px;background:#245587;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+          .invoice-preview-action:hover{background:#173d64}
+          .invoice-preview-action:disabled{opacity:.65;cursor:wait}
+          .composer .text{width:100%;min-width:0;min-height:58px;resize:none;line-height:20px;font-size:16px;border:1px solid #d5dee5;border-radius:11px;padding:8px 10px;background:#fff;color:#172033}
+          .composer .text:focus{outline:2px solid ${widget.accent_color};outline-offset:1px}
+          .composer .send{height:auto;min-height:58px}
+          .send-error{grid-column:1/-1;color:#a02632;font-size:12px;margin:0;overflow-wrap:anywhere}
+          .send-error:empty{display:none}
+          .composer-hint{grid-column:1/-1;margin:0;color:#52647a;font-size:11px;line-height:1.3}
+        ` : ''}
         :host{all:initial!important;contain:style layout!important;color-scheme:light!important}
         *,*:before,*:after{box-sizing:border-box!important;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif!important;text-transform:none!important;letter-spacing:normal!important}
         button,input{font:inherit!important;appearance:none!important;-webkit-appearance:none!important}
@@ -614,7 +657,7 @@
             <div class="msgs" aria-live="polite" aria-relevant="additions text"></div>
           </div>
           <div class="handoff-banner" ${experience.human_handoff_notice !== false && state.handoffActive && !state.conversationClosed ? '' : 'hidden'}><span class="handoff-banner-icon">☏</span><span class="handoff-banner-copy"><b>Atención humana solicitada</b><small>NIVO ya avisó al equipo. Puedes seguir escribiendo; tus mensajes quedarán en esta conversación para que un agente continúe contigo.</small></span></div>
-          <div class="session-actions" ${!state.conversationClosed ? '' : 'hidden'}><button type="button" class="finish-chat"><span class="finish-icon">✓</span><span class="finish-copy"><b>Finalizar chat</b><small>Cierra la conversación y permite calificar la atención</small></span><span class="finish-arrow">›</span></button></div>
+          <div class="session-actions" ${!state.conversationClosed ? '' : 'hidden'}><button type="button" class="finish-chat"><span class="finish-icon" aria-hidden="true">✓</span><span class="finish-copy"><b>Finalizar chat</b>${privateEndpoint ? '' : '<small>Cierra la conversación y permite calificar la atención</small>'}</span>${privateEndpoint ? '' : '<span class="finish-arrow">›</span>'}</button></div>
           <div class="profile" ${(widget.ask_name || widget.ask_email) && !state.conversation_id ? '' : 'hidden'}>
             ${widget.ask_name ? `<input class="name" placeholder="Tu nombre" value="${esc(state.profile.name)}">` : ''}
             ${widget.ask_email ? `<input class="email" type="email" placeholder="Tu correo" value="${esc(state.profile.email)}">` : ''}
@@ -632,15 +675,17 @@
             ? `<div class="quick-replies">${experience.quick_replies.map(value => `<button type="button" class="quick" data-q="${esc(value)}">${esc(value)}</button>`).join('')}</div>`
             : ''}
           <div class="finish-confirm" hidden><b>¿Finalizar esta conversación?</b><span>El historial se conserva y podrás calificar la atención.</span><div class="finish-confirm-actions"><button type="button" class="cancel-finish">Cancelar</button><button type="button" class="confirm-finish">Finalizar</button></div></div>
-          <div class="survey-card" hidden><b>Cuéntanos cómo fue tu atención</b><small>Son 3 preguntas rápidas. Tu respuesta ayuda a mejorar NIVO y la atención humana.</small><div class="survey-question"><b>1. Calificación general</b><div class="survey-stars">${[1,2,3,4,5].map(v=>`<button type="button" data-rating="${v}" aria-label="${v} estrellas">★</button>`).join('')}</div></div><div class="survey-question"><b>2. ¿Resolvimos tu consulta?</b><div class="survey-choice" data-survey-choice="resolved"><button type="button" data-value="1">Sí</button><button type="button" data-value="0">No</button></div></div><div class="survey-question"><b>3. ¿La respuesta de NIVO fue útil?</b><div class="survey-choice" data-survey-choice="nivo_helpful"><button type="button" data-value="1">Sí</button><button type="button" data-value="0">No</button></div></div><textarea class="survey-comment" maxlength="1000" placeholder="Comentario opcional"></textarea><div class="survey-actions"><button type="button" class="survey-skip">Ahora no</button><button type="button" class="survey-submit">Enviar opinión</button></div></div>
+          <div class="survey-card" hidden><b>Cuéntanos cómo fue tu atención</b><small>Son 3 preguntas rápidas. Tu respuesta ayuda a mejorar NIVO y la atención humana.</small><div class="survey-question"><b data-survey-question="rating">${privateEndpoint ? '' : '1. Calificación general'}</b><div class="survey-stars">${[1,2,3,4,5].map(v=>`<button type="button" data-rating="${v}" aria-label="${v} estrellas">★</button>`).join('')}</div></div><div class="survey-question"><b data-survey-question="resolved">${privateEndpoint ? '' : '2. ¿Resolvimos tu consulta?'}</b><div class="survey-choice" data-survey-choice="resolved"><button type="button" data-value="1">Sí</button><button type="button" data-value="0">No</button></div></div><div class="survey-question"><b data-survey-question="nivo_helpful">${privateEndpoint ? '' : '3. ¿La respuesta de NIVO fue útil?'}</b><div class="survey-choice" data-survey-choice="nivo_helpful"><button type="button" data-value="1">Sí</button><button type="button" data-value="0">No</button></div></div><textarea class="survey-comment" maxlength="1000" placeholder="Comentario opcional"></textarea><div class="survey-actions"><button type="button" class="survey-skip">Ahora no</button><button type="button" class="survey-submit">Enviar opinión</button></div></div>
           <div class="session-actions new-chat-wrap" ${state.conversationClosed ? '' : 'hidden'}><button type="button" class="new-chat"><span class="new-chat-icon">＋</span><span class="new-chat-copy"><b>Iniciar nuevo chat</b><small>Comienza una conversación nueva desde cero</small></span><span class="new-chat-arrow">›</span></button></div>
-          <form class="composer${state.conversationClosed ? ' is-closed' : ''}">
+          <form class="composer${privateEndpoint ? ' composer-native' : ''}${state.conversationClosed ? ' is-closed' : ''}">
             <input class="website-hp" name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute!important;left:-9999px!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important">
-            <input class="file-input" type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,audio/*,video/mp4">
+            <input class="file-input" type="file" multiple hidden accept="${privateEndpoint ? 'image/jpeg,image/png,image/gif,image/webp,application/pdf' : 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,audio/*,video/mp4'}">
             <div class="attachment-tray" hidden></div>
             <button class="attach" type="button" aria-label="Adjuntar archivos" title="Adjuntar archivos">＋</button>
-            <input class="text" autocomplete="off" placeholder="Escribe un mensaje…">
+            ${privateEndpoint ? '<textarea class="text" rows="2" maxlength="500" aria-label="Escribe un mensaje" aria-describedby="nivo-composer-hint" placeholder="Escribe un mensaje…"></textarea>' : '<input class="text" autocomplete="off" placeholder="Escribe un mensaje…">'}
             <button class="send" aria-label="Enviar">➤</button>
+            ${privateEndpoint ? '<p class="composer-hint" id="nivo-composer-hint">Enter envía · Shift + Enter agrega una línea</p>' : ''}
+            ${privateEndpoint ? '<p class="send-error" role="status"></p>' : ''}
           </form>
           <div class="media-lightbox" hidden><button type="button" aria-label="Cerrar">×</button><img src="" alt="Vista ampliada"></div>
           ${experience.show_branding === false
@@ -664,13 +709,18 @@
     const attachButton=shadow.querySelector('.attach');
     const attachmentTray=shadow.querySelector('.attachment-tray');
     const mediaLightbox=shadow.querySelector('.media-lightbox');
+    const trayUrls = [];
     const renderAttachmentTray=()=>{
       if(!attachmentTray)return;
+      trayUrls.splice(0).forEach(url=>URL.revokeObjectURL(url));
       attachmentTray.innerHTML='';
       state.attachments.forEach((file,index)=>{
         const chip=document.createElement('div');chip.className='attachment-chip';
         const isImage=String(file.type||'').startsWith('image/');
-        const preview=isImage?`<img src="${URL.createObjectURL(file)}" alt="">`:`<span class="file-icon">↗</span>`;
+        const url=URL.createObjectURL(file);
+        trayUrls.push(url);
+        const preview=isImage?`<button type="button" data-media-preview="${url}" aria-label="Ver imagen"><img src="${url}" alt=""></button>`:
+          (file.type==='application/pdf'||/\.pdf$/i.test(file.name))?`<a class="file-icon" href="${url}" target="_blank" rel="noopener" aria-label="Previsualizar PDF">PDF</a>`:`<span class="file-icon">↗</span>`;
         chip.innerHTML=`${preview}<span title="${esc(file.name)}">${esc(file.name)}</span><button type="button" data-remove-file="${index}" aria-label="Quitar">×</button>`;
         attachmentTray.appendChild(chip);
       });
@@ -681,6 +731,10 @@
       for(const file of incoming){
         if(state.attachments.length>=5)break;
         if(file.size>10*1024*1024){showLocal(`${file.name}: máximo 10 MB.`);continue;}
+        if(privateEndpoint && !/^(image\/(jpeg|png|gif|webp)|application\/pdf)$/.test(file.type)
+          && (file.type || !/\.(jpe?g|png|gif|webp|pdf)$/i.test(file.name))){
+          showLocal(`${file.name}: adjunta una imagen o un PDF.`);continue;
+        }
         state.attachments.push(file);
       }
       renderAttachmentTray();
@@ -726,6 +780,13 @@
     };
 
     const composerInput=shadow.querySelector('.text');
+    if (privateEndpoint) composerInput?.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+      event.stopPropagation();
+      if (event.shiftKey) return;
+      event.preventDefault();
+      if (!event.repeat && !state.sending) composerInput.form.requestSubmit();
+    });
     if(composerInput && experience.draft_persistence!==false){
       try{composerInput.value=localStorage.getItem(`${storagePrefix}.draft`)||'';}catch(_){}
       composerInput.addEventListener('input',()=>{try{localStorage.setItem(`${storagePrefix}.draft`,composerInput.value)}catch(_){}});
@@ -809,7 +870,16 @@
       if (composer) composer.classList.toggle('is-closed', state.conversationClosed);
       if (actions) actions.hidden = state.conversationClosed;
       if (newWrap) newWrap.hidden = !state.conversationClosed;
-      const shouldSurvey = state.conversationClosed && survey?.requested && !survey?.answered;
+      const questions = survey?.questions || experience.survey_questions;
+      const questionFields = ['rating', 'resolved', 'nivo_helpful'];
+      const hasQuestions = questionFields.every(key => typeof questions?.[key] === 'string' && questions[key].trim());
+      if (hasQuestions) {
+        questionFields.forEach((key, index) => {
+          const label = surveyCard?.querySelector('[data-survey-question="' + key + '"]');
+          if (label) label.textContent = (index + 1) + '. ' + questions[key];
+        });
+      }
+      const shouldSurvey = state.conversationClosed && survey?.requested && !survey?.answered && (!privateEndpoint || hasQuestions);
       if (surveyCard) surveyCard.hidden = !shouldSurvey;
       if (handoffBanner) {
         handoffBanner.hidden = !state.handoffActive || state.conversationClosed;
@@ -831,6 +901,7 @@
     });
     shadow.querySelector('.confirm-finish')?.addEventListener('click', async () => {
       const button = shadow.querySelector('.confirm-finish');
+      if (state.sending) return;
       if (button) button.disabled = true;
       try {
         const confirmBox = shadow.querySelector('.finish-confirm');
@@ -849,6 +920,10 @@
         }
 
         const result = await call({ action: 'close' });
+        if (privateEndpoint) {
+          state.attachments = [];
+          renderAttachmentTray();
+        }
         state.conversationClosed = true;
         state.surveyConversationId = result.survey?.conversation_id || state.conversation_id;
         if (confirmBox) confirmBox.hidden = true;
@@ -939,7 +1014,7 @@
         return;
       }
 
-      if (state.sending && experience.prevent_double_submit) {
+      if (state.sending && (privateEndpoint || experience.prevent_double_submit)) {
         return;
       }
 
@@ -978,6 +1053,8 @@
 
       if(experience.offline_send_guard!==false && state.wsConnected===false){setPresence('Tiempo real reconectando · enviaremos por canal seguro HTTP',true);}
       const previousServerCount = state.lastCount;
+      const sendError = shadow.querySelector('.send-error');
+      if (sendError) sendError.textContent = '';
       state.sending = true;
       const sendButton = shadow.querySelector('.send');
       if (sendButton) {
@@ -1053,9 +1130,14 @@
         // Restauramos el texto para que el visitante pueda reintentar conscientemente.
         optimisticMessage?.remove();
         if (!input.value.trim()) input.value = body;
-        if(experience.draft_persistence!==false){try{localStorage.setItem(`${storagePrefix}.draft`,body)}catch(_){}}
-        showLocal(experience.retry_failed_message===false?error.message:(error.message+' · Tu mensaje quedó listo para reintentar.'));
-        setPresence('No se pudo enviar', true);
+        if(experience.draft_persistence!==false){try{localStorage.setItem(`${storagePrefix}.draft`,input.value)}catch(_){}}
+        if (sendError) {
+          sendError.textContent = error.message;
+          setPresence('Listo para ayudarte');
+        } else {
+          showLocal(experience.retry_failed_message===false?error.message:(error.message+' · Tu mensaje quedó listo para reintentar.'));
+          setPresence('No se pudo enviar', true);
+        }
       } finally {
         state.sending = false;
         if (sendButton) {
@@ -1351,7 +1433,7 @@
     if (messages.length) {
       box.innerHTML = '';
       messages.forEach(message => {
-        add(
+        const bubble = add(
           state.shadow,
           cleanHumanMessageBody(message),
           message.direction === 'in' ? 'out' : 'in',
@@ -1359,6 +1441,25 @@
           false,
           (()=>{try{return Array.isArray(message.media_json)?message.media_json:JSON.parse(message.media_json||'[]')}catch(_){return []}})()
         );
+        if (privateEndpoint && bubble && message.direction === 'out' && typeof message.help_url === 'string') {
+          const linkUrl = new URL(message.help_url, apiUrl);
+          if (linkUrl.origin === apiUrl.origin && linkUrl.pathname === apiUrl.pathname && /^\d+$/.test(linkUrl.searchParams.get('invoice') || '')) {
+            const link = document.createElement('button');
+            link.type = 'button';
+            link.className = 'invoice-preview-action';
+            link.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h5M9 13h6m-6 4h6"/></svg>Ver factura en IZZY';
+            const feedback = document.createElement('span');
+            feedback.setAttribute('role', 'status');
+            link.addEventListener('click', () => {
+              const handled = !document.dispatchEvent(new CustomEvent('izzy:nivo-open-invoice', {
+                detail: {id: Number(linkUrl.searchParams.get('invoice')), context: key, trigger: link, feedback},
+                cancelable: true
+              }));
+              if (!handled) feedback.textContent = 'No se pudo abrir el visor de facturas.';
+            });
+            bubble.append(document.createElement('br'), link, feedback);
+          }
+        }
       });
       requestAnimationFrame(() => {
         if (state.historyMode === 'start') {

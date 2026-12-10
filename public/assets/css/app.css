@@ -36,3 +36,31 @@ html,body{min-height:100%;overflow-x:hidden}.app{display:block;min-height:100dvh
 
 /* Persistent theme: applies before body scripts to avoid theme flash, including login. */
 html.theme-dark body{background:#07111f;color:#e7eef7}html.theme-dark body.auth{background:#07111f}html.theme-dark .login-card{background:#0f1b2b;color:#e7eef7;border-color:#24364a}html.theme-dark .login-card p,html.theme-dark .login-meta{color:#9fb0c5}html.theme-dark .login-card input{background:#0b1625;color:#e7eef7;border-color:#2a3d52}
+
+
+/* The message footer reserves its own row for channel and delivery metadata. */
+body.page-inbox #messages .message-bubble .inbox-message-meta {
+  align-self: stretch;
+}
+body.page-inbox #messages .inbox-message-meta .inbox-message-channel {
+  flex: none;
+  margin-inline-end: auto;
+}
+body.dark.page-inbox #messages .inbox-message-meta .inbox-message-channel {
+  color: var(--bubble-meta);
+}
+
+/* Incidents use document scrolling. Modal bodies keep their own scroll. */
+body.page-incidents .app,
+body.page-incidents .main {
+  box-sizing: border-box;
+  min-block-size: 100dvh;
+  block-size: auto;
+}
+body.page-incidents .main > main {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  block-size: auto;
+  max-block-size: none;
+  overflow-y: visible;
+}

@@ -84,7 +84,7 @@ final class NivoEngine
     private static function knowledgeScore(string $query,string $name,string $content,array $words): int
     {
         $q=self::norm($query);$n=self::norm($name);$c=self::norm($content);$score=0;
-        if($q!==''&&($n===$q||str_contains($n,$q)||str_contains($q,$n)))$score+=7;
+        if($q!==''&&$n!==''&&($n===$q||str_contains($n,$q)||str_contains($q,$n)))$score+=7;
         foreach($words as $word){if(mb_strpos($n,$word)!==false)$score+=4;if(mb_strpos($c,$word)!==false)$score+=1;}
         if(count($words)>=2){$phrase=implode(' ',$words);if($phrase!==''&&mb_strpos($c,$phrase)!==false)$score+=4;}
         return $score;
@@ -180,23 +180,30 @@ final class NivoEngine
         return $message;
     }
 
-    private static function rankedKnowledge(PDO $pdo,int $tenantId,string $query,array $words,int $limit=3,?int $solutionId=null,?array &$scan=null): array
+    private static function rankedKnowledge(PDO $pdo,int $tenantId,string $query,array $words,int $limit=3,?int $solutionId=null,?array &$scan=null,?callable $eligible=null,string $contextTopic='',?int $moduleId=null): array
     {
         try {
-            $criteria=$solutionId===null?'':' AND solution_id=?';
+            $criteria=($solutionId===null?'':' AND solution_id=?').($moduleId===null?'':' AND module_id=?');
             $q=$pdo->prepare("SELECT id,name,source_type,source_ref,content,updated_at FROM knowledge_sources WHERE tenant_id=? AND status='ready' AND approval_status='approved' AND LENGTH(TRIM(content))>0".$criteria." ORDER BY updated_at DESC,id DESC LIMIT 500");
-            $q->execute($solutionId===null?[$tenantId]:[$tenantId,$solutionId]);
+            $params=[$tenantId];
+            if($solutionId!==null)$params[]=$solutionId;
+            if($moduleId!==null)$params[]=$moduleId;
+            $q->execute($params);
             $rows=$q->fetchAll(PDO::FETCH_ASSOC);
             if($scan!==null)$scan['consulted']=count($rows);
+            $topicWords=self::expandedWords($contextTopic);
             $ranked=[];
             foreach($rows as $r){
+                if($eligible!==null&&!$eligible($r))continue;
                 $score=self::knowledgeScore($query,(string)($r['name']??''),(string)($r['content']??''),$words);
                 if($score<=0)continue;
                 $ts=strtotime((string)($r['updated_at']??'')); if($ts && $ts>=time()-2592000)$score+=1;
                 $r['_score']=$score;
+                // Rank by the inherited topic without treating the topic alone as evidence.
+                $r['_rank']=$score+($topicWords?min(7,self::knowledgeScore($contextTopic,(string)$r['name'],'',$topicWords)):0);
                 $ranked[]=$r;
             }
-            usort($ranked,fn($a,$b)=>(int)$b['_score']<=>(int)$a['_score']);
+            usort($ranked,fn($a,$b)=>$b['_rank']<=>$a['_rank']);
             $out=[];$seen=[];
             foreach($ranked as $r){
                 $fingerprint=hash('sha256',self::norm(mb_substr((string)$r['content'],0,1200)));
@@ -232,7 +239,7 @@ final class NivoEngine
     public static function approvedKnowledge(
         PDO $pdo,int $tenantId,string $message,string $companyName,array $settings,
         ?string $scope=null,string $previousTopic='',string $instructions='',bool $enabled=true,
-        bool $allowed=true,bool $english=false,bool $entityOnly=false
+        bool $allowed=true,bool $english=false,bool $entityOnly=false,?int $moduleId=null,string $continuationCue=''
     ): array {
         $result=['reply'=>'','status'=>'no_match','query'=>$message,'sources'=>[],'consulted'=>0,'matches'=>0,
             'topic'=>'','engine'=>'local','provider'=>'not_called'];
@@ -242,8 +249,10 @@ final class NivoEngine
         $norm=self::intentNorm($message);
         $companyMentioned=self::norm($companyName)!==''&&str_contains($norm,self::norm($companyName));
         $definition=(bool)preg_match('/\b(que es|quien es|que hace|para que sirve|what is|who is|about)\b/u',$norm);
+        $subject=self::knowledgeSubject($message);
         $listing=(bool)preg_match('/\b(que|cuales|what|which)\b.{0,40}\b(productos|servicios|soluciones|products|services|solutions)\b.{0,48}\b(ofrece\w*|tienen|disponibles|offer\w*|available|provide\w*)\b/u',$norm);
         $followUp=self::isGenericFollowUp($norm)||(bool)preg_match('/\b(features|capabilities|advantages|benefits|how does it work|tell me more)\b/u',$norm);
+        $catalogOverview=(bool)preg_match('/^[¿¡\s]*(?:que (?:funciones|funcionalidades|caracteristicas) (?:tiene|ofrece)|what (?:features|capabilities) does it (?:have|offer))[?!.\s]*$/u',$norm);
         try{
             $solutions=self::tenantSolutions($pdo,$tenantId,true);
             $matches=[];
@@ -260,9 +269,10 @@ final class NivoEngine
             if($scope!==null&&!$selected)return array_replace($result,['status'=>'unknown_scope']);
             if($selected&&$matches&&!isset($matches[$selected['id']]))return array_replace($result,['status'=>'scope_conflict']);
             $explicit=count($matches)===1?reset($matches):null;
-            $selected=$selected?:($explicit?:($followUp?self::resolveKnowledgeSolution($solutions,$previousTopic):null));
+            $inheritsTopic=$followUp&&$subject===''&&!$companyMentioned&&!$listing&&!$matches;
+            $selected=$selected?:($explicit?:($inheritsTopic?self::resolveKnowledgeSolution($solutions,$previousTopic):null));
             $topic=$selected['name']??'';
-            $result['topic']=$topic;
+            $result['topic']=$topic!==''?$topic:(($companyMentioned||$listing)?$companyName:($subject!==''?$subject:($inheritsTopic?$previousTopic:'')));
             $bareEntity=$selected&&in_array($norm,[self::norm((string)$selected['name']),self::norm((string)$selected['code'])],true);
             $overview=$bareEntity||($explicit&&($definition||preg_match('/\b(informacion|information|info|conocer|learn)\b/u',$norm))
                 &&!preg_match('/\b(precios?|planes?|costos?|pricing|rates?|features|funcionalidades|soporte|support|compatibilidad)\b/u',$norm));
@@ -273,8 +283,13 @@ final class NivoEngine
                 if($generic)$words=array_values($generic);
             }
             $scopeId=$selected?(int)$selected['id']:null;
+            // An explicit definition needs a source about the named entity. A passing mention
+            // in another product's documentation does not establish the new topic.
+            $sourceSubject=$selected?'':($subject!==''?$subject:($inheritsTopic?$previousTopic:''));
+            $eligible=$sourceSubject!==''?static fn(array $row):bool=>self::sourceDescribes($row,$sourceSubject):null;
             $scan=['consulted'=>0];
-            $ranked=$words?self::rankedKnowledge($pdo,$tenantId,implode(' ',$words),$words,3,$scopeId,$scan):[];
+            $contextTopic=$inheritsTopic?$result['topic']:'';
+            $ranked=$words?self::rankedKnowledge($pdo,$tenantId,implode(' ',$words),$words,3,$scopeId,$scan,$eligible,$contextTopic,$moduleId):[];
             if(isset($scan['error']))return array_replace($result,['status'=>'retrieval_error']);
             $result['consulted']=$scan['consulted'];
             $minimum=match($settings['min_confidence']??'medium'){'high'=>7,'low'=>1,default=>min(4,max(1,count($words)))};
@@ -297,17 +312,25 @@ final class NivoEngine
             if($ranked){
                 $best=$ranked[0];
                 $limit=max(260,min(1200,(int)($settings['max_response_length']??700)));
-                $reply=self::relevantExcerpt(strip_tags((string)$best['content']),$words,$limit);
+                if($continuationCue!==''){
+                    $content=strip_tags(preg_replace('~<br\s*/?>|</(?:p|div|li)>~i',"\n",(string)$best['content']));
+                    $pattern='/^\h*'.preg_quote($continuationCue,'/').'\h*:\h*(.+)$/imu';
+                    if(!preg_match($pattern,$content,$step))return $result;
+                    $reply=mb_substr(trim($step[1]),0,$limit);
+                }else{
+                    $reply=self::relevantExcerpt(strip_tags((string)$best['content']),$words,$limit);
+                }
                 if($reply!=='')return array_replace($result,[
                     'reply'=>$reply,'status'=>'answered','source'=>'knowledge-entity:'.$best['name'],
                     'sources'=>array_map(static fn(array $row):array=>['id'=>(int)$row['id'],'name'=>mb_substr((string)$row['name'],0,180),'type'=>'knowledge'], $ranked),
                 ]);
             }
+            if($moduleId!==null)return $result;
             $describesProduct=$selected&&($overview||$followUp);
             $description=trim((string)($selected['description']??''));
             if($describesProduct&&$description!==''){
-                // For a follow-up, use the catalog only when it contains terms from the current request.
-                $detail=$overview||self::knowledgeScore(implode(' ',$words),'',$description,$words)>=1;
+                // An overview can use the catalog summary. Specific follow-ups need supporting text.
+                $detail=$overview||$catalogOverview||self::knowledgeScore(implode(' ',$words),'',$description,$words)>=1;
                 if($detail)return array_replace($result,['reply'=>mb_substr(strip_tags($description),0,1200),'status'=>'answered','matches'=>1,
                     'source'=>'solution:'.$topic,'sources'=>[['id'=>(int)$selected['id'],'name'=>$topic,'type'=>'solution']]]);
             }
@@ -329,6 +352,27 @@ final class NivoEngine
         }catch(PDOException $error){
             return array_replace($result,['status'=>'retrieval_error']);
         }
+    }
+
+    private static function knowledgeSubject(string $message): string
+    {
+        $patterns='qu[eé]\s+(?:es|hace)|qui[eé]n\s+es|para\s+qu[eé]\s+sirve|what\s+is|who\s+is|about'
+            .'|c[oó]mo\s+funciona|qu[eé]\s+(?:funciones|funcionalidades|caracter[ií]sticas|beneficios|servicios)\s+(?:tiene|ofrece)';
+        if(!preg_match('/^[¿¡\s]*(?:y\s+|and\s+)?(?:'.$patterns.')\s+(?:(?:el|la|los|las|the)\s+)?([^?!.,;\r\n]{1,120})[?!.\s]*$/iu',$message,$named))return '';
+        $subject=trim($named[1]);
+        return in_array(self::norm($subject),['esto','eso','ello','it','this','that'],true)?'':$subject;
+    }
+
+    private static function sourceDescribes(array $row,string $subject): bool
+    {
+        $entity=preg_quote(self::norm($subject),'/');
+        $title=self::intentNorm((string)$row['name']);
+        if(preg_match('/^(?:(?:acerca de|que es|ficha de|guia de|about|what is) )?'.$entity.'(?: ia| ai| web chat)?$/u',$title))return true;
+        $parts=preg_split('/[.!?\r\n]+/u',strip_tags((string)$row['content']))?:[];
+        foreach($parts as $part){
+            if(preg_match('/^(?:(?:el|la|the) )?'.$entity.'(?: ia| ai| web chat)? (?:es|son|ofrece|permite|proporciona|is|provides|offers|lets)\b/u',self::intentNorm($part)))return true;
+        }
+        return false;
     }
 
     private static function resolveKnowledgeSolution(array $solutions,string $name): ?array

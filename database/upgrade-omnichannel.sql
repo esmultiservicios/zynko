@@ -658,3 +658,11 @@ CREATE TABLE IF NOT EXISTS channel_webhook_batches (
     details_json JSON NOT NULL,
     INDEX idx_webhook_batch_channel(tenant_id,channel_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Preguntas de satisfacción opcionales por instalación.
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS
+ WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_installations' AND COLUMN_NAME='survey_questions'),
+ 'SELECT 1','ALTER TABLE webchat_installations ADD COLUMN survey_questions JSON NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;

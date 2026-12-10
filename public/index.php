@@ -1856,11 +1856,20 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    $siteKey=bin2hex(random_bytes(20));$pdo->prepare('INSERT INTO webchat_installations(tenant_id,widget_id,installation_key,domain,label,enabled,created_by) VALUES(?,?,?,?,?,1,?)')->execute([$tid,$wid,$siteKey,$domain,trim($_POST['label']??''),(int)$_SESSION['user']['id']]);jsonOut(true,'Sitio autorizado. Su código único ya está disponible en la tarjeta.',['installation_id'=>(int)$pdo->lastInsertId()]);
   }
   if($action==='webchat_installation_update'){
+   require_once __DIR__.'/../app/Support/WebchatSurvey.php';
+   $submitted=$_POST['survey_questions']??null;
+   $questions=WebchatSurvey::questions($submitted);
+   if ($submitted!==null && !$questions) {
+    foreach ((array)$submitted as $question) {
+     if (!is_string($question) || trim($question)!=='') throw new RuntimeException('Completa las tres preguntas o déjalas todas vacías.');
+    }
+   }
+   $encoded=$questions===null?null:json_encode($questions,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
    $iid=(int)($_POST['installation_id']??0);$label=mb_substr(trim((string)($_POST['label']??'')),0,120);$domain=$normalizeWebchatDomain((string)($_POST['domain']??''));if($domain===''||!preg_match('/^[a-z0-9.-]+(?::\d+)?$/',$domain))throw new RuntimeException('Ingresa un dominio válido.');
    $q=$pdo->prepare('SELECT * FROM webchat_installations WHERE id=? AND tenant_id=?');$q->execute([$iid,$tid]);$row=$q->fetch();if(!$row)throw new RuntimeException('Sitio autorizado no encontrado.');$official=$isOfficialWebchatInstallation($row,$tid);
-   if($official){$label=$label!==''?$label:'Sitio principal ZYNKO';$pdo->prepare('UPDATE webchat_installations SET label=? WHERE id=? AND tenant_id=?')->execute([$label,$iid,$tid]);jsonOut(true,'Nombre del sitio principal actualizado.');}
+   if($official){$label=$label!==''?$label:'Sitio principal ZYNKO';$pdo->prepare('UPDATE webchat_installations SET label=?,survey_questions=IF(?,?,survey_questions) WHERE id=? AND tenant_id=?')->execute([$label,(int)($submitted!==null),$encoded,$iid,$tid]);jsonOut(true,'Sitio principal actualizado.');}
    $all=$pdo->prepare('SELECT id,domain FROM webchat_installations WHERE widget_id=? AND id<>?');$all->execute([(int)$row['widget_id'],$iid]);foreach($all->fetchAll() as $candidate){if($webchatDomainKey((string)$candidate['domain'])===$webchatDomainKey($domain))throw new RuntimeException('Ese dominio ya está registrado para este widget.');}
-   $pdo->prepare('UPDATE webchat_installations SET domain=?,label=? WHERE id=? AND tenant_id=?')->execute([$domain,$label,$iid,$tid]);jsonOut(true,'Sitio autorizado actualizado.');
+   $pdo->prepare('UPDATE webchat_installations SET domain=?,label=?,survey_questions=IF(?,?,survey_questions) WHERE id=? AND tenant_id=?')->execute([$domain,$label,(int)($submitted!==null),$encoded,$iid,$tid]);jsonOut(true,'Sitio autorizado actualizado.');
   }
   if($action==='webchat_installation_toggle'){
    $iid=(int)($_POST['installation_id']??0);$q=$pdo->prepare('SELECT * FROM webchat_installations WHERE id=? AND tenant_id=?');$q->execute([$iid,$tid]);$row=$q->fetch();if(!$row)throw new RuntimeException('Instalación no encontrada.');if($isOfficialWebchatInstallation($row,$tid))throw new RuntimeException('El sitio principal de ZYNKO permanece activo automáticamente.');
@@ -2368,7 +2377,7 @@ $allowed=['home','login','register','verify-email','forgot-password','reset-pass
     if(!zynkoCanViewIncidents()){http_response_code(403);exit('No autorizado.');}
     if(($_SERVER['REQUEST_METHOD']??'GET')==='POST')zynkoHandleIncidentPost();
 }
-if(isset($_SESSION['user'])&&!in_array($page,$publicPages,true)&&!isPlatformOwner()){$pagePlan=zynkoPlanContext(appDb(),(int)$_SESSION['user']['tenant_id'],false);if(!in_array($page,['security','incidents'],true)&&!zynkoPlanAllowsPage($pagePlan,$page)){$lockedPage=$page;require $root.'/app/Views/upgrade.php';exit;}}if($page==='integrations'&&($_GET['api_history_fragment']??'')==='1'){
+if(isset($_SESSION['user'])&&!in_array($page,$publicPages,true)&&!isPlatformOwner()){$pagePlan=zynkoPlanContext(appDb(),(int)$_SESSION['user']['tenant_id'],false);if(!in_array($page,['security','incidents'],true)&&!zynkoPlanAllowsPage($pagePlan,$page)){http_response_code(403);$lockedPage=$page;require $root.'/app/Views/upgrade.php';exit;}}if($page==='integrations'&&($_GET['api_history_fragment']??'')==='1'){
   if(!isset($_SESSION['user'])||(!isPlatformOwner()&&!zynkoPlanAllowsPage(zynkoPlanContext(appDb(),(int)$_SESSION['user']['tenant_id']),$page))){http_response_code(403);exit('No autorizado.');}
   header('Cache-Control: no-store, private');
   require $root.'/app/Views/partials/api_history.php';exit;

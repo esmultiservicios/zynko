@@ -15,6 +15,7 @@ final class ZynkoAccessPolicy
     {
         return [
             'health:read'=>['Salud funcional','Comprueba la API mediante una lectura autorizada del canal.','fa-solid fa-heart-pulse'],
+            'izzy:billing-help:read'=>['Ayuda de Facturación IZZY','Consulta guías aprobadas del módulo de Facturación.','fa-solid fa-book-open'],
             'channels:read'=>['Leer canales','Identifique el ID de cada canal conectado.','fa-solid fa-satellite-dish'],
             'whatsapp:send'=>['WhatsApp individual','Envíe texto, plantilla o adjuntos a un destinatario.','fa-brands fa-whatsapp'],
             'whatsapp:bulk'=>['WhatsApp masivo','Envíe a varios contactos autorizados en una solicitud.','fa-solid fa-users'],
