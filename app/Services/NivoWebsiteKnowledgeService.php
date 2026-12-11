@@ -168,7 +168,7 @@ final class NivoWebsiteKnowledgeService
             if (!curl_setopt_array($ch,$options)) return '';
             $result=curl_exec($ch);
             $code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$type=(string)curl_getinfo($ch,CURLINFO_CONTENT_TYPE);
-            curl_close($ch);
+            unset($ch);
             if($result===false)return '';
             if($code>=300&&$code<400&&!empty($headers['location'])){
                 $next=$this->absoluteUrl($current,$headers['location']);

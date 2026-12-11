@@ -1,5 +1,11 @@
 # Convención de base de datos — entrega API v029
 
+## PHP para instalaciones administradas por tu equipo
+
+Usa PHP 8.5 o una versión posterior validada y con soporte vigente para el VirtualHost y los procesos CLI. El mínimo de arranque permanece en PHP 8.1 por compatibilidad durante actualizaciones. Comprueba PHP web y CLI por separado en **Configuración → Salud del sistema**, junto con PDO MySQL, cURL, OpenSSL, mbstring, XMLWriter, JSON, sesiones, Fileinfo, Argon2id y AES-256-GCM.
+
+Ejecuta Composer actualizado con el binario seleccionado, instala desde `composer.lock` y comprueba `composer check-platform-reqs --no-dev` y `php bin/security-preflight.php`. Configura `ZYNKO_PHP_CLI` en el archivo privado y selecciona ese mismo binario explícitamente para WebSocket y las tareas programadas. En Laragon cambia el manejador del VirtualHost de ZYNKO de forma independiente de los demás sitios.
+
 Para esta entrega, **únicamente** se modifica `database/schema.sql` y se agrega la migración de plan API a `database/upgrade-omnichannel.sql`. No publicar SQL acumulativos en la raíz. En el repositorio, eliminar los tres SQL históricos de raíz mediante `git rm` antes del commit. La integración de mensajería y los demás archivos de v029 no cambian respecto del ZIP original.
 
 # ZYNKO v2.31.141

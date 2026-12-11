@@ -4,6 +4,9 @@ require_once __DIR__.'/Environment.php';
 
 final class ZynkoRuntimeRequirements
 {
+    public const MINIMUM_PHP = '8.1.0';
+    public const RECOMMENDED_PHP = '8.5.0';
+
     public static function inspect(string $root,array $env,?PDO $db=null,bool $schema=true): array
     {
         $items=[];
@@ -13,7 +16,8 @@ final class ZynkoRuntimeRequirements
                 'action'=>$action,'type'=>$type,
             ];
         };
-        $add('php','PHP ≥ 8.1',PHP_VERSION.' / '.PHP_SAPI,PHP_VERSION_ID>=80100,'Selecciona PHP 8.1 o superior en MultiPHP Manager y verifica también el binario CLI.');
+        $add('php',PHP_SAPI==='cli'?'PHP del preflight ≥ 8.1':'PHP web ≥ 8.1',PHP_VERSION.' / '.PHP_SAPI,
+            version_compare(PHP_VERSION,self::MINIMUM_PHP,'>='),'Selecciona un PHP con soporte vigente en el VirtualHost o MultiPHP Manager. Se recomienda PHP 8.5 o una versión posterior validada.');
         foreach(['pdo_mysql','curl','openssl','mbstring','xmlwriter','json','session','fileinfo'] as $extension){
             $present=extension_loaded($extension);
             $add($extension,'PHP ext-'.$extension,$present?'Disponible':'No cargada',$present,'Habilita ext-'.$extension.' para la versión de PHP que sirve ZYNKO y para CLI.');
@@ -48,9 +52,12 @@ final class ZynkoRuntimeRequirements
             $loaded&&$missing===[]?count($lock['packages']??[]).' paquetes verificados':($missing?implode(', ',$missing):'Autoloader o lock no verificable'),
             $loaded&&$missing===[],'Ejecuta composer install --no-dev --prefer-dist --no-interaction y composer check-platform-reqs --no-dev en staging.');
         $cli=self::cliBinary($env);
-        $composer=self::findExecutable(PHP_OS_FAMILY==='Windows'?['composer.exe','composer.bat']:['composer'],['/usr/local/bin/composer',$root.'/composer.phar']);
+        $composerPaths=$cli?[dirname($cli).'/composer.phar']:[];
+        $composer=self::findExecutable(PHP_OS_FAMILY==='Windows'?['composer.exe','composer.bat']:['composer'],
+            [...$composerPaths,'/usr/local/bin/composer',$root.'/composer.phar']);
         $cliVersion=$cli?self::probeCommand([$cli,'-r','echo PHP_SAPI," ",PHP_VERSION;']):'';
-        $cliOk=preg_match('/^cli (\d+\.\d+\.\d+)/D',$cliVersion,$versions)===1&&version_compare($versions[1],'8.1.0','>=');
+        $cliDetected=preg_match('/^cli (\d+\.\d+\.\d+)/D',$cliVersion,$versions)===1;
+        $cliOk=$cliDetected&&version_compare($versions[1],self::MINIMUM_PHP,'>=');
         $composerVersion='';
         if($composer&&str_ends_with(strtolower($composer),'.bat')&&is_file(dirname($composer).'/composer.phar'))$composer=dirname($composer).'/composer.phar';
         if($composer&&$cli&&!str_ends_with(strtolower($composer),'.bat')){
@@ -59,7 +66,10 @@ final class ZynkoRuntimeRequirements
             if(preg_match('/Composer version [0-9.]+(?:[-a-z0-9.]*)?/i',$answer,$matches))$composerVersion=$matches[0];
         }
         $add('composer','Composer (instalación)',$composerVersion!==''?$composerVersion.' · '.$composer:($composer??'No localizado'),$composerVersion!==''?true:null,'Comprueba composer --version o instala composer.phar mediante el instalador verificado. En CLI puedes usar php -d allow_url_fopen=1 composer-setup.php.','optional');
-        $add('cli','PHP CLI',$cliOk?$cliVersion.' · '.$cli:($cli??'No localizado'),$cliOk?true:(PHP_SAPI==='cli'?false:null),'Comprueba php bin/security-preflight.php con el binario de despliegue.');
+        $add('cli','PHP CLI ≥ 8.1',$cliDetected?$cliVersion.' · '.$cli:($cli??'No localizado'),$cliDetected?$cliOk:(PHP_SAPI==='cli'?false:null),'Configura ZYNKO_PHP_CLI y ejecuta bin/security-preflight.php con ese binario.');
+        $recommended=version_compare(PHP_VERSION,self::RECOMMENDED_PHP,'>=')&&$cliDetected&&version_compare($versions[1],self::RECOMMENDED_PHP,'>=');
+        $add('php_recommended','Versión recomendada de PHP',PHP_VERSION.' / '.PHP_SAPI.' · '.($cliDetected?$cliVersion:'CLI no verificada'),
+            $recommended?true:null,'Usa PHP 8.5 o una versión posterior validada tanto en web como en CLI. Comprueba la compatibilidad antes de cambiar el runtime.','optional');
         $cliFopen=PHP_SAPI==='cli'?(ini_get('allow_url_fopen')?'1':'0'):($cli?self::probeCommand([$cli,'-r','echo ini_get("allow_url_fopen") ? "1" : "0";']):'');
         $add('url_fopen','allow_url_fopen (instalador CLI)',match($cliFopen){'1'=>'Activo en CLI','0'=>'Desactivado en CLI',default=>'No verificable'},$cliFopen==='1'?true:null,'Usa php -d allow_url_fopen=1 únicamente al ejecutar el instalador CLI verificado.','optional');
         $envPath=zynkoEnvFile($root);

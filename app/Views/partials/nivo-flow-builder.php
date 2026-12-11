@@ -9,8 +9,10 @@ $flowTabs=[
 require_once dirname(__DIR__,2).'/Services/NivoFlowCatalog.php';
 require_once dirname(__DIR__,2).'/Services/NivoFlowPresets.php';
 try {
-    $flowBoot=(new NivoFlowCatalog(appDb(),(int)$_SESSION['user']['tenant_id']))->listing($zynkoPlanContext);
+    $flowBoot=(new NivoFlowCatalog(appDb(),(int)$_SESSION['user']['tenant_id'],(int)$_SESSION['user']['id']))->listing($zynkoPlanContext);
     $flowBoot['initial']=NivoFlowGraph::initial();
+    $flowBoot['initial']['nodes']=array_values(array_filter($flowBoot['initial']['nodes'],static fn(array $node): bool=>$node['type']==='start'));
+    $flowBoot['initial']['nodes'][0]['next']='';
     $flowBoot['presets']=NivoFlowPresets::all(zynkoLanguage(),strcasecmp(trim((string)($_SESSION['user']['company']??'')),'ES MULTISERVICIOS')===0);
 } catch(Throwable $error) {
     error_log('ZYNKO flow catalog initialization failed: '.get_class($error));
@@ -44,19 +46,23 @@ $flowAreaButton=static function(string $area,string $es,string $en)use($flowText
 <?php };
 ?>
 <section class="panel nivo-section nivo-flow-builder" id="nivo-flow-builder" data-section-anchor="conversation-flows" data-csrf="<?=htmlspecialchars($_SESSION['auth_csrf'],ENT_QUOTES,'UTF-8')?>">
+    <template id="nivo-flow-help"><?php require __DIR__.'/nivo-flow-help.php'; ?></template>
     <div class="panel-head premium-card-head">
         <span class="premium-card-head-icon"><i class="fa-solid fa-diagram-project" aria-hidden="true"></i></span>
         <div><h2><?=$flowText('Flujos de conversación','Conversation flows')?></h2>
         <small><?=$flowText('Diseña, prueba y publica flujos por canal.','Design, test and publish flows by channel.')?></small></div>
-        <?php if(!empty($flowBoot['presets'])):?><button type="button" class="secondary-action nivo-flow-presets-trigger" data-flow-action="presets" data-tone="purple"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> <?=$flowText('Plantillas','Templates')?></button><?php endif?>
+        <?php if(!empty($flowBoot['presets'])):?><button type="button" class="secondary-action nivo-flow-presets-trigger" data-flow-action="presets" data-tone="purple" <?=$flowRows?'':'hidden'?>><i class="fa-solid fa-layer-group" aria-hidden="true"></i> <?=$flowText('Plantillas','Templates')?></button><?php endif?>
     </div>
     <div class="nivo-flow-workspace">
         <p data-flow-status role="status"><?=htmlspecialchars($flowBoot['error']??'',ENT_QUOTES,'UTF-8')?></p>
         <div class="nivo-flow-empty" data-flow-empty <?=($flowRows||isset($flowBoot['error']))?'hidden':''?>>
             <span class="premium-card-head-icon"><i class="fa-solid fa-sitemap" aria-hidden="true"></i></span>
-            <h3><?=$flowText('Aún no hay flujos guardados','There are no saved flows yet')?></h3>
+            <h3><?=$flowText('Aún no tienes flujos','You don’t have any flows yet')?></h3>
             <p><?=$flowText('Crea tu primer flujo y pruébalo antes de publicarlo.','Create your first flow and test it before publishing.')?></p>
-            <button class="primary" type="button" data-flow-action="new"><i class="fa-solid fa-plus" aria-hidden="true"></i> <?=$flowText('Crear primer flujo','Create first flow')?></button>
+            <div class="nivo-flow-actions">
+                <button class="primary" type="button" data-flow-action="new"><i class="fa-solid fa-plus" aria-hidden="true"></i> <?=$flowText('Nuevo flujo','New flow')?></button>
+                <button class="secondary-action" type="button" data-tone="purple" data-flow-action="presets"><i class="fa-solid fa-layer-group" aria-hidden="true"></i> <?=$flowText('Ver plantillas','View templates')?></button>
+            </div>
         </div>
         <div class="nivo-flow-top" data-flow-editor hidden>
             <label class="field"><?=$flowText('Nombre del flujo','Flow name')?> <input data-flow-name class="no-select2" maxlength="120" required></label>

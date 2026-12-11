@@ -134,10 +134,10 @@
     flow = next;
     for(const node of flow?.graph.nodes||[])if(node.type==='menu'&&!Array.isArray(node.options))node.options=normalizeMenu(node);
     dirty = false;
-    if(!preserveCanvas){resetCanvas();selection = 'start';activeBranch=null;workZoom=.85;}
+    if(!preserveCanvas){resetCanvas();selection = 'start';activeBranch=0;workZoom=.85;}
     updateStatus('');
     render();
-    if(!preserveCanvas&&flow){if(workingView)showWorkView(true);else fitFlow();}
+    if(!preserveCanvas&&flow)showWorkView(true,true);
   };
   const load = (id,tab='editor') => run(async () => {
     if (!(await guard())) return;
@@ -317,8 +317,10 @@
   };
   const miniMetrics=()=>{
     const w=miniCanvas.clientWidth,h=miniCanvas.clientHeight;
-    const ratio=Math.min((w-12)/logicalWidth,(h-12)/logicalHeight);
-    return {w,h,ratio,x:(w-logicalWidth*ratio)/2,y:(h-logicalHeight*ratio)/2};
+    const mapWidth=workingView?geometry.right-geometry.left:logicalWidth;
+    const mapHeight=workingView?geometry.bottom-geometry.top:logicalHeight;
+    const ratio=Math.min((w-12)/mapWidth,(h-12)/mapHeight);
+    return {w,h,ratio,x:(w-mapWidth*ratio)/2,y:(h-mapHeight*ratio)/2};
   };
   const drawMinimap=()=>{
     if(!geometry||!miniCanvas.clientWidth)return;
@@ -518,7 +520,7 @@
     record();for(const node of group)node[axis]=value;
     reposition();
   };
-  const scale=(next,anchorX=workingView?viewport.clientWidth/2:padX,anchorY=workingView?viewport.clientHeight/2:padY)=>{
+  const scale=(next,anchorX=workingView?viewport.clientWidth/2:padX,anchorY=workingView?viewport.clientHeight/2:padY,remember=true)=>{
     if(workingView){
       const offset=workMap.getBoundingClientRect().left-viewport.getBoundingClientRect().left+viewport.scrollLeft;
       const pointX=(viewport.scrollLeft+anchorX-offset)/workZoom;
@@ -528,7 +530,7 @@
       const newOffset=workMap.getBoundingClientRect().left-viewport.getBoundingClientRect().left+viewport.scrollLeft;
       viewport.scrollTo(pointX*workZoom+newOffset-anchorX,pointY*workZoom-anchorY);
       q('[data-flow-zoom]').value=Math.round(workZoom*100)+'%';
-      try{const key=workZoomKey();if(key)localStorage.setItem(key,String(workZoom));}catch(_){}
+      try{const key=workZoomKey();if(remember&&key)localStorage.setItem(key,String(workZoom));}catch(_){}
       syncTools();return;
     }
     if(!geometry)return;
@@ -546,7 +548,7 @@
   viewTools.setAttribute('role','group');
   viewTools.setAttribute('aria-label',t('Vistas del flujo','Flow views'));
   viewport.parentElement.querySelector('.nivo-flow-area-head').before(viewTools);
-  let workingView=false, activeBranch=null, workZoom=.85;
+  let workingView=true, activeBranch=0, workZoom=.85;
   const workMinZoom=()=>viewport.clientWidth<520?1:.6;
   const workZoomKey=()=>flow?.id?'zynko.flow-work-zoom.'+flow.id:null;
   const focusWorkNode=id=>[...workMap.querySelectorAll('[data-work-node]')]
@@ -578,7 +580,10 @@
       if(node.type==='menu'||edges(node).filter(port=>graph.has(port.target[port.key])).length>1&&node!==start)break;
     }
     const hub=path.at(-1);
-    const ports=hub?edges(hub).filter(port=>graph.has(port.target[port.key])&&!(hub===start&&port.key==='query')):[];
+    const ports=hub?edges(hub).filter(port=>{
+      const target=port.target[port.key];
+      return graph.has(target)&&port.key!=='query'&&!(port.key==='fallback'&&target===start?.query);
+    }):[];
     const column=document.createElement('div');column.className='nivo-flow-work-path';
     const branches=document.createElement('div');branches.className='nivo-flow-work-branches';
     const shortcut=(id,returning=false,edgeLabel='',direct=false)=>{
@@ -594,7 +599,7 @@
       return control;
     };
     for(const node of path){
-      const card=workCard(node);
+      const card=workCard(node,node===hub&&node.type==='menu'&&!node.label?t('Menú principal','Main menu'):nodeName(node));
       const row=document.createElement('div');row.className='nivo-flow-work-stage';
       row.append(card);
       if(node===start&&graph.has(start.query)){
@@ -700,7 +705,7 @@
     }
     workMap.prepend(svg);
   };
-  const showWorkView=enabled=>{
+  const showWorkView=(enabled,fitOnOpen=false)=>{
     if(!flow)return;
     workingView=enabled;
     board.hidden=enabled;workMap.hidden=!enabled;
@@ -713,27 +718,30 @@
       geometry=graphGeometry();
       renderWorkMap();viewport.scrollTo(0,0);drawMinimap();
       q('[data-flow-zoom]').value=Math.round(workZoom*100)+'%';
-    }else if(viewport.clientWidth){updateLayout();draw();centerFlow();}
+      if(fitOnOpen)fitFlow();
+    }else if(viewport.clientWidth){updateLayout();draw();fitFlow();}
     syncTools();
   };
   const workViewButton=button(t('Vista de trabajo','Work view'),'sitemap',()=>showWorkView(true),'nivo-flow-map-view');
   const fullViewButton=button(t('Vista completa','Full view'),'layer-group',()=>showWorkView(false),'nivo-flow-map-view');
-  workViewButton.setAttribute('aria-pressed','false');fullViewButton.setAttribute('aria-pressed','true');
-  viewTools.append(workViewButton,fullViewButton);
+  workViewButton.setAttribute('aria-pressed','true');fullViewButton.setAttribute('aria-pressed','false');
+  viewTools.append(workViewButton,fullViewButton,q('[data-flow-area-toggle="canvas"]'));
   const fitFlow=()=>{
+    fitPending=!viewport.clientWidth||!viewport.clientHeight;
+    if(fitPending)return;
     if(workingView){
+      layoutWorkMap();
       if(!viewport.clientHeight)return;
       const height=workMap.scrollHeight;
-      scale(Math.min(1,viewport.clientWidth/workMap.offsetWidth,(viewport.clientHeight-16)/height),0,0);
+      scale(Math.min(1,viewport.clientWidth/workMap.offsetWidth,(viewport.clientHeight-16)/height),0,0,false);
       layoutWorkMap();
       const detail=workMap.querySelector('.nivo-flow-work-detail');
       if(detail&&height*workZoom>viewport.clientHeight){
         viewport.scrollTo(0,viewport.scrollTop+detail.getBoundingClientRect().top-viewport.getBoundingClientRect().top-32);
       }else centerFlow();
+      drawMinimap();
       return;
     }
-    fitPending=!viewport.clientWidth||!viewport.clientHeight;
-    if(fitPending)return;
     updateLayout();
     scale(Math.min(1,(viewport.clientWidth-24)/logicalWidth,(viewport.clientHeight-24)/logicalHeight));
     centerFlow();
@@ -1223,8 +1231,37 @@
       }
     }
     if (node.type==='integration') {
-      choice('reference',t('Clave autorizada para Flujos','Key authorized for Flows'),(catalog.keys||[]).map(key=>[key.id,key.name]));
-      input('value',t('Mensaje mientras espera el resultado','Message while awaiting the result'),500,'textarea');
+      const managedConnections=catalog.managedConnections||[];
+      const connections=managedConnections.map(connection=>[connection.id,connection.name]);
+      const sources=[['legacy',t('Clave autorizada para Flujos','Key authorized for Flows')]];
+      if(connections.length||node.managedOperation)sources.push(['managed',t('Conexión de IZZY Empresarial','IZZY Empresarial connection')]);
+      const source=document.createElement('select');
+      for(const [id,label] of sources)source.add(new Option(label,id));
+      source.value=node.managedOperation?'managed':'legacy';
+      source.addEventListener('change',()=>{
+        if(busy)return;
+        record();
+        node.reference='';
+        node.managedOperation=source.value==='managed'?'izzy:billing-help:read':'';
+        draw();renderProperties();
+      });
+      field(t('Tipo de integración','Integration type'),source);
+      if(node.managedOperation){
+        choice('reference',t('Conexión autorizada','Authorized connection'),connections,'',renderProperties);
+        const selected=managedConnections.find(connection=>String(connection.id)===String(node.reference));
+        const operation=document.createElement('select');
+        if(selected?.operations.includes('izzy:billing-help:read')){
+          operation.add(new Option(t('Consultar guías aprobadas de Facturación','Read approved Billing guides'),'izzy:billing-help:read',true,true));
+        }else{
+          operation.add(new Option(t('Selecciona una conexión autorizada','Select an authorized connection'),''));
+          operation.disabled=true;
+        }
+        field(t('Operación de solo lectura','Read-only operation'),operation);
+        field(t('Disponibilidad','Availability'),text('small',t('Solo en el simulador con sesión administrativa.','Available in the simulator with an administrative session.')));
+      }else{
+        choice('reference',t('Clave autorizada para Flujos','Key authorized for Flows'),(catalog.keys||[]).map(key=>[key.id,key.name]));
+        input('value',t('Mensaje mientras espera el resultado','Message while awaiting the result'),500,'textarea');
+      }
     }
     if (node.type==='template') {
       input('reference',t('ID de plantilla aprobada','Approved template ID'),30);
@@ -1315,7 +1352,10 @@
     editor.hidden=!flow;
     q('[role=tablist]').hidden=!flow;
     directory.hidden=!flow&&!catalog.flows?.length;
-    q('[data-flow-empty]').hidden=!!flow||!catalog.flows||catalog.flows.length>0;
+    const empty=q('[data-flow-empty]');
+    empty.hidden=!!flow||!catalog.flows||catalog.flows.length>0;
+    const presetsTrigger=q('.nivo-flow-presets-trigger');
+    if(presetsTrigger)presetsTrigger.hidden=!empty.hidden;
     setTab(activeTab);
     if (!flow) {
       return;
@@ -1622,12 +1662,12 @@
       tile.dataset.tone=preset.tone;
       const title=text('strong',preset.name),description=text('small',preset.description);
       const content=text('span','');
-      content.append(title,description);
+      content.append(title,description,text('small',t('Usar plantilla','Use template')));
       tile.lastChild.replaceWith(content);
       gallery.append(tile);
     }
     await Swal.fire({title:t('Plantillas de flujo','Flow templates'),html:gallery,closeOnly:true,
-      workspace:{icon:'fa-solid fa-layer-group',subtitle:t('Abra una plantilla para crear un borrador editable.','Open a template to create an editable draft.')},
+      workspace:{icon:'fa-solid fa-layer-group',subtitle:t('Pulsa Usar plantilla para abrir un borrador editable.','Choose Use template to open an editable draft.')},
       confirmButtonText:t('Cerrar','Close')});
     if(selected&&await guard())newDraft(selected.name,selected.graph);
   };
@@ -1715,8 +1755,8 @@
   });
   new ResizeObserver(()=>{
     if(!flow||!viewport.clientWidth)return;
-    if(workingView){layoutWorkMap();return;}
     if(fitPending)fitFlow();
+    else if(workingView){layoutWorkMap();drawMinimap();}
     else{updateLayout();draw();}
   }).observe(viewport);
   if(catalog.error)updateStatus(catalog.error,true);

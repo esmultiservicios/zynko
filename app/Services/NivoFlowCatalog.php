@@ -1,10 +1,20 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/NivoFlowGraph.php';
+require_once __DIR__.'/IntegrationConnections.php';
+require_once __DIR__.'/../Support/Environment.php';
 
 final class NivoFlowCatalog
 {
-    public function __construct(private PDO $db,private int $tenant) {}
+    public function __construct(private PDO $db,private int $tenant,private int $actor=0) {}
+
+    private function integrations(): IntegrationConnections
+    {
+        $root=dirname(__DIR__,2);
+        $path=zynkoEnvFile($root);
+        return new IntegrationConnections($this->db,$this->tenant,$this->actor,$root,
+            is_readable($path)?(parse_ini_file($path,false,INI_SCANNER_RAW)?:[]):[]);
+    }
 
     private function query(string $sql,array $params=[]): PDOStatement
     {
@@ -33,7 +43,8 @@ final class NivoFlowCatalog
             unset($channel['settings_json']);
         }
         unset($channel);
-        return ['flows'=>$flows,'channels'=>$channels,'keys'=>$this->keys()];
+        return ['flows'=>$flows,'channels'=>$channels,'keys'=>$this->keys(),
+            'managedConnections'=>$this->actor>0?$this->integrations()->nivoOperations($this->actor):[]];
     }
 
     public function keys(?int $id=null): array
@@ -110,6 +121,7 @@ final class NivoFlowCatalog
                 }
             }
             if($node['type']==='integration'){
+                if(!empty($node['managedOperation']))throw new DomainException('integrationPrivateOnly');
                 $apiPlan=zynkoPlanContext($this->db,$this->tenant,false);
                 if(empty($apiPlan['has_plan'])||!zynkoPlanAllowsModule($apiPlan,'api'))throw new DomainException('integrationPlan');
                 $key=$this->keys((int)$node['reference'])[0]??null;
@@ -179,7 +191,19 @@ final class NivoFlowCatalog
                 ?NivoEngine::approvedKnowledge($this->db,$this->tenant,$query,$company['name'],$handoff,$solution,$topic,$instructions,
                     !empty($company['knowledge_enabled']),$allowed,zynkoLanguage()==='en')
                 :['reply'=>'','query'=>$query,'status'=>'unconfigured','sources'=>[],'matches'=>0,'consulted'=>0,'provider'=>'not_called'],
-            static fn()=>['state'=>'failed','value'=>'']);
+            function(array $node,array $vars)use($allowed):array {
+                $failed=['state'=>'failed','value'=>''];
+                if(!$allowed||$this->actor<1||($node['managedOperation']??'')!=='izzy:billing-help:read')return $failed;
+                $id=(int)$node['reference'];
+                if(!in_array($id,array_column($this->integrations()->nivoOperations($this->actor),'id'),true))return $failed;
+                $module=(int)$this->query("SELECT m.id FROM nivo_solution_modules m JOIN nivo_solutions s
+                    ON s.id=m.solution_id AND s.tenant_id=m.tenant_id AND s.active=1
+                    WHERE m.tenant_id=? AND m.active=1 AND s.name='IZZY' AND m.name='Facturación'")->fetchColumn();
+                $question=trim(mb_substr(NivoFlowGraph::render($node['text']?:'{{message}}',$vars),0,500));
+                if(!$module||$question==='')return $failed;
+                $result=NivoEngine::approvedKnowledge($this->db,$this->tenant,$question,'',[],'IZZY','','',true,true,zynkoLanguage()==='en',false,$module);
+                return empty($result['sources'])||empty($result['reply'])?$failed:['state'=>'completed','value'=>(string)$result['reply']];
+            });
     }
 
 }

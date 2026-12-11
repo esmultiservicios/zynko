@@ -138,6 +138,7 @@ final class NivoFlowRuntime
 
     private function job(int $tenant,int $conversation,int $channel,int $message,array $node,array $variables,bool $resuming): array
     {
+        if(!empty($node['managedOperation']))return ['state'=>'failed','value'=>''];
         $key=(new NivoFlowCatalog($this->db,$tenant))->keys((int)$node['reference'])[0]??null;
         if(!$key||(!empty($key['channel_id'])&&(int)$key['channel_id']!==$channel))return ['state'=>'failed','value'=>''];
         if($resuming){

@@ -100,7 +100,7 @@ final class InfrastructureProtocolProbe
         ]);
         $ok=curl_exec($curl);
         $error=curl_errno($curl);
-        curl_close($curl);
+        unset($curl);
         if($ok===true&&$error===0)return ['up','sftp_verified'];
         return match($error){
             28=>['down','timeout'],

@@ -83,7 +83,18 @@ function jsonOut(bool $ok,string $message,array $data=[]): never {
     $auditData=$action==='message_send'?array_intersect_key($data,['message_id'=>true]):$data;
     $auditMessage=$action==='message_send'?($ok?'Envío registrado.':'El envío requiere revisión.'):$message;
     if($ok)zynkoNotifyAdministrativeAction($action,$auditMessage,$auditData);
-    zynkoSystemLog($ok?'info':'warning','admin_action',$auditMessage,['action'=>$action,'data'=>$auditData]);
+    if($action==='integration_connection_change'){
+      $operation=(string)($_POST['operation']??'');
+      $allowed=['catalog','save','test','enable','disable','revoke','delete'];
+      $product=(string)($_POST['product_code']??'');
+      zynkoSystemLog($ok&&in_array($data['status']??'up',['up','pending'],true)?'info':'warning','integration_connection','Integration connection operation',[
+        'operation'=>in_array($operation,$allowed,true)?$operation:'unknown',
+        'connection_id'=>$ok?(int)($data['id']??0):0,
+        'product'=>in_array($product,['external','izzy_enterprise','izzy_pos','cami','cami_lab'],true)?$product:'',
+        'result'=>$ok?($data['status']??'recorded'):'rejected',
+        'stage'=>$data['stage']??null,'http_status'=>$data['http_status']??null,
+      ]);
+    }else zynkoSystemLog($ok?'info':'warning','admin_action',$auditMessage,['action'=>$action,'data'=>$auditData]);
   }catch(Throwable $e){}}
   header('Cache-Control: no-store'); header('Content-Type: application/json; charset=utf-8'); echo json_encode(['ok'=>$ok,'message'=>zynkoUiText($message),'data'=>$data],JSON_UNESCAPED_UNICODE); exit;
 }
@@ -404,7 +415,7 @@ function zynkoVerifyPublicTurnstile(PDO $pdo,string $token,string $ip=''): void 
   if(function_exists('curl_init')){
     $ch=curl_init('https://challenges.cloudflare.com/turnstile/v0/siteverify');
     curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>12,CURLOPT_HTTPHEADER=>['Content-Type: application/x-www-form-urlencoded'],CURLOPT_POSTFIELDS=>http_build_query($payload)]);
-    $raw=(string)curl_exec($ch);$http=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$err=(string)curl_error($ch);curl_close($ch);
+    $raw=(string)curl_exec($ch);$http=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);$err=(string)curl_error($ch);unset($ch);
     if($raw===''||$http<200||$http>=300)throw new RuntimeException('No pudimos completar la validación anti-spam. Intenta nuevamente.');
   }else{
     $ctx=stream_context_create(['http'=>['method'=>'POST','header'=>"Content-Type: application/x-www-form-urlencoded\r\n",'content'=>http_build_query($payload),'timeout'=>12,'ignore_errors'=>true]]);
@@ -1021,6 +1032,41 @@ if(isset($_SESSION['user']) && in_array($_GET['action']??'',['companies_export_e
 }
 
 
+if($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='integration_connection_change'){
+  header('Cache-Control: no-store');
+  $user=$_SESSION['user']??[];
+  if(!in_array($user['role']??'',['owner','admin'],true)||zynkoIsImpersonating()){
+    http_response_code(403);jsonOut(false,'Acceso no autorizado.');
+  }
+  try{
+    assertAuthCsrf();
+    $pdo=appDb();
+    $tenant=(int)$user['tenant_id'];
+    $op=(string)($_POST['operation']??'');
+    $plan=zynkoPlanContext($pdo,$tenant,false);
+    if(($op==='catalog'&&!isMainOwnerOnly())||($op!=='catalog'&&!zynkoPlanAllowsModule($plan,'integrations'))){
+      http_response_code(403);jsonOut(false,'La cuenta o el plan no permiten esta operación.');
+    }
+    require_once $root.'/app/Services/IntegrationConnections.php';
+    $service=new IntegrationConnections($pdo,$tenant,(int)$user['id'],$root,envConfig(zynkoEnvFile($root)),zynkoPlanAllowsModule($plan,'api'));
+    if($op==='catalog'){
+      $service->catalogChange((string)($_POST['product_code']??''),($_POST['enabled']??'')==='1');
+      $data=[];
+    }else{
+      $data=$service->change($op,$_POST);
+    }
+    $data['operation']=$op;
+    $data['id']=$data['id']??(int)($_POST['connection_id']??0);
+    jsonOut(true,(string)($data['detail']??'Cambio registrado.'),$data);
+  }catch(DomainException $e){
+    http_response_code(422);jsonOut(false,$e->getMessage());
+  }catch(PDOException $e){
+    http_response_code(409);jsonOut(false,'No se pudo guardar. Revisa el esquema y que la instalación no esté duplicada.');
+  }catch(RuntimeException $e){
+    http_response_code(422);jsonOut(false,'No se pudo completar la operación. Revisa la sesión o configuración privada.');
+  }
+}
+
 if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts_with($_POST['action']??'','ajax_')===false && isset($_SERVER['HTTP_X_ZYNKO_AJAX'])){
  try{$pdo=appDb();$tid=(int)$_SESSION['user']['tenant_id'];$action=$_POST['action']??'';$planCtx=zynkoPlanContext($pdo,$tid,isPlatformOwner());
  if(in_array($action,['channel_save','channel_validate','channel_qr_start','channel_templates_list','channel_template_create','channel_template_update','channel_template_delete','channel_qr_pair','channel_qr_unlink','channel_x_start','channel_metrics','channel_cloud_register','channel_disconnect','meta_signup_exchange','meta_signup_verify','message_send','inbox_message_retry','inbox_message_info','inbox_forward_targets'],true))ChannelSchema::ensure($pdo);
@@ -1505,7 +1551,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
       $headers=$token!==''?['Authorization: Bearer '.$token,'Accept: application/json']:['Accept: application/json'];
       $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>20,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>$headers]);
       if($method==='POST')curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>'{}',CURLOPT_HTTPHEADER=>array_merge($headers,['Content-Type: application/json'])]);
-      $raw=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);$j=json_decode(is_string($raw)?$raw:'',true);if($status<200||$status>=300||!is_array($j)||isset($j['error']))throw new RuntimeException('Meta no autorizó la operación (HTTP '.$status.').');return $j;
+      $raw=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);unset($ch);$j=json_decode(is_string($raw)?$raw:'',true);if($status<200||$status>=300||!is_array($j)||isset($j['error']))throw new RuntimeException('Meta no autorizó la operación (HTTP '.$status.').');return $j;
     };
     try{
       if($action==='meta_signup_exchange'){

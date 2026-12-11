@@ -49,6 +49,7 @@ final class NivoFlowGraph
             foreach(['label'=>100,'text'=>2000,'variable'=>32,'value'=>500,'operator'=>12,'from'=>5,'to'=>5,'days'=>20,'timezone'=>64,'reference'=>30,'scope'=>32,'result'=>32] as $field=>$limit){
                 $node[$field]=self::string($raw,$field,$limit);
             }
+            if($type==='integration')$node['managedOperation']=self::string($raw,'managedOperation',40);
             if($type==='menu')$node['options']=self::normalizeMenu($raw);
             if($type==='menu'||$type==='start'){
                 foreach($type==='menu'?['fallback']:['handoff','query'] as $port)$node[$port]=self::string($raw,$port,36);
@@ -115,6 +116,7 @@ final class NivoFlowGraph
             if(!in_array($node['timezone'],DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC),true)||!preg_match('/^[1-7](?:,[1-7])*$/D',$node['days']))throw new DomainException('schedule');
         }
         if(in_array($type,['template','integration'],true)&&!preg_match('/^[1-9][0-9]{0,29}$/D',$node['reference']))throw new DomainException('reference');
+        if($type==='integration'&&$node['managedOperation']!==''&&$node['managedOperation']!=='izzy:billing-help:read')throw new DomainException('integrationKey');
     }
 
     private static function string(array $source,string $key,int $max): string

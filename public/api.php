@@ -144,11 +144,12 @@ try{
    out(403,false,'Instalación nativa sin autorización.',[],'NATIVE_INSTALLATION_DENIED');
   }
   $input=json_decode($raw,true);
+  $nativeProbe=($input['operation']??'')==='health';
   $company=is_string($input['company']??null)?$input['company']:'';
   $module=is_string($input['module']??null)?$input['module']:'';
   $tenant=(int)($entry['companies'][$company]??0);
   $moduleName=$entry['modules'][$module]??null;
-  if($tenant<1||!is_string($moduleName)||!is_int($input['actor']??null)||$input['actor']<1
+  if($tenant<1||!is_string($moduleName)||(!$nativeProbe&&(!is_int($input['actor']??null)||$input['actor']<1))
       ||($input['permission']??null)!==$module.':read'){
    out(403,false,'Empresa, usuario o permiso sin autorización nativa.',[],'NATIVE_CONTEXT_DENIED');
   }
@@ -156,6 +157,27 @@ try{
   $site->execute([$tenant,(string)($entry['domain']??'')]);
   $sites=$site->fetchAll();
   if(!$sites)out(403,false,'El sitio oficial no está autorizado en esta empresa.',[],'NATIVE_SITE_DENIED');
+  try{
+   $linked=db()->prepare("SELECT status FROM tenant_integration_connections WHERE tenant_id=? AND product_code='izzy_enterprise' AND installation_ref=?");
+   $linked->execute([$tenant,$system]);
+   $linkedStatus=$linked->fetchColumn();
+   if($linkedStatus!==false&&(!in_array($linkedStatus,['enabled','disabled'],true)||(!$nativeProbe&&$linkedStatus!=='enabled')))
+    out(403,false,'El vínculo de esta instalación no está habilitado.',[],'NATIVE_CONNECTION_DISABLED');
+  }catch(PDOException $error){
+   if(($error->errorInfo[0]??'')!=='42S02')throw $error;
+  }
+  if($nativeProbe){
+   if(count($sites)!==1||$module!=='facturas'||strtolower((string)($entry['product']??''))!=='izzy')
+    out(403,false,'La instalación no autoriza el sondeo solicitado.',[],'NATIVE_CONTEXT_DENIED');
+   $q=db()->prepare("SELECT 1 FROM knowledge_sources k
+       JOIN nivo_solution_modules m ON m.id=k.module_id AND m.tenant_id=k.tenant_id AND m.active=1
+       JOIN nivo_solutions s ON s.id=m.solution_id AND s.tenant_id=k.tenant_id AND s.active=1
+       WHERE k.tenant_id=? AND s.name=? AND m.name=? AND k.status='ready' AND k.approval_status='approved'
+         AND NULLIF(TRIM(k.content),'') IS NOT NULL LIMIT 1");
+   $q->execute([$tenant,(string)$entry['product'],$moduleName]);
+   if(!$q->fetchColumn())out(424,false,'No hay una fuente aprobada y lista para la lectura funcional.',[],'NATIVE_KNOWLEDGE_PENDING');
+   out(200,true,'Lectura funcional de ayuda verificada.',['probe'=>'native_help','tenant_id'=>$tenant]);
+  }
   billingHelp($tenant,$input,(string)($entry['product']??''),$moduleName,$module,count($sites)===1?$sites[0]:null);
  }
  $key=auth($method==='GET'&&$path==='v1/health/functional');$tid=(int)$key['tenant_id'];$keyChannel=(int)($key['channel_id']??0);

@@ -692,7 +692,7 @@ final class ZynkoInfrastructureMonitor
         ]);
         curl_exec($ch);$errno=curl_errno($ch);
         $code=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
         if($overflow)return ['down','response_too_large'];
         if($errno!==0)return ['down',match($errno){6=>'dns',28=>'timeout',35,51,60,77=>'tls',default=>'transport'}];
         if($code!==(int)($monitor['expected_http']??200))return ['down','http_'.$code];

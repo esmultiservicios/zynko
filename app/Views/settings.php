@@ -95,6 +95,7 @@ $wsControlAvailable=false;$wsRunning=false;$monitorSettings=['monitor_enabled'=>
   <?php if($monitorEvents):?><div class="service-monitor-events"><b>Últimos cambios detectados</b><?php foreach($monitorEvents as $ev):?><div><span><?=htmlspecialchars((string)$ev['service_name'])?></span><code><?=htmlspecialchars(strtoupper((string)$ev['old_status']))?> → <?=htmlspecialchars(strtoupper((string)$ev['new_status']))?></code><small><?=htmlspecialchars((string)$ev['created_at'])?></small></div><?php endforeach?></div><?php endif?>
 </section>
 <?php if(zynkoInfrastructureAllowed())require __DIR__.'/partials/runtime-requirements.php';?>
+<?php require __DIR__.'/partials/integration-connection-health.php'; ?>
 <section class="panel spaced server-health-panel" id="server-health">
   <?php $healthOverall=$serverHealth['overall']??'error';$healthIcon=$healthOverall==='ok'?'fa-circle-check':($healthOverall==='warning'?'fa-triangle-exclamation':'fa-circle-xmark'); ?>
   <div class="panel-head premium-card-head"><span class="premium-card-head-icon"><i class="fa-solid fa-heart-pulse"></i></span><div><b>Salud integral del servidor</b><small>Diagnóstico de aplicación, base de datos, WebSocket, proxy, puertos, PHP, storage y canales. No expone contraseñas ni secretos.</small></div><span class="server-health-summary is-<?=$healthOverall?>"><i class="fa-solid <?=$healthIcon?>"></i><?=($healthOverall==='ok'?'Todo operativo':($healthOverall==='warning'?'Revisión recomendada':'Hay fallas'))?></span></div>

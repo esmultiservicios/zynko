@@ -261,7 +261,7 @@ final class PublicEmailValidationService
                 ]);
                 $raw = (string)curl_exec($ch);
                 $http = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-                curl_close($ch);
+                unset($ch);
             } else {
                 $headers = "Accept: application/json\r\n";
                 if ($key !== '') {
@@ -274,8 +274,15 @@ final class PublicEmailValidationService
                     'timeout' => $timeout,
                     'ignore_errors' => true,
                 ]]);
+                if (function_exists('http_clear_last_response_headers')) {
+                    http_clear_last_response_headers();
+                }
                 $raw = (string)@file_get_contents($target, false, $context);
-                if (isset($http_response_header[0]) && preg_match('/\s(\d{3})\s/', $http_response_header[0], $m)) {
+                // The legacy wrapper sets a local variable on PHP versions before 8.4.
+                $responseHeaders = function_exists('http_get_last_response_headers')
+                    ? http_get_last_response_headers()
+                    : (get_defined_vars()['http_response_header'] ?? []);
+                if (isset($responseHeaders[0]) && preg_match('/\s(\d{3})\s/', $responseHeaders[0], $m)) {
                     $http = (int)$m[1];
                 }
             }

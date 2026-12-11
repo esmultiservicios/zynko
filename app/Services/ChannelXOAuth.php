@@ -33,7 +33,7 @@ final class ChannelXOAuth
         elseif($bearer!=='')$headers[]='Authorization: Bearer '.$bearer;
         if($method==='GET'&&$params)$url.='?'.http_build_query($params,'','&',PHP_QUERY_RFC3986);
         $ch=curl_init($url);$raw='';curl_setopt_array($ch,[CURLOPT_CUSTOMREQUEST=>$method,CURLOPT_HTTPHEADER=>$headers,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>25,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_WRITEFUNCTION=>function($c,string $chunk)use(&$raw){if(strlen($raw)+strlen($chunk)>4*1024*1024)return 0;$raw.=$chunk;return strlen($chunk);}]);
-        if($method==='POST')curl_setopt($ch,CURLOPT_POSTFIELDS,http_build_query($params,'','&',PHP_QUERY_RFC3986));$ok=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);$j=json_decode($raw,true);
+        if($method==='POST')curl_setopt($ch,CURLOPT_POSTFIELDS,http_build_query($params,'','&',PHP_QUERY_RFC3986));$ok=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);unset($ch);$j=json_decode($raw,true);
         if($ok===false||!is_array($j)||$status<200||$status>=300||isset($j['error']))throw new ChannelDispatchException('X no confirmó la operación (HTTP '.$status.').',$status===429||$status>=500||$status===0?'retrying':'failed');return $j;
     }
     private function token(array $data): array

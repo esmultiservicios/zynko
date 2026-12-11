@@ -29,7 +29,7 @@ final class NivoFlowRoutes
             if(strlen($raw)>230000)throw new DomainException('length');
             $data=json_decode($raw,true,64,JSON_THROW_ON_ERROR);
             if(!is_array($data))throw new DomainException('operation');
-            $catalog=new NivoFlowCatalog($db,$tenant);
+            $catalog=new NivoFlowCatalog($db,$tenant,$user);
             if($operation==='list')$send(true,'',$catalog->listing($plan)+['initial'=>NivoFlowGraph::initial()]);
             if($operation==='detail')$send(true,'',$catalog->detail((int)($data['id']??0)));
             if($operation==='simulate')$send(true,'',['turns'=>$catalog->simulate($data)]);
@@ -87,6 +87,7 @@ final class NivoFlowRoutes
                 'templateChannel'=>['Las plantillas requieren WhatsApp Cloud API o Coexistence en todos los canales seleccionados.','Templates require WhatsApp Cloud API or Coexistence on every selected channel.'],
                 'integrationPlan'=>['El nodo de integración requiere un plan activo con API.','The integration block requires an active plan with API access.'],
                 'integrationKey'=>['La clave API debe estar vigente y autorizada para los canales seleccionados.','The API key must be active and authorized for the selected channels.'],
+                'integrationPrivateOnly'=>['Esta operación requiere una sesión administrativa y solo se ejecuta en el simulador.','This operation requires an administrative session and only runs in the simulator.'],
             ];
             $send(false,$say(...($errors[$error->getMessage()]??['Solicitud inválida.','Invalid request.'])));
         }catch(PDOException $error){

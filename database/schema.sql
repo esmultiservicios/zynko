@@ -1260,3 +1260,30 @@ CREATE TABLE IF NOT EXISTS channel_webhook_batches (
     details_json JSON NOT NULL,
     INDEX idx_webhook_batch_channel(tenant_id,channel_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- Actividad 18. Registros administrativos independientes de las credenciales y contratos existentes.
+CREATE TABLE IF NOT EXISTS integration_catalog_availability (
+  product_code VARCHAR(32) PRIMARY KEY,
+  enabled TINYINT(1) NOT NULL,
+  updated_by BIGINT UNSIGNED NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS tenant_integration_connections (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  product_code VARCHAR(32) NOT NULL,
+  installation_ref VARCHAR(120) NOT NULL,
+  label VARCHAR(120) NOT NULL,
+  api_key_id BIGINT UNSIGNED NULL,
+  credentials_ciphertext TEXT NULL,
+  operations_json JSON NOT NULL,
+  status ENUM('disabled','enabled','revoked','deleted') NOT NULL DEFAULT 'disabled',
+  verified_at DATETIME NULL,
+  test_result VARCHAR(40) NULL,
+  revision BIGINT UNSIGNED NOT NULL DEFAULT 1,
+  updated_by BIGINT UNSIGNED NOT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_integration_installation (tenant_id,product_code,installation_ref),
+  KEY ix_integration_key (tenant_id,api_key_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

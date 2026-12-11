@@ -76,5 +76,5 @@ $ch=curl_init($url);
 curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_FOLLOWLOCATION=>false,
     CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_TIMEOUT=>8,CURLOPT_POSTFIELDS=>$body,
     CURLOPT_HTTPHEADER=>['Content-Type: application/json','X-Zynko-Agent: '.$id,'X-Zynko-Timestamp: '.$stamp,'X-Zynko-Signature: '.$sig]]);
-curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);
+curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);unset($ch);
 echo 'ZYNKO agent HTTP '.$status.PHP_EOL;exit($status===200?0:1);

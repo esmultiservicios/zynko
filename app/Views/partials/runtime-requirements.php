@@ -82,6 +82,7 @@ if($attempt){
             <button type="button" class="modal-close" aria-label="<?=$rt('Cerrar','Close')?>"><i class="fa-solid fa-xmark"></i></button>
         </div>
         <div class="zynko-modal-scroll-body">
+            <?php require __DIR__.'/runtime-help.php'; ?>
             <ol>
                 <li><?=$rt('Respalda la base de datos y los archivos. Conserva las claves y el .env externo.','Back up the database and files. Preserve the existing keys and external .env.')?></li>
                 <li><?=$rt('Selecciona PHP CLI y verifica el instalador oficial de Composer. Si allow_url_fopen está desactivado, habilítalo solo para ese proceso CLI.','Select PHP CLI and verify the official Composer installer. If allow_url_fopen is off, enable it only for that CLI process.')?>

@@ -10,6 +10,7 @@
   background:color-mix(in srgb,var(--accent) 8%,var(--surface));
 }
 .nivo-flow-empty h3 { margin:5px 0 0; font-size:clamp(1.1rem,2vw,1.5rem); }
+#nivo-flow-builder :is([data-flow-empty],.nivo-flow-presets-trigger)[hidden] { display:none!important; }
 .nivo-flow-empty p { margin:0 0 7px; color:var(--muted); }
 .nivo-flow-empty > .premium-card-head-icon { width:62px; height:62px; font-size:25px; }
 #nivo-flow-builder .nivo-flow-top { align-items:center; }
@@ -103,9 +104,11 @@ main:has(#nivo-flow-builder:not([hidden])) :is([data-zynko-fold=nivo-explore],[d
 .nivo-flow-editor-heading p{margin:4px 0 0;color:var(--muted);overflow-wrap:anywhere}
 .nivo-flow-canvas-stage{position:relative;display:grid;grid-template-rows:auto minmax(0,1fr);gap:8px;min-width:0;min-height:0;grid-area:stage}
 #nivo-flow-builder .nivo-flow-canvas-stage{grid-template-rows:auto auto minmax(0,1fr)}
-#nivo-flow-builder .nivo-flow-map-views{display:flex;flex-wrap:wrap;gap:8px}
-#nivo-flow-builder .nivo-flow-map-view{display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface2);color:var(--text);font:inherit;font-weight:650;cursor:pointer}
-#nivo-flow-builder .nivo-flow-map-views button[aria-pressed="true"]{background:var(--nivo-button-teal);border-color:var(--nivo-button-teal);color:#fff}
+#nivo-flow-builder .nivo-flow-map-views{display:flex;align-items:stretch;gap:8px;min-width:0}
+#nivo-flow-builder .nivo-flow-map-view{--flow-view-bg:var(--nav,#0b1625);display:inline-flex;align-items:center;gap:8px;min-width:0;min-height:36px;padding:5px 10px;border:1px solid var(--flow-view-bg);border-radius:8px;background:var(--flow-view-bg);color:#fff;font:inherit;font-weight:650;cursor:pointer}
+#nivo-flow-builder .nivo-flow-map-view[aria-pressed="true"]{--flow-view-bg:var(--nivo-button-teal)}
+#nivo-flow-builder .nivo-flow-map-view:is(:hover,:focus-visible){background:var(--flow-view-bg);color:#fff}
+#nivo-flow-builder .nivo-flow-map-view i{color:inherit}
 #nivo-flow-builder :is(.nivo-flow-board,[data-flow-work-map])[hidden]{display:none!important}
 #nivo-flow-builder .is-work-map .nivo-flow-board-wrap{touch-action:pan-x pan-y;background-image:radial-gradient(var(--line,#cadce3) 1px,transparent 1px);background-size:12px 12px}
 #nivo-flow-builder [data-flow-work-map]{box-sizing:border-box;position:relative;margin-inline:auto;padding:18px 20px 60px;container-type:inline-size;--work-line:var(--nivo-icon-blue)}
@@ -138,8 +141,9 @@ main:has(#nivo-flow-builder:not([hidden])) :is([data-zynko-fold=nivo-explore],[d
   #nivo-flow-builder .nivo-flow-work-branch{justify-content:flex-start;text-align:start}
 }
 @media(max-width:520px){
-  #nivo-flow-builder .nivo-flow-map-views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-  #nivo-flow-builder .nivo-flow-map-view{justify-content:center;padding-inline:6px;font-size:.8rem}
+  #nivo-flow-builder .nivo-flow-map-views{gap:5px}
+  #nivo-flow-builder .nivo-flow-map-view{justify-content:center;gap:4px;padding-inline:5px;font-size:.8rem;white-space:normal}
+  #nivo-flow-builder .nivo-flow-map-views [data-flow-area-toggle="canvas"]{padding-inline:6px;font-size:.8rem}
 }
 .nivo-flow-objects{grid-area:library}
 .nivo-flow-properties{grid-area:properties}

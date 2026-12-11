@@ -292,7 +292,7 @@ final class ChannelProviderGateway
     {
         $curl=curl_init($url);$h=array_merge(['Accept: application/json'],$headers);$body='';if($payload!==null){if(!$multipart)$h[]='Content-Type: application/json';curl_setopt($curl,CURLOPT_POSTFIELDS,$multipart?$payload:json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));}
         curl_setopt_array($curl,[CURLOPT_CUSTOMREQUEST=>$method,CURLOPT_HTTPHEADER=>$h,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>45,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS|CURLPROTO_HTTP,CURLOPT_WRITEFUNCTION=>function($c,string $chunk)use(&$body,$maxBytes){if(strlen($body)+strlen($chunk)>$maxBytes)return 0;$body.=$chunk;return strlen($chunk);}]);
-        $ok=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);$errno=curl_errno($curl);curl_close($curl);
+        $ok=curl_exec($curl);$status=(int)curl_getinfo($curl,CURLINFO_RESPONSE_CODE);$errno=curl_errno($curl);unset($curl);
         if($ok===false||$errno!==0){$safeRetry=in_array($errno,[5,6,7],true);throw new ChannelDispatchException($safeRetry?'No se pudo abrir conexión con el proveedor.':'La respuesta del proveedor no pudo confirmarse.',$safeRetry?'retrying':'uncertain');}
         $json=json_decode($body,true);return ['status'=>$status,'body'=>$body,'json'=>is_array($json)?$json:[]];
     }

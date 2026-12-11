@@ -47,7 +47,7 @@ final class ZynkoWebSocketProbe
         curl_exec($ch);
         $errno=curl_errno($ch);
         $status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
         $expected=base64_encode(sha1($challenge.'258EAFA5-E914-47DA-95CA-C5AB0DC85B11',true));
         $state=match(true){
             $status===101&&$authenticated&&hash_equals($expected,$accept)=>'authenticated',

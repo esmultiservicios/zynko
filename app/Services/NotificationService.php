@@ -834,7 +834,7 @@ final class NotificationService
         ]);
         $raw = curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
 
         $json = json_decode((string)$raw, true);
         if ($code < 200 || $code >= 300 || empty($json['access_token'])) {
@@ -894,7 +894,7 @@ final class NotificationService
         ]);
         curl_exec($ch);
         $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        curl_close($ch);
+        unset($ch);
 
         if ($code === 202) {
             return [

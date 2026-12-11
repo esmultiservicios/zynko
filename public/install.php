@@ -3,7 +3,7 @@
 require_once __DIR__.'/../app/Support/ZynkoPasswords.php';
 require_once __DIR__.'/../app/Support/ZynkoSecrets.php';
 require_once __DIR__.'/../app/Support/ZynkoTransport.php';
-require_once __DIR__ . '/../app/Support/Environment.php';
+require_once __DIR__ . '/../app/Support/RuntimeRequirements.php';
 /**
  * Installer mail preview uses the same transactional template engine as the dashboard.
  * This keeps SMTP/Graph tests visually identical everywhere in ZYNKO.
@@ -40,7 +40,7 @@ function appUrl(){
 }
 function installChecks(string $root): array {
   return [
-    ['PHP 8.1 o superior',version_compare(PHP_VERSION,'8.1.0','>=')],
+    ['PHP 8.1 mínimo · PHP 8.5 recomendado',version_compare(PHP_VERSION,ZynkoRuntimeRequirements::MINIMUM_PHP,'>=')],
     ['PDO MySQL',extension_loaded('pdo_mysql')],
     ['OpenSSL',extension_loaded('openssl')],
     ['cURL (requerido para Microsoft Graph)',extension_loaded('curl')],
@@ -69,8 +69,8 @@ function testSmtp(array $x): void {
 }
 function testGraph(array $x): void {
   if(!function_exists('curl_init'))throw new RuntimeException('PHP cURL es requerido para probar Microsoft Graph.');$tenant=trim($x['graph_tenant']??'');$client=trim($x['client_id']??'');$secret=(string)($x['client_secret']??'');$user=trim($x['graph_user']??'');$to=trim($x['recipient']??'')?:trim($_SESSION['install_owner_email']??'');if($tenant===''||$client===''||$secret===''||!filter_var($user,FILTER_VALIDATE_EMAIL)||!filter_var($to,FILTER_VALIDATE_EMAIL))throw new RuntimeException('Completa correctamente Tenant ID, Client ID, Client Secret y buzón de Microsoft Graph antes de probar.');
-  $ch=curl_init('https://login.microsoftonline.com/'.rawurlencode($tenant).'/oauth2/v2.0/token');curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>20,CURLOPT_HTTPHEADER=>['Content-Type: application/x-www-form-urlencoded'],CURLOPT_POSTFIELDS=>http_build_query(['client_id'=>$client,'client_secret'=>$secret,'scope'=>'https://graph.microsoft.com/.default','grant_type'=>'client_credentials'])]);$raw=curl_exec($ch);$http=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);$cerr=curl_error($ch);curl_close($ch);if($raw===false||$http<200||$http>=300){$j=json_decode((string)$raw,true);$msg=$j['error_description']??$cerr?:'No se pudo obtener el token de Microsoft Graph.';throw new RuntimeException('Graph: '.$msg);} $token=json_decode($raw,true)['access_token']??'';if($token==='')throw new RuntimeException('Microsoft Graph no devolvió un access token.');
-  $payload=['message'=>['subject'=>'ZYNKO - Prueba de correo','body'=>['contentType'=>'HTML','content'=>testEmailHtml($_POST['company']??'ZYNKO')],'toRecipients'=>[['emailAddress'=>['address'=>$to]]]],'saveToSentItems'=>true];$url='https://graph.microsoft.com/v1.0/users/'.rawurlencode($user).'/sendMail';$ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>20,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token,'Content-Type: application/json'],CURLOPT_POSTFIELDS=>json_encode($payload,JSON_UNESCAPED_SLASHES)]);$raw=curl_exec($ch);$http=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);$cerr=curl_error($ch);curl_close($ch);if($raw===false||$http<200||$http>=300){$j=json_decode((string)$raw,true);$msg=$j['error']['message']??$cerr?:'No se pudo enviar el correo mediante Microsoft Graph.';throw new RuntimeException('Graph: '.$msg);}
+  $ch=curl_init('https://login.microsoftonline.com/'.rawurlencode($tenant).'/oauth2/v2.0/token');curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>20,CURLOPT_HTTPHEADER=>['Content-Type: application/x-www-form-urlencoded'],CURLOPT_POSTFIELDS=>http_build_query(['client_id'=>$client,'client_secret'=>$secret,'scope'=>'https://graph.microsoft.com/.default','grant_type'=>'client_credentials'])]);$raw=curl_exec($ch);$http=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);$cerr=curl_error($ch);unset($ch);if($raw===false||$http<200||$http>=300){$j=json_decode((string)$raw,true);$msg=$j['error_description']??$cerr?:'No se pudo obtener el token de Microsoft Graph.';throw new RuntimeException('Graph: '.$msg);} $token=json_decode($raw,true)['access_token']??'';if($token==='')throw new RuntimeException('Microsoft Graph no devolvió un access token.');
+  $payload=['message'=>['subject'=>'ZYNKO - Prueba de correo','body'=>['contentType'=>'HTML','content'=>testEmailHtml($_POST['company']??'ZYNKO')],'toRecipients'=>[['emailAddress'=>['address'=>$to]]]],'saveToSentItems'=>true];$url='https://graph.microsoft.com/v1.0/users/'.rawurlencode($user).'/sendMail';$ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>20,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token,'Content-Type: application/json'],CURLOPT_POSTFIELDS=>json_encode($payload,JSON_UNESCAPED_SLASHES)]);$raw=curl_exec($ch);$http=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);$cerr=curl_error($ch);unset($ch);if($raw===false||$http<200||$http>=300){$j=json_decode((string)$raw,true);$msg=$j['error']['message']??$cerr?:'No se pudo enviar el correo mediante Microsoft Graph.';throw new RuntimeException('Graph: '.$msg);}
 }
 
 function finalizeInstall($lock){ if(file_put_contents($lock,date(DATE_ATOM),LOCK_EX)===false) throw new RuntimeException('No se pudo crear storage/installed.lock. Revisa permisos.'); $_SESSION['install_done']=true; }

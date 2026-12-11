@@ -238,31 +238,61 @@ final class ZynkoServiceMonitor
             $this->service('nivo_webchat','NIVO Web Chat',$webchat['status'],$webchat['detail'])];
     }
 
+    public function checkIntegrationApi(string $credential): array
+    {
+        try {
+            $base=rtrim(ZynkoTransport::recoveryBase($this->env),'/');
+        } catch (RuntimeException) {
+            $base='';
+        }
+        return $this->httpFunctional($base,'api',$credential);
+    }
+
+    public function checkNativeHelp(string $installation,string $secret,string $company): array
+    {
+        try {
+            $base=rtrim(ZynkoTransport::recoveryBase($this->env),'/');
+        } catch (RuntimeException) {
+            return ['status'=>'degraded','stage'=>'configuration','detail'=>'Configura el origen HTTPS canónico para el sondeo nativo.'];
+        }
+        if(!preg_match('/^[a-f0-9]{64}$/D',$secret))
+            return ['status'=>'degraded','stage'=>'authentication','detail'=>'La credencial nativa no está disponible.'];
+        $path='v1/native/help';
+        $timestamp=(string)time();
+        $body=json_encode(['operation'=>'health','company'=>$company,'module'=>'facturas','permission'=>'facturas:read'],JSON_THROW_ON_ERROR);
+        $signature=hash_hmac('sha256',"POST\n$path\n$installation\n$timestamp\n".$body,hex2bin($secret));
+        return $this->httpFunctional($base,'native_help',null,[
+            CURLOPT_POSTFIELDS=>$body,
+            CURLOPT_HTTPHEADER=>['Content-Type: application/json','Accept: application/json',
+                'X-Zynko-Native-Installation: '.$installation,'X-Zynko-Native-Time: '.$timestamp,'X-Zynko-Native-Signature: '.$signature],
+        ],$path);
+    }
+
     private function service(string $key, string $name, string $status, string $detail): array
     {
         return compact('key','name','status','detail');
     }
 
-    private function httpFunctional(string $base,string $service): array
+    private function httpFunctional(string $base,string $service,?string $credential=null,array $request=[],?string $path=null): array
     {
-        if($base==='')return ['status'=>'degraded','detail'=>'Configuración: APP_URL debe ser el origen HTTPS canónico.'];
-        if(!function_exists('curl_init'))return ['status'=>'degraded','detail'=>'Configuración: habilita cURL en PHP CLI.'];
+        if($base==='')return ['status'=>'degraded','stage'=>'configuration','detail'=>'Configuración: APP_URL debe ser el origen HTTPS canónico.'];
+        if(!function_exists('curl_init'))return ['status'=>'degraded','stage'=>'configuration','detail'=>'Configuración: habilita cURL en PHP CLI.'];
 
         $api=$service==='api';
-        $token=trim((string)($this->env[$api?'ZYNKO_MONITOR_API_KEY':'ZYNKO_MONITOR_WEBCHAT_TOKEN']??''));
+        $token=$credential??trim((string)($this->env[$api?'ZYNKO_MONITOR_API_KEY':'ZYNKO_MONITOR_WEBCHAT_TOKEN']??''));
         $installation=trim((string)($this->env['ZYNKO_MONITOR_WEBCHAT_KEY']??''));
         $origin=rtrim(trim((string)($this->env['ZYNKO_MONITOR_WEBCHAT_ORIGIN']??'')),'/');
         if(!preg_match('~^https://(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]{1,5})?$~Di',$origin))$origin='';
-        $configured=$api?preg_match('/^zk_[a-f0-9]{10}\\.[a-f0-9]{48}$/D',$token)===1:
-            (preg_match('/^[a-f0-9]{64}$/iD',$token)===1&&preg_match('/^[a-f0-9]{40}$/Di',$installation)===1&&$origin!=='');
+        $configured=$path!==null||($api?preg_match('/^zk_[a-f0-9]{10}\\.[a-f0-9]{48}$/D',$token)===1:
+            (preg_match('/^[a-f0-9]{64}$/iD',$token)===1&&preg_match('/^[a-f0-9]{40}$/Di',$installation)===1&&$origin!==''));
         $headers=['Accept: application/json'];
         if($configured){
             $headers[]='Authorization: Bearer '.$token;
             if(!$api){$headers[]='Origin: '.$origin;$headers[]='X-Zynko-Installation: '.$installation;}
         }
-        $ch=curl_init($base.($api?'/api.php?r=v1/health/functional':'/webchat-api.php?health=1'));
+        $ch=curl_init($base.($path!==null?'/api.php?r='.$path:($api?'/api.php?r=v1/health/functional':'/webchat-api.php?health=1')));
         $body='';
-        curl_setopt_array($ch,[
+        curl_setopt_array($ch,$request+[
             CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_PROXY=>'',CURLOPT_FOLLOWLOCATION=>false,
             CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
             CURLOPT_TIMEOUT=>5,CURLOPT_CONNECTTIMEOUT=>3,
@@ -273,17 +303,23 @@ final class ZynkoServiceMonitor
             },
         ]);
         curl_exec($ch);
-        $errno=curl_errno($ch);$code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);curl_close($ch);
-        if($errno||$code===0)return ['status'=>'down','detail'=>'Conectividad: no se completó HTTPS con certificado válido (cURL '.$errno.'). Revisa DNS, red y CA.'];
-        if($code>=500||$code===404)return ['status'=>'down','detail'=>'Disponibilidad funcional: HTTP '.$code.'. Revisa la ruta, PHP y las tablas requeridas.'];
-        if(!$configured)return ['status'=>'degraded','detail'=>'HTTPS disponible (HTTP '.$code.'). Configura '.($api?'ZYNKO_MONITOR_API_KEY con permiso health:read.':'ZYNKO_MONITOR_WEBCHAT_TOKEN, ZYNKO_MONITOR_WEBCHAT_KEY y ZYNKO_MONITOR_WEBCHAT_ORIGIN.')];
-        if(in_array($code,[401,403],true))return ['status'=>'degraded','detail'=>'HTTPS disponible. Autenticación o autorización rechazada (HTTP '.$code.'). Revisa '.($api?'vigencia, permiso health:read, IP y suscripción.':'token, instalación, dominio y plan.')];
+        $errno=curl_errno($ch);$code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);unset($ch);
+        if($errno||$code===0)return ['status'=>'down','stage'=>'connectivity','detail'=>'Conectividad: no se completó HTTPS con certificado válido (cURL '.$errno.'). Revisa DNS, red y CA.'];
+        if($code>=500||$code===404)return ['status'=>'down','stage'=>'functional','http_status'=>$code,'detail'=>'Disponibilidad funcional: HTTP '.$code.'. Revisa la ruta, PHP y las tablas requeridas.'];
+        if(!$configured)return ['status'=>'degraded','stage'=>'configuration','http_status'=>$code,'detail'=>'HTTPS disponible (HTTP '.$code.'). Configura '.($api?'ZYNKO_MONITOR_API_KEY con permiso health:read.':'ZYNKO_MONITOR_WEBCHAT_TOKEN, ZYNKO_MONITOR_WEBCHAT_KEY y ZYNKO_MONITOR_WEBCHAT_ORIGIN.')];
         $data=json_decode($body,true);
+        if(in_array($code,[401,403],true)){
+            $auth=$code===401||($data['error']['code']??'')==='NATIVE_INSTALLATION_DENIED';
+            return ['status'=>'degraded','stage'=>$auth?'authentication':'permissions','http_status'=>$code,
+                'detail'=>$path!==null?($auth?'Firma, vigencia o IP de la instalación rechazada.':'Empresa, módulo o sitio sin autorización para el sondeo.')
+                    :('HTTPS disponible. Acceso rechazado (HTTP '.$code.'). Revisa la credencial y sus permisos.')];
+        }
+        if($path!==null&&$code===424)return ['status'=>'degraded','stage'=>'functional','http_status'=>$code,'detail'=>'No hay una fuente aprobada y lista en Facturación.'];
         if($code!==200||($data['ok']??false)!==true||($data['data']['probe']??'')!==$service
             ||(int)($data['data']['tenant_id']??0)!==$this->platformTenantId){
-            return ['status'=>'degraded','detail'=>'HTTPS disponible. Resultado funcional inesperado (HTTP '.$code.'). Revisa la versión y la empresa asignada.'];
+            return ['status'=>'degraded','stage'=>'functional','http_status'=>$code,'detail'=>'HTTPS disponible. Resultado funcional inesperado (HTTP '.$code.'). Revisa la versión y la empresa asignada.'];
         }
-        return ['status'=>'up','detail'=>'HTTPS válido, autorización aceptada y lectura funcional comprobada.'];
+        return ['status'=>'up','stage'=>'functional','http_status'=>$code,'detail'=>'HTTPS válido, autorización aceptada y lectura funcional comprobada.'];
     }
 
     private function scalar(string $sql, array $params = []): int

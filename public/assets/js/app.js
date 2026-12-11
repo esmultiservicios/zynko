@@ -982,10 +982,11 @@ $('#helpBtn')?.addEventListener('click',()=>{
     zynkoUiLang("Ayuda","Help"),
     zynkoUiLang("Consulte la documentación de ZYNKO para conocer las opciones de este módulo.","See the ZYNKO documentation for options available in this module.")
   ];
+  const flowGuide=page==='chatbot'?document.getElementById('nivo-flow-help'):null;
   Swal.fire({
     title:item[0],
     workspace:{icon:'fa-solid fa-circle-question',subtitle:zynkoUiLang('Ayuda contextual de ZYNKO','ZYNKO help for this page')},
-    html:`<div class="context-help-content">${item[1]}</div><div class="context-help-actions"><a class="secondary-action" href="?page=documentation" style="text-decoration:none;display:inline-flex;align-items:center;gap:8px"><i class="fa-solid fa-book-open"></i> ${zynkoUiLang('Abrir documentación y guías','Open documentation and guides')}</a></div>`,
+    html:`<div class="context-help-content">${item[1]}${flowGuide?.innerHTML??''}</div><div class="context-help-actions"><a class="secondary-action" href="?page=documentation" style="text-decoration:none;display:inline-flex;align-items:center;gap:8px"><i class="fa-solid fa-book-open"></i> ${zynkoUiLang('Abrir documentación y guías','Open documentation and guides')}</a></div>`,
     closeOnly:true,
     confirmButtonText:zynkoUiLang('Cerrar','Close'),
     confirmButtonIcon:'fa-solid fa-xmark'
