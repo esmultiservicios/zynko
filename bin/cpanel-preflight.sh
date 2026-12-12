@@ -20,4 +20,4 @@ fi
 source "$source_root/bin/zynko-php.sh"
 php_cli="$(zynko_php_cli "$source_root")" || { echo 'ERROR PHP CLI no disponible para el preflight.'; exit 2; }
 "$php_cli" "$source_root/bin/security-preflight.php" --runtime-only
-echo 'Preflight del candidato aprobado. La activación requiere los comandos autorizados de la guía WEB01.'
+echo 'Preflight del candidato aprobado. En WEB01, Deploy HEAD Commit ejecuta la publicación autorizada.'

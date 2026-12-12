@@ -1,4 +1,8 @@
-# ZYNKO v2.31.170 · Mantenimiento y Salud del sistema
+# ZYNKO v2.31.171 · Publicación desde cPanel
+
+En **ZYNKO – Staging**, usa **Update from Remote** y luego **Deploy HEAD Commit**. El segundo botón ejecuta la ventana completa y devuelve éxito tras verificar el sitio activo. La [configuración inicial de WEB01](docs/WEB01-ZYNKO-2.31.171.md) describe la política privada y la tarea de rescate. La versión 2.31.171 no requiere DDL para una instalación que ya completó el incremental 2.31.169.
+
+## ZYNKO v2.31.170 · Mantenimiento y Salud del sistema
 
 - [Mantenimiento 503, sondas y diagnóstico de reinicios](docs/WEB01-ZYNKO-2.31.170.md).
 - El perfil del navbar se abre al pasar el puntero en escritorio y conserva el control por toque, clic y teclado.

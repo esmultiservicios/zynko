@@ -11,8 +11,8 @@ $runtimeText=static fn(string $es,string $en):string=>htmlspecialchars(zynkoLang
     'System Health → Functional probes checks a dedicated API key with health:read and an authorized NIVO site. The checks verify access and read capability. During maintenance, ZYNKO returns HTTP 503 and offers Check availability. The administrator ends administrative maintenance from Terminal.'
 )?></p>
 <p><?=$runtimeText(
-    'Para actualizar desde cPanel, sincroniza el repositorio separado y ejecuta su preflight. El administrador autoriza la publicación después de verificar el respaldo y la migración. Conserva la configuración privada, las cargas y el PHP del dominio.',
-    'To update from cPanel, synchronize the separate repository and run its preflight. The administrator authorizes publishing after verifying the backup and migration. Keep private configuration, uploads, and the domain’s PHP handler.'
+    'En ZYNKO – Staging de cPanel, usa Update from Remote y después Deploy HEAD Commit. Tras la configuración inicial de la cuenta, el segundo botón verifica el candidato, aplica únicamente cambios compatibles autorizados, respalda y confirma la salud del dominio. Consulta el resultado del despliegue en cPanel.',
+    'In cPanel’s ZYNKO – Staging repository, select Update from Remote and then Deploy HEAD Commit. After the one-time account setup, the second button checks the candidate, applies only authorized compatible changes, backs up, and verifies the live site. Review deployment results in cPanel.'
 )?></p>
 <p><?=$runtimeText(
     'En Configuración → Salud del sistema, revisa la versión real del proceso WebSocket y la última ejecución exitosa del monitor. Si WebSocket conecta pero el monitor no se actualiza, comprueba que cron use el PHP del proyecto y flock -n -o. Para correo usa Microsoft Graph o SMTP según tu configuración. IMAP es opcional.',

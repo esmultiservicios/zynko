@@ -1,5 +1,7 @@
 # WEB01 · Mantenimiento y Salud del sistema 2.31.170
 
+Desde 2.31.171, la activación ordinaria usa el [orquestador de cPanel](WEB01-ZYNKO-2.31.171.md). Las consultas de diagnóstico de esta guía siguen vigentes.
+
 ## Activación y recuperación
 
 Usa el [procedimiento de publicación controlada](WEB01-ZYNKO-2.31.169.md) con un directorio privado nuevo y el SHA completo de 2.31.170 autorizado. `prepare` incluye la página del candidato en el inventario. `freeze` instala una copia temporal desde ese inventario antes de cerrar el sitio. `publish` mantiene la copia y el bloqueo. `resume` retira solo el estado de publicación y su copia temporal. `rollback` devuelve el código anterior manteniendo la página hasta la reapertura. El SQL oficial de 2.31.169 sigue siendo el incremental si aún no se aplicó. Si el preflight confirma el esquema de 2.31.169, esta revisión no introduce DDL nuevo.

@@ -11,6 +11,9 @@ final class ZynkoMaintenanceMode
     public static function setAdministrative(string $root, bool $enabled): void
     {
         $dir=$root.'/storage';
+        $orchestration=$dir.'/deployment.orchestration.lock';
+        $deployment=fopen($orchestration,'c+e');
+        if(!$deployment||!flock($deployment,LOCK_EX|LOCK_NB))throw new RuntimeException('Ya hay una publicación en curso.');
         $file=$dir.'/administrative.maintenance';
         $lock=$dir.'/deployment.lock';
         if (is_link($file) || is_link($lock)) throw new RuntimeException('Ruta de mantenimiento no válida.');
@@ -24,6 +27,7 @@ final class ZynkoMaintenanceMode
             if (!$enabled && is_file($file) && !unlink($file)) throw new RuntimeException('No se pudo retirar el mantenimiento administrativo.');
         } finally {
             fclose($handle);
+            fclose($deployment);
         }
     }
 }

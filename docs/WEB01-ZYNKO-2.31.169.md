@@ -1,5 +1,7 @@
 # WEB01 · Activación y recuperación de ZYNKO 2.31.169
 
+La publicación ordinaria desde 2.31.171 sigue la [guía del orquestador de cPanel](WEB01-ZYNKO-2.31.171.md). Este procedimiento se conserva para recuperar instalaciones anteriores y atender casos excepcionales.
+
 Entorno confirmado por el operador: AlmaLinux 9, cPanel/WHM 138.0.40, MariaDB 10.11.20 y PHP 8.5.13. El punto de partida del checkout de cPanel es `6a19ae9`. Conservar el VirtualHost, PHP-FPM, el proxy WSS hacia `127.0.0.1:8080`, la cuenta del daemon y su configuración actual. Priorizar Microsoft Graph y SMTP. IMAP es opcional y PHP 8.6 queda para otra fase.
 
 ## cPanel y Terminal antes de la ventana

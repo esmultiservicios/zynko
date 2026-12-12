@@ -1,5 +1,21 @@
 [
   {
+    "version": "2.31.171",
+    "date": "2026-12-12",
+    "title": "Publicación y recuperación desde cPanel",
+    "title_en": "Publishing and recovery from cPanel",
+    "changes": [
+      "Deploy HEAD Commit comprueba el candidato, respalda, publica y verifica ZYNKO.",
+      "Registra migraciones compatibles y omite las ya aplicadas.",
+      "Recupera los archivos anteriores ante fallos y conserva las escrituras posteriores."
+    ],
+    "changes_en": [
+      "Deploy HEAD Commit checks the candidate, backs up, publishes, and verifies ZYNKO.",
+      "Records compatible migrations and skips previously applied changes.",
+      "Restores previous application files on failure while preserving later writes."
+    ]
+  },
+  {
     "version": "2.31.170",
     "date": "2026-12-12",
     "title": "Mantenimiento, diagnóstico y perfil del navbar",

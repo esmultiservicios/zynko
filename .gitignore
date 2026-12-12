@@ -11,6 +11,7 @@ storage/websocket.state.json
 storage/websocket.manual-stop
 storage/service-monitor.heartbeat
 storage/deployment.maintenance
+storage/deployment.orchestration.lock
 storage/administrative.maintenance
 storage/websocket.runtime.json
 storage/websocket.operation

@@ -10,6 +10,8 @@ Antes de habilitar el modelo compartido se necesita evidencia de elegibilidad pa
 
 ## Alcance vigente
 
+La publicación controlada se ejecuta desde cPanel a partir de 2.31.171. La [guía de WEB01](WEB01-ZYNKO-2.31.171.md) conserva la activación independiente y las verificaciones previas a la ventana de pruebas de cada canal. WhatsApp compartido continúa suspendido.
+
 La versión 2.31.170 mantiene suspendido WhatsApp compartido. El [complemento de WEB01](WEB01-ZYNKO-2.31.170.md) documenta la preparación de la próxima ventana sin cambiar el alcance comercial pendiente.
 
 La versión 2.31.169 conserva la suspensión de WhatsApp compartido. El [procedimiento de WEB01](WEB01-ZYNKO-2.31.169.md) cubre la activación autorizada y remite a la matriz de número propio para la ventana de validación externa.

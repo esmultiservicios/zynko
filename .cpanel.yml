@@ -1,4 +1,4 @@
 ---
 deployment:
   tasks:
-    - /bin/bash "$HOME/repositories/zynko/bin/cpanel-preflight.sh" "$HOME/public_html/zynkocloud.app"
+    - /bin/bash "$HOME/repositories/zynko/bin/cpanel-deploy.sh"

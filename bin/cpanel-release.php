@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Explicit release operations. This script is never called by the cPanel Git task.
+// File publication primitives used by the cPanel orchestrator and recovery.
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 umask(0077);
 
@@ -100,12 +100,16 @@ function releaseRemove(string $path): void
     if (is_file($path) && !unlink($path)) throw new RuntimeException('No se pudo retirar un archivo del candidato.');
 }
 
+if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;
+
 try {
-    [$command, $liveInput, $jobInput, $approved] = array_pad(array_slice($argv, 1), 4, '');
+    [$command, $liveInput, $jobInput, $approved, $drainInput] = array_pad(array_slice($argv, 1), 5, '');
     if (!in_array($command, ['prepare','freeze','publish','verify','resume','rollback'], true) || $liveInput === '' || $jobInput === '') {
         throw new RuntimeException('Uso: cpanel-release.php prepare|freeze|publish|verify|resume|rollback DOCUMENTROOT DIRECTORIO_PRIVADO [COMMIT]');
     }
     $source = releasePath(dirname(__DIR__));
+    $drain=$drainInput===''?0:filter_var($drainInput,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>180]]);
+    if($drain===false)throw new RuntimeException('Espera de recuperación no válida.');
     $live = releasePath($liveInput);
     $job = releasePath($jobInput);
     foreach ([[$live,$source],[$live,$job],[$source,$job]] as [$first,$second]) {
@@ -220,6 +224,7 @@ try {
                 releaseWrite(releaseTarget($live,$path),$prefix.releaseRead(releaseTarget($job,'before/'.$path)).$errorDocument,$entries[$path]['mode']);
             }
             releaseWrite($maintenance,$state['commit']);
+            if($drain>0)sleep($drain);
             foreach ($entries as $path=>$entry) {
                 if (isset($gates[$path])) continue;
                 $target=releaseTarget($live,$path);
@@ -259,7 +264,7 @@ try {
             }
             releaseRemove($maintenance);
             releaseRemove($maintenancePage);
-            $state['phase']='resumed';
+            $state['phase']=$phase==='restored'?'recovered':'resumed';
         }
     }
     releaseWrite($statePath,json_encode($state,JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT));
