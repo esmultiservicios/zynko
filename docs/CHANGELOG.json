@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.31.174",
+    "date": "2026-12-12",
+    "title": "Diagnóstico de publicación y control de WebSocket",
+    "title_en": "Deployment diagnostics and WebSocket control",
+    "changes": ["El worker comprueba permisos, identidad del daemon, señalización y conexiones internas y públicas antes del mantenimiento."],
+    "changes_en": ["The worker checks permissions, daemon identity, signaling and internal and public connections before maintenance."]
+  },
+  {
     "version": "2.31.173",
     "date": "2026-12-12",
     "title": "Despliegue compatible con el worker restringido de cPanel",

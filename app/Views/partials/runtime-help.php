@@ -11,8 +11,8 @@ $runtimeText=static fn(string $es,string $en):string=>htmlspecialchars(zynkoLang
     'System Health → Functional probes checks a dedicated API key with health:read and an authorized NIVO site. The checks verify access and read capability. During maintenance, ZYNKO returns HTTP 503 and offers Check availability. The administrator ends administrative maintenance from Terminal.'
 )?></p>
 <p><?=$runtimeText(
-    'En ZYNKO – Staging de cPanel, usa Update from Remote y después Deploy HEAD Commit. Completa una vez el alta del contrato de escritores desde Terminal. La publicación verifica el comprobante de rescate, respalda y comprueba el sitio sin consultar el crontab. Consulta el resultado en cPanel y el registro privado antes de reintentar.',
-    'In cPanel’s ZYNKO – Staging repository, select Update from Remote and then Deploy HEAD Commit. Enroll the writer contract once from Terminal. Deployment checks the scheduled recovery proof, backs up, and verifies the site without reading crontab. Review the cPanel task result and private deployment log before retrying.'
+    'En ZYNKO – Staging de cPanel, usa Update from Remote y después Deploy HEAD Commit. Conserva el contrato de escritores existente. Antes del mantenimiento, el proceso comprueba el rescate programado, los permisos de respaldo y WebSocket. Si se detiene, revisa los eventos worker_check y websocket del registro privado antes de reintentar.',
+    'In cPanel’s ZYNKO – Staging repository, select Update from Remote and then Deploy HEAD Commit. Keep the existing writer contract. Before maintenance the worker checks scheduled recovery, backup permissions and WebSocket. If deployment stops, review worker_check and websocket in the private log before retrying.'
 )?></p>
 <p><?=$runtimeText(
     'En Configuración → Salud del sistema, revisa la versión real del proceso WebSocket y la última ejecución exitosa del monitor. Si WebSocket conecta pero el monitor no se actualiza, comprueba que cron use el PHP del proyecto y flock -n -o. Para correo usa Microsoft Graph o SMTP según tu configuración. IMAP es opcional.',

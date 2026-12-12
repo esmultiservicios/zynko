@@ -1,6 +1,6 @@
-# ZYNKO v2.31.173 · Publicación desde cPanel
+# ZYNKO v2.31.174 · Publicación desde cPanel
 
-En **ZYNKO – Staging**, usa **Update from Remote** y luego **Deploy HEAD Commit**. Antes del primer despliegue de v2.31.173, registra una vez en Terminal el contrato de escritores y espera la confirmación del rescate programado. A partir de ese punto, el worker usa bloqueos y el comprobante privado sin consultar el crontab. La versión v2.31.173 no requiere DDL desde v2.31.169. [Guía de WEB01](docs/WEB01-ZYNKO-2.31.171.md)
+En **ZYNKO – Staging**, usa **Update from Remote** y luego **Deploy HEAD Commit**. La versión 2.31.174 reutiliza el contrato de escritores de 2.31.173. Comprueba el controlador de WebSocket desde Staging sobre el proceso del sitio activo y registra el diagnóstico del worker antes del mantenimiento. La actualización desde 2.31.169 sigue sin requerir DDL. [Guía de WEB01](docs/WEB01-ZYNKO-2.31.171.md)
 
 ## ZYNKO v2.31.170 · Mantenimiento y Salud del sistema
 

@@ -10,6 +10,8 @@ Antes de habilitar el modelo compartido se necesita evidencia de elegibilidad pa
 
 ## Alcance vigente
 
+2.31.174 incorpora diagnóstico previo de WebSocket desde el worker de Staging. Falta comprobar el resultado de la tarea y el cierre de la cola en WEB01 antes de las pruebas reales de canales.
+
 La versión 2.31.173 retira el acceso a crontab del worker de publicación y lo sustituye por un contrato de alta inicial, bloqueos y una confirmación reciente del rescate programado. La validación del worker y la cola en WEB01 antecede a las pruebas externas de canales. WhatsApp compartido continúa suspendido. [Guía de WEB01](WEB01-ZYNKO-2.31.171.md)
 
 La versión 2.31.170 mantiene suspendido WhatsApp compartido. El [complemento de WEB01](WEB01-ZYNKO-2.31.170.md) documenta la preparación de la próxima ventana sin cambiar el alcance comercial pendiente.

@@ -19,6 +19,7 @@ class ZynkoCpanelDeployment
     private ZynkoCpanelWriterContract $contract;
     private string $dumpBinary;
     private string $tarBinary;
+    private ?string $currentJob=null;
 
     public function __construct(private string $source,private string $live,private string $home,private array $env,private array $policy)
     {
@@ -65,7 +66,9 @@ class ZynkoCpanelDeployment
         try{
             $pending=$this->readState('pending');
             if($pending!==null){
+                if(!$onlyRecovery&&($this->policy['diagnose_only']??false))throw new DomainException('Diagnóstico suspendido hasta completar el rescate pendiente.');
                 $job=$this->jobPath($pending);
+                $this->currentJob=$job;
                 $writers=$this->lockWriters($pending['locks']);
                 $this->recover($pending);
                 if($onlyRecovery)return;
@@ -73,7 +76,9 @@ class ZynkoCpanelDeployment
             }
             if($onlyRecovery)return;
             [$sha,$from,$to,$origin,$active]=$this->identify();
-            if(($active['sha']??null)===$sha){
+            $diagnose=($this->policy['diagnose_only']??false);
+            if(!is_bool($diagnose))throw new DomainException('diagnose_only debe ser booleano.');
+            if(!$diagnose&&($active['sha']??null)===$sha){
                 $this->assertActive($active);
                 $manifest=json_decode(releaseRead($this->jobPath($active).'/release.json'),true,512,JSON_THROW_ON_ERROR);
                 foreach($manifest['entries'] as $path=>$entry){
@@ -86,6 +91,7 @@ class ZynkoCpanelDeployment
             }
             $job=$this->private.'/'.gmdate('Ymd-His').'-'.substr($sha,0,12).'-'.bin2hex(random_bytes(3));
             if(!mkdir($job,0700))throw new RuntimeException('Directorio de ventana');
+            $this->currentJob=$job;
             $this->log($job,'identified',['from'=>$from,'to'=>$to,'commit'=>$sha,'previous'=>$origin]);
             $this->contract->verify($this->policy['drain_seconds']);
             $locks=ZynkoCpanelWriterContract::locks();
@@ -98,11 +104,7 @@ class ZynkoCpanelDeployment
             if(ZynkoDeploymentMigrations::setting($db,'crypto_credentials_v2')!=='1')throw new DomainException('El recifrado histórico requiere una ventana especial.');
             $steps=ZynkoDeploymentMigrations::plan($db,$this->source,$this->live,$from,$this->policy['allow_additive']);
             $this->verifyNoLocalBridgeWriter();
-            $this->verifyBackupTools($job);
-            [$socketCode]=$this->ws('status');
-            $running=$socketCode===0;
-            if(!$running&&($socketCode!==3||!is_file($this->live.'/storage/websocket.manual-stop')))throw new DomainException('El estado inicial de WebSocket requiere revisión.');
-            $this->ready($from,$active['entry']??null,$running);
+            $running=$this->workerChecks($job,$from,$active['entry']??null);
             // Drain the daemon even for code-only releases so it cannot retain old code or touch runtime files.
             $restart=$running;
             $this->publish('prepare',$job,$sha);
@@ -115,6 +117,11 @@ class ZynkoCpanelDeployment
             $this->log($job,'prepared',['files'=>$delta,'migrations'=>array_column($steps,'id'),'restart_ws'=>$restart]);
             $writers=$this->lockWriters($locks);
             $this->contract->verify($this->policy['drain_seconds']);
+            if($diagnose){
+                $this->log($job,'diagnosed',['duration'=>time()-$started]);
+                echo 'Diagnóstico correcto, sin publicación. Registro: '.basename($job).PHP_EOL;
+                return;
+            }
             $pending=['sha'=>$sha,'job'=>basename($job),'from'=>$from,'to'=>$to,'entry'=>hash_file('sha256',$this->source.'/public/index.php'),
                 'previous_entry'=>$active['entry']??null,'previous_db_version'=>ZynkoDeploymentMigrations::setting($db,'app_version'),
                 'ws'=>$running,'restart'=>$restart,'locks'=>$locks,'phase'=>'freezing','started'=>$started];
@@ -126,7 +133,10 @@ class ZynkoCpanelDeployment
                 if($status!==503||!str_contains($body,'Estamos mejorando tu experiencia'))throw new RuntimeException('mantenimiento HTTP en '.$path);
             }
             $this->log($job,'maintenance_verified');
-            if($restart)$this->wsRequired('stop');
+            if($restart){
+                $this->wsRequired('status');
+                $this->wsRequired('stop');
+            }
             [$socketCode]=$this->ws('status');
             if($socketCode!==3)throw new RuntimeException('No se confirmó WebSocket detenido antes de publicar.');
             $this->waitForWriters($this->policy['drain_seconds']);
@@ -139,7 +149,10 @@ class ZynkoCpanelDeployment
             $this->publish('publish',$job,$sha);
             $this->publish('verify',$job,$sha);
             $this->required([PHP_BINARY,$this->live.'/bin/security-preflight.php'],'preflight de la publicación');
-            if($restart)$this->wsRequired('start');
+            if($restart){
+                $this->wsRequired('start');
+                $this->wsRequired('status');
+            }
             if($running)$this->verifySocket(false);
             $this->publish('resume',$job,$sha);
             $this->ready($to,$pending['entry'],$running);
@@ -151,6 +164,7 @@ class ZynkoCpanelDeployment
             if($job!==null){try{$this->log($job,'failed',['reason'=>$this->reason($error),'duration'=>time()-$started]);}catch(Throwable){}}
             if($windowStarted&&is_file($this->private.'/pending.json')){
                 try{$this->recover($pending);}catch(Throwable $recovery){
+                    if(!is_file($this->private.'/pending.json'))throw new DomainException($this->reason($recovery).' Registro: '.basename($job));
                     try{$this->log($job,'recovery_pending',['reason'=>$this->reason($recovery)]);}catch(Throwable){}
                     throw new DomainException('No se pudo confirmar la recuperación. La tarea de rescate reintentará. Registro: '.basename($job));
                 }
@@ -244,13 +258,15 @@ class ZynkoCpanelDeployment
         $recorded=is_file($stamp)?trim(releaseRead($stamp)):null;
         $sameAsLive=hash('sha256',releaseRead($this->live.'/composer.lock')."\0".releaseRead($this->live.'/composer.json'))===$lock;
         $matching=$this->installedComposerMatchesLock();
-        if(!$matching||($recorded!==$lock&&!($recorded===null&&$sameAsLive))){
+        if($this->policy['diagnose_only']??false){
+            if(!$matching)throw new DomainException('El diagnóstico requiere vendor preparado en Staging.');
+        }elseif(!$matching||($recorded!==$lock&&!($recorded===null&&$sameAsLive))){
             $this->required([PHP_BINARY,$composer,'--working-dir='.$this->source,'install','--no-dev','--no-interaction','--prefer-dist','--no-plugins','--no-scripts'],'instalación Composer',180);
             $this->log($job,'composer_installed');
         }
         $this->required([PHP_BINARY,$composer,'--working-dir='.$this->source,'check-platform-reqs','--no-dev'],'dependencias Composer');
         if(!$this->installedComposerMatchesLock())throw new DomainException('Composer no dejó los paquetes que exige el lock.');
-        if($recorded!==$lock)releaseWrite($stamp,$lock."\n");
+        if($recorded!==$lock&&!($this->policy['diagnose_only']??false))releaseWrite($stamp,$lock."\n");
     }
 
     private function installedComposerMatchesLock(): bool
@@ -362,7 +378,7 @@ class ZynkoCpanelDeployment
         if(!in_array($plan['phase'],['prepared','recovered'],true)){
             if(!in_array($plan['phase'],['frozen','restored'],true)){
                 [$code]=$this->ws('status');
-                if(in_array($code,[0,4,5],true)){
+                if(in_array($code,[0,4],true)){
                     $this->wsRequired('stop');
                     [$code]=$this->ws('status');
                 }
@@ -434,7 +450,7 @@ class ZynkoCpanelDeployment
     {
         if($public){
             $result=ZynkoWebSocketProbe::check('wss://'.substr($this->base,8).'/ws',$this->env['APP_KEY']);
-            if(($result['state']??'')!=='authenticated')throw new RuntimeException('handshake autenticado WSS público');
+            if(($result['state']??'')!=='authenticated')throw new RuntimeException('WSS público: '.$result['state'].' HTTP '.$result['http']);
         }else{
             $this->required([PHP_BINARY,$this->live.'/bin/websocket-probe.php'],'handshake WebSocket interno');
         }
@@ -462,12 +478,74 @@ class ZynkoCpanelDeployment
         $this->required([PHP_BINARY,$this->source.'/bin/cpanel-release.php',$phase,$this->live,$job,$sha,(string)$drain],'publicador '.$phase,180+$drain);
     }
 
-    protected function ws(string $action): array { return $this->command(['/bin/bash',$this->live.'/bin/manage-websocket.sh',$action,'--cpanel-deployment'],35); }
+    private function workerChecks(string $job,string $version,?string $entry): bool
+    {
+        $errors=[];
+        $running=false;
+        $checks=[
+            'backup'=>fn()=>$this->verifyBackupTools($job),
+            'https'=>fn()=>$this->ready($version,$entry,false),
+            'filesystem'=>function()use($job){
+                foreach(['','public','storage','bin','app','database','vendor'] as $dir){
+                    $path=$dir===''?$this->live:releaseTarget($this->live,$dir);
+                    $probe=$path.'/.zynko-release-'.bin2hex(random_bytes(12));
+                    $stream=@fopen($probe,'xe');
+                    if(!$stream)throw new DomainException('Directorio de publicación no escribible: /'.$dir);
+                    fclose($stream);
+                    releaseRemove($probe);
+                }
+                foreach(['storage','public/uploads'] as $dir){
+                    $path=releaseTarget($this->live,$dir);
+                    if(!is_dir($path))continue;
+                    foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($path,FilesystemIterator::SKIP_DOTS)) as $file){
+                        if($file->isLink()||!$file->isFile())continue;
+                        $stream=@fopen($file->getPathname(),'rb');
+                        if(!$stream)throw new DomainException('Archivo persistente no legible en '.$dir);
+                        fclose($stream);
+                    }
+                }
+                $test=$job.'/atomic-check';
+                try{releaseWrite($test,'a');releaseWrite($test,'b');}
+                finally{releaseRemove($test);}
+            },
+            'daemon'=>function()use(&$running){
+                [$code,$detail]=$this->ws('status');
+                $running=$code===0;
+                if(!$running&&($code!==3||!is_file($this->live.'/storage/websocket.manual-stop'))){
+                    throw new DomainException("WebSocket status ($code) ".$detail);
+                }
+            },
+            'internal'=>fn()=>$this->verifySocket(false),
+            'wss'=>fn()=>$this->verifySocket(true),
+        ];
+        foreach($checks as $name=>$check){
+            if(in_array($name,['internal','wss'],true)&&!$running&&!isset($errors['daemon']))continue;
+            try{
+                $check();
+                $this->log($job,'worker_check',['check'=>$name,'ok'=>true]);
+            }catch(Throwable $error){
+                $errors[$name]=$error instanceof UnexpectedValueException?'Directorio persistente no accesible':$this->reason($error);
+                $this->log($job,'worker_check',['check'=>$name,'ok'=>false,'reason'=>$errors[$name]]);
+            }
+        }
+        if($errors)throw new DomainException(implode(' | ',$errors));
+        return $running;
+    }
+
+    protected function ws(string $action): array
+    {
+        [$code,$output,$diagnostic]=$this->command(['/bin/bash',$this->source.'/bin/manage-websocket.sh',$action,'--cpanel-deployment'],35);
+        preg_match_all('/^CHECK tcp=(open|closed) owned=\d+ signal=(allowed|denied|unverified) probe=[a-z_]+$/m',$output,$checks);
+        preg_match_all('/^(?:RUNNING pid=\d+|STOPPED|BROKEN|CONFLICT [a-z-]+|BUSY|ERROR [a-z-]+)/m',$output,$states);
+        $detail=implode(' ',[...$checks[0],...$states[0],$diagnostic]);
+        if($this->currentJob)$this->log($this->currentJob,'websocket',['action'=>$action,'code'=>$code,'detail'=>$detail]);
+        return [$code,$detail];
+    }
 
     private function wsRequired(string $action): void
     {
-        [$code]=$this->ws($action);
-        if($code!==0)throw new RuntimeException('operación WebSocket '.$action);
+        [$code,$detail]=$this->ws($action);
+        if($code!==0)throw new RuntimeException("WebSocket $action ($code) ".$detail);
     }
 
     protected function command(array $args,int $timeout,?string $output=null,?array $environment=null,?string $cwd=null): array

@@ -1,5 +1,14 @@
 # ZYNKO v2.31.165-r12 · Continuidad y matriz
 
+## 12 de diciembre de 2026 · v2.31.174, diagnóstico de WebSocket en el worker
+
+- WEB01 superó el alta y la confirmación del rescate. El intento de 2.31.173 terminó a los tres segundos con un error genérico de estado. La evidencia disponible confirma TCP y un proceso del usuario. Falta la respuesta del controlador dentro del worker para atribuir el rechazo exacto.
+- El orquestador ejecutaba el administrador antiguo de 2.31.169 y descartaba el resultado técnico. Ahora usa el controlador de Staging sobre la instalación activa, revisa identidad, señal cero, TCP, autenticación interna y WSS, y registra códigos y estados acotados. La publicación vuelve a comprobar el daemon antes de detenerlo y después de iniciarlo. Un conflicto de identidad impide señalar el proceso incluso en recuperación.
+- Se mantuvo el contrato de escritores. El diagnóstico automático y el modo opcional de solo diagnóstico comparten los controles de respaldo, permisos, HTTPS, WebSocket, plan y exclusión. El lanzador deja un comprobante local por salida para correlacionar con el log de cPanel. [Procedimiento del worker](WEB01-ZYNKO-2.31.171.md)
+- En Git Bash con ps deshabilitado, entradas procfs ficticias y señal cero sobre un hijo de QA se distinguieron estados 0, 4, 5 y 3. Se rechazó la parada ante propietario ajeno. El lanzador no interactivo propagó y registró 1 y 0. En PHP 8.5.13 se comprobó el diagnóstico sin mantenimiento y el rechazo ante ausencia de identidad, respaldo fallido, ruta PHP sin 503 o parada sin confirmar.
+- En directorios aislados se ejecutó el publicador con árboles de prueba basados en 2.31.171 y 2.31.172. Pasaron dos publicaciones consecutivas, el mismo SHA sin republicar, reversión por fallo de salud, exclusión del rescate concurrente y recuperación tras interrupción con rechazo inicial de parada. Se conservaron handler y archivo persistente, sin llamadas a crontab.
+- El laboratorio sustituye la red, el control del daemon, los respaldos de MariaDB, la espera y la base de registro por recursos de QA. Faltan la ejecución bajo el VirtFS de WEB01, TERM y arranque persistente del daemon real, HTTPS y WSS del dominio, respaldo y recuperación reales y correlación de la cola de cPanel. Sin DDL adicional.
+
 ## 12 de diciembre de 2026 · v2.31.173, despliegue sin lectura de Cron en el worker
 
 - **Evidencia de WEB01.** El commit `eb98c2bd9692d69ea4f63b91716d80b03af0d6e7` registró el rechazo de `/bin/crontab` en el worker con jailshell. La misma lectura en Terminal funcionó. Cambiar la ruta del binario no podía garantizar acceso desde el worker; el despliegue lo elimina como dependencia. El indicador «En progreso» sigue pendiente de verificación en ese cPanel.

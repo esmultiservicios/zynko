@@ -6,6 +6,10 @@ if [[ "$operation" == --deploy ]]; then
     report_result() {
         local status=$?
         trap - EXIT
+        local journal="$HOME/credentials/zynko/releases"
+        if [[ -d "$journal" && -O "$journal" && ! -L "$journal" && ! -L "$journal/launcher.jsonl" ]]; then
+            (umask 077; printf '{"end":%s,"pid":%s,"exit":%s,"seconds":%s}\n' "$(date +%s)" "$$" "$status" "$SECONDS" >> "$journal/launcher.jsonl") || printf 'ZYNKO: no se pudo registrar el fin del lanzador.\n' >&2
+        fi
         if (( status == 0 )); then
             printf 'ZYNKO cPanel: resultado=%s duración=%ss\n' "$status" "$SECONDS"
         else

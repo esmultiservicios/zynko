@@ -1,6 +1,16 @@
 # WEB01 · Publicación automática desde cPanel
 
+## 2.31.174 · Diagnóstico del worker / Worker diagnostics
+
+El contrato de 2.31.173 ya habilitado continúa vigente. La vía habitual ejecuta las comprobaciones automáticamente. Para un ensayo excepcional desde el mismo worker, añade temporalmente `"diagnose_only": true` al objeto de `~/credentials/zynko/deploy.json`, conservando los otros valores y permisos. Pulsa **Deploy HEAD Commit**. Comprueba el evento `diagnosed` y retira esa propiedad antes de autorizar la publicación. El ensayo requiere vendor preparado. Genera un plan y archivos privados, prueba las operaciones de archivos temporales y los bloqueos, sin detener procesos, activar mantenimiento, aplicar SQL ni publicar. Una ventana pendiente queda a cargo del rescate.
+
+En `events.jsonl`, revisa `worker_check` y `websocket`. El controlador del checkout usa el servidor, configuración y PID de producción. Comprueba UID real y efectivo y argumentos mediante procfs, con alternativa de ps para inspección. Registra TCP, número de procesos identificados, permiso de señal mediante señal cero y handshake interno. La prueba independiente de WSS verifica TLS y HTTP 101. Un conflicto de identidad bloquea la operación. El permiso para señal cero no demuestra que el servidor acepte TERM, ni que permita mantener procesos tras concluir la tarea. Solo la publicación autorizada prueba esa parte.
+
+Existing writer enrollment remains valid. For a one-off diagnostic run set `"diagnose_only": true` in the private deployment policy, keep the other settings, select **Deploy HEAD Commit**, and check for `diagnosed`. Remove this property before publishing. This mode needs a prepared vendor tree. It checks temporary file access, backup tools, locks, TCP, process identity, signal permissions and internal and public handshakes without changing live code or stopping the daemon. See `worker_check` and `websocket` in the private journal.
+
 ## Operación habitual
+
+Para distinguir una tarea terminada de un indicador pendiente, compara la hora Unix de `~/credentials/zynko/releases/launcher.jsonl` y el código de salida con el mensaje final en `~/.cpanel/logs/vc_TIMESTAMP_git_deploy.log`. Si ambos concluyeron y el panel sigue en progreso, revisa el mismo intento en `~/.cpanel/logs/user_task_runner.log` y en UAPI. Si falta la marca final, investiga una interrupción del lanzador antes de atribuirla a la interfaz. Conserva la cola de cPanel y el registro de recuperación.
 
 En **cPanel → Git Version Control → ZYNKO – Staging → Manage → Pull or Deploy**, pulsa **Update from Remote** y después **Deploy HEAD Commit**. El primero actualiza `/home/esmultiservicios/repositories/zynko`. El segundo autoriza ejecutar `.cpanel.yml` y activar el commit comprobado en `/home/esmultiservicios/public_html/zynkocloud.app`. El remoto de desarrollo sigue siendo GitHub. Mantén el checkout de cPanel en modo pull y reserva los permisos de escritura en ese repositorio para su administración. Un push directo a un repositorio cPanel puede ejecutar su hook de publicación. [Guía oficial de publicación desde cPanel](https://docs.cpanel.net/knowledge-base/web-services/guide-to-git-set-up-deployment/).
 

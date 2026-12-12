@@ -2,6 +2,11 @@
 set -u
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+if [[ "${2:-}" == --cpanel-deployment ]]; then
+    [[ "$ROOT" == "$HOME/repositories/zynko" ]] || exit 2
+    ROOT="$HOME/public_html/zynkocloud.app"
+    [[ -d "$ROOT/storage" && -O "$ROOT" && ! -L "$ROOT" ]] || exit 2
+fi
 SERVER="$ROOT/websocket/server.php"
 STORAGE="$ROOT/storage"
 PID_FILE="$STORAGE/websocket.pid"
@@ -22,8 +27,19 @@ mkdir -p "$STORAGE/logs" || exit 2
 owns_pid() {
     local pid="$1" owner executable args
     [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
-    owner="$(ps -p "$pid" -o uid= 2>/dev/null | tr -d '[:space:]')"
-    [ "$owner" = "$(id -u)" ] || return 1
+    if [[ -r "/proc/$pid/status" ]]; then
+        local key real effective rest
+        while read -r key real effective rest; do
+            if [[ "$key" == Uid: ]]; then
+                [[ "$real" == "$UID" ]] || return 1
+                owner="$effective"
+                break
+            fi
+        done < "/proc/$pid/status"
+    else
+        owner="$(ps -p "$pid" -o uid= 2>/dev/null | tr -d '[:space:]')"
+    fi
+    [[ "${owner:-}" == "$EUID" ]] || return 1
     if [ -r "/proc/$pid/cmdline" ]; then
         local command=()
         mapfile -d '' -t command < "/proc/$pid/cmdline" || return 1
@@ -31,10 +47,10 @@ owns_pid() {
         executable="${command[0]##*/}"
         args="${command[1]}"
     else
-        read -r executable args < <(ps -p "$pid" -o args= 2>/dev/null)
+        read -r executable args < <(ps -ww -p "$pid" -o args= 2>/dev/null) || return 1
         executable="${executable##*/}"
     fi
-    [[ "$executable" =~ ^(php|php-cgi|ea-php)([0-9.]*)$ ]] && [ "$args" = "$SERVER" ]
+    [[ "$executable" =~ ^(php|php-cgi|ea-php)([0-9.]*)$ && "$args" == "$SERVER" ]]
 }
 
 owned_pids() {
@@ -43,15 +59,33 @@ owned_pids() {
         read -r token < "$PID_FILE" || true
         if owns_pid "${token:-}"; then printf '%s\n' "$token"; fi
     fi
-    while read -r token; do
-        if owns_pid "$token"; then printf '%s\n' "$token"; fi
-    done < <(ps -u "$(id -u)" -o pid= 2>/dev/null)
+    if [[ -r /proc/self/status ]]; then
+        local entry
+        for entry in /proc/[0-9]*/status; do
+            [[ -O "$entry" ]] || continue
+            token=${entry%/status}
+            token=${token##*/}
+            if owns_pid "$token"; then printf '%s\n' "$token"; fi
+        done
+    else
+        while read -r token; do
+            if owns_pid "$token"; then printf '%s\n' "$token"; fi
+        done < <(ps -u "$EUID" -o pid= 2>/dev/null)
+    fi
 }
 
 inspect() {
     pids=()
     mapfile -t pids < <(owned_pids | sort -u)
     probe="$("$PHP_CLI" "$ROOT/bin/websocket-probe.php" 2>/dev/null || true)"
+    if [[ "${DEPLOY_CHECK:-}" == 1 ]]; then
+        local tcp=closed signal=unverified
+        if port_listens; then tcp=open; fi
+        if [[ "${#pids[@]}" == 1 ]]; then
+            if kill -0 "${pids[0]}" 2>/dev/null; then signal=allowed; else signal=denied; fi
+        fi
+        printf 'CHECK tcp=%s owned=%s signal=%s probe=%s\n' "$tcp" "${#pids[@]}" "$signal" "${probe:-unknown}"
+    fi
 }
 
 port_listens() {
@@ -67,7 +101,8 @@ report() {
     fi
     if [ "${#pids[@]}" -eq 1 ]; then
         pid="${pids[0]}"
-        if [ "$probe" = authenticated ]; then
+        kill -0 "$pid" 2>/dev/null || { echo 'ERROR signal-denied'; return 2; }
+        if [ "$probe" = authenticated ] && port_listens; then
             daemon_php="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
             daemon_version=''
             if [[ -n "$daemon_php" ]]; then
@@ -79,7 +114,7 @@ report() {
         echo "BROKEN pid=$pid host=$host port=$port reason=${probe:-unknown}"
         return 4
     fi
-    if port_listens; then
+    if port_listens || [[ "$probe" != unreachable ]]; then
         echo "CONFLICT unidentified-listener host=$host port=$port probe=${probe:-unknown}"
         return 5
     fi
@@ -90,12 +125,13 @@ report() {
 stop_owned() {
     local pid
     inspect
-    if [ "${#pids[@]}" -eq 0 ] && port_listens; then
+    if (( ${#pids[@]} > 1 )); then echo 'CONFLICT multiple-owned-processes'; return 5; fi
+    if [ "${#pids[@]}" -eq 0 ] && { port_listens || [[ "$probe" != unreachable ]]; }; then
         echo 'CONFLICT El puerto pertenece a un proceso sin identidad comprobada'
         return 5
     fi
     for pid in "${pids[@]}"; do
-        if owns_pid "$pid"; then kill -TERM "$pid" || return 4; fi
+        owns_pid "$pid" && kill -TERM "$pid" || return 4
     done
     for attempt in 1 2 3 4 5 6 7 8 9 10; do
         local pending=0
@@ -124,7 +160,7 @@ start_owned() {
             if [[ "$fd" =~ ^[0-9]+$ ]] && (( fd > 2 )); then exec {fd}>&-; fi
         done
         exec "$@"
-    ' zynko-daemon "$PHP_CLI" "$SERVER" </dev/null >>"$LOG_FILE" 2>&1 8>&- &
+    ' zynko-daemon "$PHP_CLI" "$SERVER" </dev/null >>"$LOG_FILE" 2>&1 7>&- 8>&- &
     local started=$!
     local deadline=$((SECONDS + 12))
     while ((SECONDS < deadline)); do
@@ -140,6 +176,20 @@ start_owned() {
     return 4
 }
 
+DEPLOY_CHECK=0
+if [[ "${2:-}" == --cpanel-deployment ]]; then
+    DEPLOY_CHECK=1
+    for tool in flock nohup sort tr sleep touch rm; do
+        command -v "$tool" >/dev/null || { echo "ERROR missing-$tool"; exit 2; }
+    done
+    [[ -r /proc/self/status ]] || ps -p "$$" -o pid= >/dev/null 2>&1 || { echo 'ERROR process-visibility'; exit 2; }
+    [[ -d /proc/self/fd ]] || { echo 'ERROR descriptor-visibility'; exit 2; }
+    [[ "$PHP_CLI" -ef /opt/cpanel/ea-php85/root/usr/bin/php ]] || { echo 'ERROR php-cli'; exit 2; }
+    [[ -w "$STORAGE/logs" && ( ! -e "$LOG_FILE" || -w "$LOG_FILE" ) ]] || { echo 'ERROR log-access'; exit 2; }
+    exec 7<>"$STORAGE/deployment.orchestration.lock" || exit 2
+    flock -ns -E 6 7
+    [[ "$?" -eq 6 ]] || { echo 'ERROR orchestration-lock'; exit 2; }
+fi
 if [ "$ACTION" = status ]; then
     if command -v flock >/dev/null; then
         exec 8<>"$STORAGE/websocket.control.lock" || exit 2
@@ -149,11 +199,8 @@ if [ "$ACTION" = status ]; then
     exit $?
 fi
 command -v flock >/dev/null || { echo 'ERROR flock no disponible para exclusión mutua'; exit 2; }
-exec 7<>"$STORAGE/deployment.orchestration.lock" || exit 2
-if [[ "${2:-}" == --cpanel-deployment ]]; then
-    flock -ns -E 6 7
-    [[ "$?" -eq 6 ]] || { echo 'ERROR No se confirmó una publicación activa'; exit 2; }
-else
+if [[ "$DEPLOY_CHECK" == 0 ]]; then
+    exec 7<>"$STORAGE/deployment.orchestration.lock" || exit 2
     flock -ns 7 || { echo 'BUSY Hay una publicación en curso'; exit 6; }
 fi
 exec 8<>"$STORAGE/websocket.control.lock" || exit 2
