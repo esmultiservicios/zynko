@@ -1,4 +1,4 @@
 ---
 deployment:
   tasks:
-    - /bin/bash "$HOME/repositories/zynko/bin/cpanel-deploy.sh"
+    - /bin/bash "$HOME/repositories/zynko/bin/cpanel-deploy.sh" --deploy </dev/null

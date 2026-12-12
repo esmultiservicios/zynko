@@ -1,6 +1,6 @@
 # ZYNKO · Git Deployment correcto en cPanel
 
-Desde 2.31.171, **Deploy HEAD Commit** ejecuta el orquestador completo. Usa la [guía vigente de WEB01](WEB01-ZYNKO-2.31.171.md). Las instrucciones de Terminal de 2.31.169 y 2.31.170 quedan como referencia de recuperación excepcional.
+Desde 2.31.171, **Deploy HEAD Commit** ejecuta el orquestador completo. La 2.31.172 corrige la invocación de cron y registra su resultado. Usa la [guía vigente de WEB01](WEB01-ZYNKO-2.31.171.md). Las instrucciones de Terminal de 2.31.169 y 2.31.170 quedan como referencia de recuperación excepcional.
 
 ## Arquitectura
 
@@ -19,6 +19,6 @@ Configuración recomendada:
 
 ## Preflight independiente
 
-La tarea cPanel usa `bin/cpanel-preflight.sh` para validar el checkout candidato, la separación del DocumentRoot, cambios locales y dependencias. Rechaza configuraciones `skip-worktree` en las reglas de acceso. La tarea no copia ni elimina archivos de producción.
+Para validar por separado el checkout candidato, la separación del DocumentRoot, los cambios locales y las dependencias, está disponible `bin/cpanel-preflight.sh`. Este preflight rechaza configuraciones `skip-worktree` en las reglas de acceso y no publica archivos.
 
-El orquestador llama al publicador existente desde **Deploy HEAD Commit**. La Terminal queda para el alta inicial y las recuperaciones excepcionales descritas en las guías históricas de [2.31.169](WEB01-ZYNKO-2.31.169.md) y [2.31.170](WEB01-ZYNKO-2.31.170.md).
+El orquestador llama al publicador existente desde **Deploy HEAD Commit**. La tarea espera el resultado y devuelve su código de salida. Si la cola sigue mostrando el intento en curso después de que termine la tarea, correlaciona el registro del despliegue con el de la cola. La Terminal queda para el alta inicial y los diagnósticos o recuperaciones excepcionales.

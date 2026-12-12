@@ -36,10 +36,11 @@ class ZynkoCpanelDeployment
         $started=time();
         $lock=fopen(releaseTarget($this->live,'storage/deployment.orchestration.lock'),'c+e');
         if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){
+            if(is_resource($lock))fclose($lock);
             if($onlyRecovery)return;
             throw new DomainException('Ya hay una publicación en curso.');
         }
-        $writers=[];$job=null;$pending=null;
+        $writers=[];$job=null;$pending=null;$windowStarted=false;
         try{
             $pending=$this->readState('pending');
             if($pending!==null){
@@ -96,6 +97,7 @@ class ZynkoCpanelDeployment
                 'previous_entry'=>$active['entry']??null,'previous_db_version'=>ZynkoDeploymentMigrations::setting($db,'app_version'),
                 'ws'=>$running,'restart'=>$restart,'locks'=>$locks,'phase'=>'freezing','started'=>$started];
             $this->saveState('pending',$pending);
+            $windowStarted=true;
             $this->publish('freeze',$job,$sha);
             [$status,$body]=$this->http('/');
             if($status!==503||!str_contains($body,'Estamos mejorando tu experiencia'))throw new RuntimeException('mantenimiento HTTP');
@@ -121,7 +123,7 @@ class ZynkoCpanelDeployment
             echo "OK $to $sha publicado y verificado.\n";
         }catch(Throwable $error){
             if($job!==null){try{$this->log($job,'failed',['reason'=>$this->reason($error),'duration'=>time()-$started]);}catch(Throwable){}}
-            if($pending!==null&&$job!==null&&is_file($this->private.'/pending.json')&&!$onlyRecovery){
+            if($windowStarted&&is_file($this->private.'/pending.json')){
                 try{$this->recover($pending);}catch(Throwable $recovery){
                     try{$this->log($job,'recovery_pending',['reason'=>$this->reason($recovery)]);}catch(Throwable){}
                     throw new DomainException('No se pudo confirmar la recuperación. La tarea de rescate reintentará. Registro: '.basename($job));
@@ -185,7 +187,21 @@ class ZynkoCpanelDeployment
 
     protected function cronLocks(): array
     {
-        $cron=$this->required(['/usr/bin/crontab','-l'],'lectura de cron');
+        $binary=$this->crontabBinary();
+        // Read as the effective account, without relying on shell startup or its PATH.
+        $environment=['HOME'=>$this->home,'PATH'=>'/bin:/usr/bin','LC_ALL'=>'C'];
+        [$code,$cron,$diagnostic,$truncated]=$this->command([$binary,'-l'],10,null,$environment,$this->home);
+        if($code!==0){
+            $account=function_exists('posix_getpwuid')&&function_exists('posix_geteuid')?posix_getpwuid(posix_geteuid()):false;
+            $shell=match(basename($account['shell']??'')){
+                'jailshell'=>'jailshell',
+                'noshell'=>'noshell',
+                ''=>'desconocido',
+                default=>'shell estándar',
+            };
+            throw new RuntimeException($this->commandFailure('lectura de cron '.$binary,$code,$diagnostic).'. Shell de la cuenta: '.$shell.'.');
+        }
+        if($truncated)throw new DomainException('No se pudo verificar el crontab completo. No se abrió la ventana.');
         $locks=[];$guard=0;
         foreach(preg_split('/\R/',$cron) as $line){
             if(trim($line)===''||str_starts_with(ltrim($line),'#'))continue;
@@ -200,6 +216,14 @@ class ZynkoCpanelDeployment
         }
         if($guard!==1||!isset($locks['service-monitor']))throw new DomainException('Se requiere un monitor ZYNKO protegido y una tarea de rescate instalada una sola vez.');
         return array_values($locks);
+    }
+
+    protected function crontabBinary(): string
+    {
+        foreach(['/bin/crontab','/usr/bin/crontab'] as $binary){
+            if(is_file($binary)&&is_executable($binary))return $binary;
+        }
+        throw new DomainException('crontab no está disponible para la cuenta de cPanel en /bin ni /usr/bin.');
     }
 
     private function lockWriters(array $paths): array
@@ -408,31 +432,72 @@ class ZynkoCpanelDeployment
         if($code!==0)throw new RuntimeException('operación WebSocket '.$action);
     }
 
-    protected function command(array $args,int $timeout,?string $output=null): array
+    protected function command(array $args,int $timeout,?string $output=null,?array $environment=null,?string $cwd=null): array
     {
         $out=$output!==null?fopen($output,'wb'):tmpfile();
         $errors=tmpfile();
-        if(!$out||!$errors)throw new RuntimeException('no se pudo preparar la salida privada');
-        $p=proc_open($args,[0=>['pipe','r'],1=>$out,2=>$errors],$pipes,$this->source,null,['bypass_shell'=>true]);
-        if(!is_resource($p)){fclose($out);fclose($errors);return [127,''];}
-        fclose($pipes[0]);
-        $deadline=microtime(true)+$timeout;
-        do{
-            $status=proc_get_status($p);
-            if(!$status['running'])break;
-            if(microtime(true)>=$deadline){proc_terminate($p,9);$status['exitcode']=124;break;}
-            usleep(100000);
-        }while(true);
-        proc_close($p);
-        rewind($out);$result=$output===null?(string)stream_get_contents($out,262144):'';
-        fclose($out);fclose($errors);
-        return [(int)$status['exitcode'],$result];
+        try{
+            if(!$out||!$errors)throw new RuntimeException('no se pudo preparar la salida privada');
+            // Regular files keep a full stderr pipe from blocking the child. Never log raw subprocess output.
+            $process=@proc_open($args,[0=>['pipe','r'],1=>$out,2=>$errors],$pipes,$cwd??$this->source,$environment,['bypass_shell'=>true]);
+            if(!is_resource($process))return [127,'','no se pudo iniciar el ejecutable',false];
+            fclose($pipes[0]);
+            $deadline=hrtime(true)+$timeout*1_000_000_000;
+            $timedOut=false;
+            do{
+                $status=proc_get_status($process);
+                if(!$status['running'])break;
+                if(hrtime(true)>=$deadline){
+                    $timedOut=true;
+                    proc_terminate($process,9);
+                    break;
+                }
+                usleep(100000);
+            }while(true);
+            $closeCode=proc_close($process);
+            $code=$status['exitcode']>=0?$status['exitcode']:$closeCode;
+            rewind($errors);
+            $diagnostic=$this->childDiagnostic((string)stream_get_contents($errors,8192));
+            if($timedOut){
+                $code=124;
+                $diagnostic='tiempo de espera agotado';
+            }elseif($status['signaled']){
+                $code=128+(int)$status['termsig'];
+                $diagnostic='el proceso terminó por señal '.(int)$status['termsig'];
+            }elseif($code<0){
+                $code=125;
+                $diagnostic='PHP no pudo confirmar el código de salida';
+            }
+            if($output===null)rewind($out);
+            $result=$output===null?(string)stream_get_contents($out,262145):'';
+            return [$code,substr($result,0,262144),$diagnostic,strlen($result)>262144];
+        }finally{
+            if(is_resource($out))fclose($out);
+            if(is_resource($errors))fclose($errors);
+        }
+    }
+
+    private function childDiagnostic(string $stderr): string
+    {
+        if(trim($stderr)==='')return 'sin stderr';
+        return match(true){
+            (bool)preg_match('/no crontab for\b/i',$stderr)=>'la cuenta no tiene crontab',
+            (bool)preg_match('/pam\b|authentication failure/i',$stderr)=>'autenticación del sistema rechazada',
+            (bool)preg_match('/permission denied|operation not permitted|access denied|not allowed/i',$stderr)=>'acceso rechazado por el ejecutable',
+            (bool)preg_match('/file not found|no such file|not found/i',$stderr)=>'archivo o ejecutable no disponible en el entorno',
+            default=>'el ejecutable escribió en stderr',
+        };
+    }
+
+    private function commandFailure(string $label,int $code,string $diagnostic): string
+    {
+        return $label.' (estado '.$code.': '.$diagnostic.')';
     }
 
     private function required(array $args,string $label,int $timeout=45,?string $output=null): string
     {
-        [$code,$text]=$this->command($args,$timeout,$output);
-        if($code!==0)throw new RuntimeException($label.' (estado '.$code.')');
+        [$code,$text,$diagnostic]=$this->command($args,$timeout,$output);
+        if($code!==0)throw new RuntimeException($this->commandFailure($label,$code,$diagnostic));
         return $text;
     }
 
@@ -465,7 +530,6 @@ class ZynkoCpanelDeployment
 
 if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;
 
-require_once __DIR__.'/../app/Support/MaintenanceMode.php';
 try{
     $operation=$argv[1]??'--deploy';
     if(!in_array($operation,['--deploy','--recover'],true))throw new DomainException('Operación de despliegue no válida.');

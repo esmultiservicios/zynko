@@ -1,5 +1,13 @@
 # ZYNKO v2.31.165-r12 · Continuidad y matriz
 
+## 12 de diciembre de 2026 · v2.31.172, primer despliegue desde cPanel
+
+- **Incidente reportado en WEB01.** El candidato `7fbb073c826e290606676a540084ee81cef49552` falló al leer cron antes de mantenimiento. Producción 2.31.169 siguió en HTTP 200. La lectura manual exitosa usó `/bin/crontab`. El código anterior ejecutaba `/usr/bin/crontab` y descartaba stderr. El registro disponible no identifica qué devolvió el ejecutable en el worker de cPanel ni por qué la cola conservó el estado en curso.
+- **Corrección.** La lectura no interactiva usa primero `/bin/crontab -l` con el entorno mínimo de la cuenta. Registra el fallo y el shell configurado con datos sanitizados. Conserva la comprobación del monitor con `flock -n -o` y la tarea de rescate. El lanzador devuelve el código a cPanel. La recuperación evita actuar sobre una ventana anterior si todavía no obtuvo los locks correspondientes.
+- **Evidencia local.** PHP 8.5.13 y Bash no interactivo. La prueba reprodujo el código 1 contra el candidato 2.31.171 con cuatro tareas sintéticas de IZZY, Service Monitor y rescate. Se comprobaron salida 0, acceso rechazado, listado vacío o truncado, lock incompatible, stderr de gran volumen y timeout 124. El comando exacto de `.cpanel.yml` propagó 0, 1, 23 y 2. El rescate terminó silenciosamente cuando correspondía.
+- **Publicador real en directorios QA.** Se comprobó el rechazo antes de mantenimiento, la reversión después de un fallo al verificar, el rescate de una ventana interrumpida y la exclusión de un segundo proceso. Se publicaron consecutivamente los árboles 2.31.170 y 2.31.171 con el orquestador corregido. Repetir el SHA verificó la publicación sin volver a respaldar. Se conservaron el handler, la configuración externa y un archivo persistente. El laboratorio usó SQLite para el registro y dobles para las fronteras de HTTP, WSS, respaldo, preflight y espera. Los recursos de prueba se retiraron.
+- **SQL y pendiente.** Los hashes normalizados de esquema y SQL incremental coinciden entre 2.31.169, 2.31.170, 2.31.171 y el árbol 2.31.172. Solo cambia la semilla de versión, sin DDL pendiente. Queda por comprobar el worker de cPanel 138.0.40 en WEB01 y el cierre de su estado en pantalla al publicar 2.31.172. La [guía de WEB01](WEB01-ZYNKO-2.31.171.md#diagnóstico-de-cpanel-desde-231172--cpanel-troubleshooting-as-of-231172) indica cómo correlacionar los registros si persiste. Las entradas de cron y WEB01 no se modificaron.
+
 Continuación local del 3 de diciembre de 2026, hora de Honduras. Base de entrega incremental r11. Base acumulativa v2.31.164, recuperación fd85028. Se conservaron las entregas anteriores en work/respaldo-r12-entrega-anterior.
 
 ## Resultados y evidencia

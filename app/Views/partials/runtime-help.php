@@ -11,8 +11,8 @@ $runtimeText=static fn(string $es,string $en):string=>htmlspecialchars(zynkoLang
     'System Health → Functional probes checks a dedicated API key with health:read and an authorized NIVO site. The checks verify access and read capability. During maintenance, ZYNKO returns HTTP 503 and offers Check availability. The administrator ends administrative maintenance from Terminal.'
 )?></p>
 <p><?=$runtimeText(
-    'En ZYNKO – Staging de cPanel, usa Update from Remote y después Deploy HEAD Commit. Tras la configuración inicial de la cuenta, el segundo botón verifica el candidato, aplica únicamente cambios compatibles autorizados, respalda y confirma la salud del dominio. Consulta el resultado del despliegue en cPanel.',
-    'In cPanel’s ZYNKO – Staging repository, select Update from Remote and then Deploy HEAD Commit. After the one-time account setup, the second button checks the candidate, applies only authorized compatible changes, backs up, and verifies the live site. Review deployment results in cPanel.'
+    'En ZYNKO – Staging de cPanel, usa Update from Remote y después Deploy HEAD Commit. El segundo botón verifica el candidato, respalda, publica y comprueba el sitio. Si falla la lectura de cron, la publicación se detiene antes del mantenimiento. Consulta el resultado de la tarea en cPanel y el registro privado de la ventana antes de reintentar.',
+    'In cPanel’s ZYNKO – Staging repository, select Update from Remote and then Deploy HEAD Commit. The second button checks the candidate, backs up, publishes, and verifies the site. If reading cron fails, deployment stops before maintenance. Review the cPanel task result and the private deployment log before retrying.'
 )?></p>
 <p><?=$runtimeText(
     'En Configuración → Salud del sistema, revisa la versión real del proceso WebSocket y la última ejecución exitosa del monitor. Si WebSocket conecta pero el monitor no se actualiza, comprueba que cron use el PHP del proyecto y flock -n -o. Para correo usa Microsoft Graph o SMTP según tu configuración. IMAP es opcional.',

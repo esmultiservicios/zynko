@@ -1,6 +1,6 @@
-# ZYNKO v2.31.171 · Publicación desde cPanel
+# ZYNKO v2.31.172 · Publicación desde cPanel
 
-En **ZYNKO – Staging**, usa **Update from Remote** y luego **Deploy HEAD Commit**. El segundo botón ejecuta la ventana completa y devuelve éxito tras verificar el sitio activo. La [configuración inicial de WEB01](docs/WEB01-ZYNKO-2.31.171.md) describe la política privada y la tarea de rescate. La versión 2.31.171 no requiere DDL para una instalación que ya completó el incremental 2.31.169.
+En **ZYNKO – Staging**, usa **Update from Remote** y luego **Deploy HEAD Commit**. El segundo botón verifica el candidato, publica y comprueba el sitio activo. El lanzador devuelve a cPanel el código de la operación. La [guía de WEB01](docs/WEB01-ZYNKO-2.31.171.md) incluye la configuración inicial, el diagnóstico de la lectura de cron y la investigación de un estado de cola persistente. La versión 2.31.172 no requiere DDL para una instalación que ya completó el incremental 2.31.169.
 
 ## ZYNKO v2.31.170 · Mantenimiento y Salud del sistema
 
@@ -534,7 +534,7 @@ ZYNKO conserva sus herramientas operativas en `bin/`. La presencia de un script 
 
 1. Recuperar el código actualizado, la base de datos, los archivos persistentes y `.env` desde sus respaldos seguros respectivos.
 2. Como `root`, ejecutar `bash bin/install-logrotate.sh` para restaurar la configuración de rotación de los logs.
-3. Como propietario de cPanel (`esmultiservicios`), ejecutar `bash bin/install-service-monitor-cron.sh`. El despliegue existente en `.cpanel.yml` ya contempla este instalador.
+3. En una instalación que todavía no tenga el monitor, el propietario de cPanel puede instalarlo una vez con `bash bin/install-service-monitor-cron.sh`. La publicación rutinaria solo comprueba las entradas existentes.
 4. Consultar `bash bin/audit-server-jobs.sh` y `bash bin/install-zynko-tasks.sh --check` para identificar la programación real y las tareas adicionales disponibles.
 5. **Solo después de aprobar frecuencias y activaciones**, editar `bin/zynko-schedules.conf` y ejecutar `bash bin/install-zynko-tasks.sh --apply` como `root` o propietario. Este instalador gestiona únicamente su bloque de tareas adicionales, sin reemplazar los cron de IZZY ni el bloque del monitor.
 6. Como `root`, ejecutar `bash bin/backup-server-config.sh` para guardar la configuración administrativa fuera de `public_html`, en `~/zynko-server-backups` del propietario del proyecto. Conservar una copia adicional fuera de WEB01.

@@ -1,5 +1,21 @@
 [
   {
+    "version": "2.31.172",
+    "date": "2026-12-12",
+    "title": "Lectura de cron y resultado de publicación en cPanel",
+    "title_en": "Cron reading and deployment result in cPanel",
+    "changes": [
+      "Comprueba cron desde el proceso no interactivo y registra errores sin exponer su contenido.",
+      "Devuelve a cPanel el código de salida de la publicación.",
+      "Conserva la verificación de bloqueos y la tarea de recuperación."
+    ],
+    "changes_en": [
+      "Checks cron from the non-interactive process and records errors without exposing its contents.",
+      "Returns the deployment exit status to cPanel.",
+      "Preserves writer-lock verification and the recovery task."
+    ]
+  },
+  {
     "version": "2.31.171",
     "date": "2026-12-12",
     "title": "Publicación y recuperación desde cPanel",
