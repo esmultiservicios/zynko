@@ -1,6 +1,6 @@
-# ZYNKO v2.31.172 · Publicación desde cPanel
+# ZYNKO v2.31.173 · Publicación desde cPanel
 
-En **ZYNKO – Staging**, usa **Update from Remote** y luego **Deploy HEAD Commit**. El segundo botón verifica el candidato, publica y comprueba el sitio activo. El lanzador devuelve a cPanel el código de la operación. La [guía de WEB01](docs/WEB01-ZYNKO-2.31.171.md) incluye la configuración inicial, el diagnóstico de la lectura de cron y la investigación de un estado de cola persistente. La versión 2.31.172 no requiere DDL para una instalación que ya completó el incremental 2.31.169.
+En **ZYNKO – Staging**, usa **Update from Remote** y luego **Deploy HEAD Commit**. Antes del primer despliegue de v2.31.173, registra una vez en Terminal el contrato de escritores y espera la confirmación del rescate programado. A partir de ese punto, el worker usa bloqueos y el comprobante privado sin consultar el crontab. La versión v2.31.173 no requiere DDL desde v2.31.169. [Guía de WEB01](docs/WEB01-ZYNKO-2.31.171.md)
 
 ## ZYNKO v2.31.170 · Mantenimiento y Salud del sistema
 

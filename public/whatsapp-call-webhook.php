@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../app/Support/DeploymentWriterGate.php';
+ZynkoDeploymentWriterGate::enter(dirname(__DIR__));
 
 require_once __DIR__.'/../app/Support/Environment.php';
 require_once __DIR__.'/../app/Support/ChannelSecurity.php';

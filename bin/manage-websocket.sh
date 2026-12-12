@@ -149,6 +149,13 @@ if [ "$ACTION" = status ]; then
     exit $?
 fi
 command -v flock >/dev/null || { echo 'ERROR flock no disponible para exclusión mutua'; exit 2; }
+exec 7<>"$STORAGE/deployment.orchestration.lock" || exit 2
+if [[ "${2:-}" == --cpanel-deployment ]]; then
+    flock -ns -E 6 7
+    [[ "$?" -eq 6 ]] || { echo 'ERROR No se confirmó una publicación activa'; exit 2; }
+else
+    flock -ns 7 || { echo 'BUSY Hay una publicación en curso'; exit 6; }
+fi
 exec 8<>"$STORAGE/websocket.control.lock" || exit 2
 flock -n 8 || { echo 'BUSY Hay otra operación de WebSocket en curso'; exit 6; }
 (umask 077; printf '%s\n' "$ACTION" > "$STORAGE/websocket.operation") || exit 2

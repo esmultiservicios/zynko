@@ -1,4 +1,5 @@
 ---
 deployment:
   tasks:
+    # Keep the task in the foreground and propagate the launcher exit status to cPanel.
     - /bin/bash "$HOME/repositories/zynko/bin/cpanel-deploy.sh" --deploy </dev/null

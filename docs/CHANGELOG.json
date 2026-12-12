@@ -1,5 +1,21 @@
 [
   {
+    "version": "2.31.173",
+    "date": "2026-12-12",
+    "title": "Despliegue compatible con el worker restringido de cPanel",
+    "title_en": "Deployment for cPanel’s restricted worker",
+    "changes": [
+      "Sustituye la lectura rutinaria del crontab por un contrato de escritores y un comprobante de rescate.",
+      "Coordina solicitudes PHP, tareas programadas y WebSocket durante la publicación.",
+      "Comprueba el respaldo desde el worker y registra el resultado final de la tarea."
+    ],
+    "changes_en": [
+      "Replaces routine crontab reads with a writer contract and recovery proof.",
+      "Coordinates PHP requests, scheduled jobs, and WebSocket during deployment.",
+      "Checks backup access from the worker and records the task’s final result."
+    ]
+  },
+  {
     "version": "2.31.172",
     "date": "2026-12-12",
     "title": "Lectura de cron y resultado de publicación en cPanel",

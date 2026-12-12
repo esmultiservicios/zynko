@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../app/Support/DeploymentWriterGate.php';
+ZynkoDeploymentWriterGate::enter(dirname(__DIR__));
 
 header('Cache-Control: no-store');
 header('Content-Type: application/json; charset=utf-8');

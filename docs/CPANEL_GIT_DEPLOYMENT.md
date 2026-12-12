@@ -1,6 +1,6 @@
 # ZYNKO · Git Deployment correcto en cPanel
 
-Desde 2.31.171, **Deploy HEAD Commit** ejecuta el orquestador completo. La 2.31.172 corrige la invocación de cron y registra su resultado. Usa la [guía vigente de WEB01](WEB01-ZYNKO-2.31.171.md). Las instrucciones de Terminal de 2.31.169 y 2.31.170 quedan como referencia de recuperación excepcional.
+**Deploy HEAD Commit** ejecuta el orquestador. Desde v2.31.173 la tarea usa el contrato privado y el comprobante del rescate programado. La lectura del crontab solo forma parte del alta inicial desde Terminal. [Guía vigente de WEB01](WEB01-ZYNKO-2.31.171.md)
 
 ## Arquitectura
 

@@ -5,19 +5,20 @@ require_once __DIR__.'/cpanel-release.php';
 require_once __DIR__.'/../app/Support/Environment.php';
 require_once __DIR__.'/../app/Support/DeploymentHealth.php';
 require_once __DIR__.'/../app/Support/DeploymentMigrations.php';
-require_once __DIR__.'/../app/Support/WebSocketRuntime.php';
 require_once __DIR__.'/../app/Support/WebSocketProbe.php';
 require_once __DIR__.'/../app/Support/MaintenanceMode.php';
+require_once __DIR__.'/cpanel-writer-contract.php';
 
 class ZynkoCpanelDeployment
 {
-    private const TASKS=['service-monitor','campaign-dispatch','email-inbound-poll','nivo-knowledge-sync','nivo-rag-sync'];
-    private const KNOWN=['2.31.169'=>'4486a4a','2.31.170'=>'c00b719'];
+    private const KNOWN=['2.31.169'=>'4486a4a','2.31.170'=>'c00b719','2.31.171'=>'7fbb073','2.31.172'=>'eb98c2b'];
     private string $private;
     private string $base;
     private string $config;
     private string $configHash;
-    private array $logs=[];
+    private ZynkoCpanelWriterContract $contract;
+    private string $dumpBinary;
+    private string $tarBinary;
 
     public function __construct(private string $source,private string $live,private string $home,private array $env,private array $policy)
     {
@@ -29,16 +30,36 @@ class ZynkoCpanelDeployment
         if(!is_int($policy['drain_seconds']??null)||$policy['drain_seconds']<15||$policy['drain_seconds']>180||!is_bool($policy['allow_additive']??null))throw new DomainException('Falta la política privada de ventana y SQL.');
         if(!is_dir($this->private)&&!mkdir($this->private,0700))throw new DomainException('No se pudo crear el directorio privado de publicaciones.');
         if(PHP_OS_FAMILY!=='Windows'&&(fileperms($this->private)&0077))throw new DomainException('El registro privado requiere permisos 0700.');
+        $this->contract=new ZynkoCpanelWriterContract($this->private,$source,$live,(string)($env['DB_DATABASE']??''));
+    }
+
+    public function enroll(int $phpLimit): void
+    {
+        $lock=fopen(releaseTarget($this->live,'storage/deployment.orchestration.lock'),'c+e');
+        if(!$lock)throw new DomainException('No se pudo abrir el bloqueo de publicación.');
+        try{
+            if(!flock($lock,LOCK_EX|LOCK_NB)||$this->readState('pending')!==null||ZynkoMaintenanceMode::active($this->live)){
+                throw new DomainException('El contrato requiere una instalación abierta y sin publicación pendiente.');
+            }
+            $cron=$this->executable(['/bin/crontab','/usr/bin/crontab'],'crontab de Terminal');
+            [$code,$data,$diagnostic,$truncated]=$this->command([$cron,'-l'],10);
+            if($code!==0)throw new RuntimeException($this->commandFailure('alta del contrato desde Terminal',$code,$diagnostic));
+            if($truncated)throw new DomainException('No se recibió el listado completo en Terminal.');
+            $this->contract->enroll($data,$phpLimit,$this->policy['drain_seconds']);
+            echo "OK contrato registrado. Espera una ejecución del rescate programado antes de publicar.\n";
+        }finally{fclose($lock);}
     }
 
     public function execute(bool $onlyRecovery=false): void
     {
         $started=time();
-        $lock=fopen(releaseTarget($this->live,'storage/deployment.orchestration.lock'),'c+e');
-        if(!$lock||!flock($lock,LOCK_EX|LOCK_NB)){
-            if(is_resource($lock))fclose($lock);
-            if($onlyRecovery)return;
-            throw new DomainException('Ya hay una publicación en curso.');
+        if($onlyRecovery)$this->contract->heartbeat();
+        $lock=@fopen(releaseTarget($this->live,'storage/deployment.orchestration.lock'),'c+e');
+        if(!$lock)throw new DomainException('No se pudo abrir el bloqueo de publicación.');
+        if(!flock($lock,LOCK_EX|LOCK_NB,$busy)){
+            fclose($lock);
+            if($onlyRecovery&&$busy)return;
+            throw new DomainException($busy?'Ya hay una publicación en curso.':'No se pudo verificar el bloqueo de publicación.');
         }
         $writers=[];$job=null;$pending=null;$windowStarted=false;
         try{
@@ -66,7 +87,8 @@ class ZynkoCpanelDeployment
             $job=$this->private.'/'.gmdate('Ymd-His').'-'.substr($sha,0,12).'-'.bin2hex(random_bytes(3));
             if(!mkdir($job,0700))throw new RuntimeException('Directorio de ventana');
             $this->log($job,'identified',['from'=>$from,'to'=>$to,'commit'=>$sha,'previous'=>$origin]);
-            $locks=$this->cronLocks();
+            $this->contract->verify($this->policy['drain_seconds']);
+            $locks=ZynkoCpanelWriterContract::locks();
             if(ZynkoMaintenanceMode::active($this->live))throw new DomainException('La instalación ya está en mantenimiento.');
             $this->verifyHandlers($origin);
             $this->dependencies($job);
@@ -75,14 +97,14 @@ class ZynkoCpanelDeployment
             $db=$this->database();
             if(ZynkoDeploymentMigrations::setting($db,'crypto_credentials_v2')!=='1')throw new DomainException('El recifrado histórico requiere una ventana especial.');
             $steps=ZynkoDeploymentMigrations::plan($db,$this->source,$this->live,$from,$this->policy['allow_additive']);
-            // A missing tool must fail before freeze, even on a code-only release.
-            $this->required(['/usr/bin/mariadb-dump','--version'],'mariadb-dump');
-            $this->required(['/bin/tar','--version'],'tar');
+            $this->verifyNoLocalBridgeWriter();
+            $this->verifyBackupTools($job);
             [$socketCode]=$this->ws('status');
             $running=$socketCode===0;
             if(!$running&&($socketCode!==3||!is_file($this->live.'/storage/websocket.manual-stop')))throw new DomainException('El estado inicial de WebSocket requiere revisión.');
             $this->ready($from,$active['entry']??null,$running);
-            $restart=$running&&($steps||ZynkoWebSocketRuntime::fingerprint($this->source,$this->env)!==ZynkoWebSocketRuntime::fingerprint($this->live,$this->env));
+            // Drain the daemon even for code-only releases so it cannot retain old code or touch runtime files.
+            $restart=$running;
             $this->publish('prepare',$job,$sha);
             $plan=json_decode(releaseRead($job.'/release.json'),true,512,JSON_THROW_ON_ERROR);
             if($plan['commit']!==$sha)throw new DomainException('Staging cambió mientras se preparaba el candidato.');
@@ -92,17 +114,21 @@ class ZynkoCpanelDeployment
             $delta=count(array_filter($plan['entries'],static fn(array $entry):bool=>$entry['old']!==$entry['new']));
             $this->log($job,'prepared',['files'=>$delta,'migrations'=>array_column($steps,'id'),'restart_ws'=>$restart]);
             $writers=$this->lockWriters($locks);
-            if($this->cronLocks()!==$locks)throw new DomainException('Los cron de ZYNKO cambiaron durante la preparación.');
+            $this->contract->verify($this->policy['drain_seconds']);
             $pending=['sha'=>$sha,'job'=>basename($job),'from'=>$from,'to'=>$to,'entry'=>hash_file('sha256',$this->source.'/public/index.php'),
                 'previous_entry'=>$active['entry']??null,'previous_db_version'=>ZynkoDeploymentMigrations::setting($db,'app_version'),
                 'ws'=>$running,'restart'=>$restart,'locks'=>$locks,'phase'=>'freezing','started'=>$started];
             $this->saveState('pending',$pending);
             $windowStarted=true;
             $this->publish('freeze',$job,$sha);
-            [$status,$body]=$this->http('/');
-            if($status!==503||!str_contains($body,'Estamos mejorando tu experiencia'))throw new RuntimeException('mantenimiento HTTP');
+            foreach(ZynkoCpanelWriterContract::httpEntries() as $path){
+                [$status,$body]=$this->http($path);
+                if($status!==503||!str_contains($body,'Estamos mejorando tu experiencia'))throw new RuntimeException('mantenimiento HTTP en '.$path);
+            }
             $this->log($job,'maintenance_verified');
             if($restart)$this->wsRequired('stop');
+            [$socketCode]=$this->ws('status');
+            if($socketCode!==3)throw new RuntimeException('No se confirmó WebSocket detenido antes de publicar.');
             $this->waitForWriters($this->policy['drain_seconds']);
             if(hash_file('sha256',$this->config)!==$this->configHash)throw new RuntimeException('La configuración privada cambió durante la ventana.');
             $this->backup($job);
@@ -185,55 +211,21 @@ class ZynkoCpanelDeployment
         return trim(str_replace("\r\n","\n",$bytes));
     }
 
-    protected function cronLocks(): array
+    private function executable(array $paths,string $label): string
     {
-        $binary=$this->crontabBinary();
-        // Read as the effective account, without relying on shell startup or its PATH.
-        $environment=['HOME'=>$this->home,'PATH'=>'/bin:/usr/bin','LC_ALL'=>'C'];
-        [$code,$cron,$diagnostic,$truncated]=$this->command([$binary,'-l'],10,null,$environment,$this->home);
-        if($code!==0){
-            $account=function_exists('posix_getpwuid')&&function_exists('posix_geteuid')?posix_getpwuid(posix_geteuid()):false;
-            $shell=match(basename($account['shell']??'')){
-                'jailshell'=>'jailshell',
-                'noshell'=>'noshell',
-                ''=>'desconocido',
-                default=>'shell estándar',
-            };
-            throw new RuntimeException($this->commandFailure('lectura de cron '.$binary,$code,$diagnostic).'. Shell de la cuenta: '.$shell.'.');
-        }
-        if($truncated)throw new DomainException('No se pudo verificar el crontab completo. No se abrió la ventana.');
-        $locks=[];$guard=0;
-        foreach(preg_split('/\R/',$cron) as $line){
-            if(trim($line)===''||str_starts_with(ltrim($line),'#'))continue;
-            if(preg_match('~^\s*(?:\*\s+){5}/bin/bash\s+[\'"]?'.preg_quote($this->source.'/bin/cpanel-deploy.sh','~').'[\'"]?\s+--recover(?:\s|$)~',$line))++$guard;
-            if(!str_contains($line,$this->live))continue;
-            $task=null;
-            foreach(self::TASKS as $name)if(str_contains($line,$this->live.'/bin/'.$name.'.php')){$task=$name;break;}
-            if(!$task||isset($locks[$task])||!preg_match('~^\s*(?:[0-9*,/\-]+\s+){5}[\'"]?(?:/usr)?/bin/flock[\'"]?\s+-n\s+-o\s+[\'"]?'.preg_quote($this->live.'/storage/'.$task.'.lock','~').'[\'"]?\s+~',$line)){
-                throw new DomainException('Un cron de ZYNKO no usa su bloqueo exclusivo o está duplicado. Revisa solo los cron de esta instalación.');
-            }
-            $locks[$task]='storage/'.$task.'.lock';
-        }
-        if($guard!==1||!isset($locks['service-monitor']))throw new DomainException('Se requiere un monitor ZYNKO protegido y una tarea de rescate instalada una sola vez.');
-        return array_values($locks);
-    }
-
-    protected function crontabBinary(): string
-    {
-        foreach(['/bin/crontab','/usr/bin/crontab'] as $binary){
-            if(is_file($binary)&&is_executable($binary))return $binary;
-        }
-        throw new DomainException('crontab no está disponible para la cuenta de cPanel en /bin ni /usr/bin.');
+        foreach($paths as $binary)if(is_file($binary)&&is_executable($binary))return $binary;
+        throw new DomainException($label.' no está disponible para este proceso de cPanel.');
     }
 
     private function lockWriters(array $paths): array
     {
         $handles=[];$deadline=microtime(true)+12;
         foreach($paths as $path){
-            $handle=fopen(releaseTarget($this->live,$path),'c+e');
-            if(!$handle)throw new DomainException('No se pudo bloquear un cron de ZYNKO.');
-            while(!flock($handle,LOCK_EX|LOCK_NB)){
-                if(microtime(true)>=$deadline)throw new DomainException('Una tarea de ZYNKO sigue ejecutándose. Intenta publicar después de que termine.');
+            $handle=@fopen(releaseTarget($this->live,$path),'c+e');
+            if(!$handle)throw new DomainException('No se pudo abrir un bloqueo de escritores de ZYNKO.');
+            while(!flock($handle,LOCK_EX|LOCK_NB,$busy)){
+                if(!$busy)throw new DomainException('No se pudo verificar un bloqueo de escritores de ZYNKO.');
+                if(microtime(true)>=$deadline)throw new DomainException('Un escritor de ZYNKO sigue activo. Intenta publicar después de que termine.');
                 usleep(250000);
             }
             $handles[]=$handle;
@@ -277,7 +269,37 @@ class ZynkoCpanelDeployment
         return $versions($actual['packages'])===$versions($lock['packages']);
     }
 
-    protected function backup(string $job): void
+    protected function verifyBackupTools(string $job): void
+    {
+        $this->dumpBinary=$this->executable(['/usr/bin/mariadb-dump','/bin/mariadb-dump','/usr/bin/mysqldump','/bin/mysqldump'],'mariadb-dump');
+        $this->tarBinary=$this->executable(['/bin/tar','/usr/bin/tar'],'tar');
+        $this->dumpDatabase($job,$job.'/schema-check.sql',true);
+        $archive=$job.'/tar-check.tar';
+        try{
+            $this->required([$this->tarBinary,'-C',$this->live,'-cf',$archive,'--','.htaccess'],'prueba de tar',15);
+            $this->required([$this->tarBinary,'-tf',$archive],'lectura de tar',15);
+        }finally{releaseRemove($archive);}
+    }
+
+    private function verifyNoLocalBridgeWriter(): void
+    {
+        $sessions=$this->live.'/bridge/whatsapp-qr/sessions';
+        if(is_link($sessions)||(is_dir($sessions)&&(new FilesystemIterator($sessions))->valid())){
+            throw new DomainException('El bridge QR tiene almacenamiento local fuera de la exclusión. Requiere una ventana especial.');
+        }
+        $url=parse_url((string)($this->env['ZYNKO_QR_BRIDGE_URL']??''));
+        $host=strtolower((string)($url['host']??''));
+        if(in_array($host,['localhost','127.0.0.1','[::1]'],true)){
+            $port=(int)($url['port']??(($url['scheme']??'')==='https'?443:80));
+            $connection=@stream_socket_client('tcp://'.$host.':'.$port,$errno,$error,1);
+            if($connection){
+                fclose($connection);
+                throw new DomainException('El bridge QR local responde fuera de la exclusión. Requiere una ventana especial.');
+            }
+        }
+    }
+
+    private function dumpDatabase(string $job,string $sql,bool $schemaOnly): void
     {
         $options="[client]\n";
         foreach(['host'=>'DB_HOST','port'=>'DB_PORT','user'=>'DB_USERNAME','password'=>'DB_PASSWORD'] as $name=>$key){
@@ -287,19 +309,33 @@ class ZynkoCpanelDeployment
         }
         $client=$job.'/db-client.cnf';
         releaseWrite($client,$options);
-        $sql=$job.'/database-before.sql';
         try{
-            $this->required(['/usr/bin/mariadb-dump','--defaults-extra-file='.$client,'--single-transaction','--quick','--skip-lock-tables','--hex-blob','--routines','--events','--triggers','--databases',(string)$this->env['DB_DATABASE']],'respaldo de base',300,$sql);
-        }finally{releaseRemove($client);}
-        $stream=fopen($sql,'rb');
-        if(!$stream||filesize($sql)<1024)throw new RuntimeException('respaldo SQL incompleto');
-        fseek($stream,-min(8192,filesize($sql)),SEEK_END);
-        $tail=stream_get_contents($stream);fclose($stream);
-        if(!str_contains($tail,'-- Dump completed'))throw new RuntimeException('el respaldo SQL no terminó');
+            $options=['--single-transaction','--quick','--skip-lock-tables','--hex-blob','--routines','--events','--triggers'];
+            if($schemaOnly)$options[]='--no-data';
+            $this->required([$this->dumpBinary,'--defaults-extra-file='.$client,...$options,'--databases',(string)$this->env['DB_DATABASE']],
+                $schemaOnly?'prueba de respaldo de esquema':'respaldo de base',$schemaOnly?45:300,$sql);
+            $stream=fopen($sql,'rb');
+            if(!$stream)throw new RuntimeException('No se pudo abrir el respaldo SQL.');
+            try{
+                $size=fstat($stream)['size'];
+                if($size<1024||fseek($stream,-min(8192,$size),SEEK_END)!==0||!str_contains((string)stream_get_contents($stream),'-- Dump completed')){
+                    throw new RuntimeException('El respaldo SQL no terminó.');
+                }
+            }finally{fclose($stream);}
+        }finally{
+            releaseRemove($client);
+            if($schemaOnly)releaseRemove($sql);
+        }
+    }
+
+    protected function backup(string $job): void
+    {
+        $sql=$job.'/database-before.sql';
+        $this->dumpDatabase($job,$sql,false);
         $persist=array_values(array_filter(['storage','public/uploads','.user.ini','public/.user.ini','bridge/whatsapp-qr/sessions'],fn(string $path):bool=>file_exists($this->live.'/'.$path)));
         $archive=$job.'/persistent-before.tar';
-        $this->required(['/bin/tar','-C',$this->live,'-cf',$archive,'--',...$persist],'respaldo de archivos persistentes',300);
-        $this->required(['/bin/tar','-tf',$archive],'integridad del respaldo persistente',120);
+        $this->required([$this->tarBinary,'-C',$this->live,'-cf',$archive,'--',...$persist],'respaldo de archivos persistentes',300);
+        $this->required([$this->tarBinary,'-tf',$archive],'integridad del respaldo persistente',120);
         releaseWrite($job.'/env-before',releaseRead($this->config));
         releaseWrite($job.'/release-before.json',releaseRead($job.'/release.json'));
         $sums=[];
@@ -324,11 +360,13 @@ class ZynkoCpanelDeployment
         }
         $plan=json_decode(releaseRead($job.'/release.json'),true,512,JSON_THROW_ON_ERROR);
         if(!in_array($plan['phase'],['prepared','recovered'],true)){
-            if($state['restart']&&$plan['phase']!=='frozen'){
+            if(!in_array($plan['phase'],['frozen','restored'],true)){
                 [$code]=$this->ws('status');
                 if(in_array($code,[0,4,5],true)){
-                    try{$this->wsRequired('stop');}catch(RuntimeException){$this->log($job,'websocket_stop_unconfirmed');}
+                    $this->wsRequired('stop');
+                    [$code]=$this->ws('status');
                 }
+                if($code!==3)throw new RuntimeException('La recuperación espera un WebSocket detenido y verificable.');
             }
             if($plan['phase']!=='restored')$this->publish('rollback',$job,$state['sha']);
             $this->publish('verify',$job,$state['sha']);
@@ -341,7 +379,7 @@ class ZynkoCpanelDeployment
                 $q=$db->prepare("UPDATE system_settings SET setting_value=? WHERE setting_key='app_version' AND setting_value=?");
                 $q->execute([$state['previous_db_version'],$state['to']]);
             }
-            if($state['restart']){
+            if($state['ws']){
                 try{$this->wsRequired('start');}catch(RuntimeException $error){
                     // The site was originally running. Allow its existing monitor to recover it.
                     releaseRemove(releaseTarget($this->live,'storage/websocket.manual-stop'));
@@ -424,7 +462,7 @@ class ZynkoCpanelDeployment
         $this->required([PHP_BINARY,$this->source.'/bin/cpanel-release.php',$phase,$this->live,$job,$sha,(string)$drain],'publicador '.$phase,180+$drain);
     }
 
-    protected function ws(string $action): array { return $this->command(['/bin/bash',$this->live.'/bin/manage-websocket.sh',$action],35); }
+    protected function ws(string $action): array { return $this->command(['/bin/bash',$this->live.'/bin/manage-websocket.sh',$action,'--cpanel-deployment'],35); }
 
     private function wsRequired(string $action): void
     {
@@ -532,7 +570,7 @@ if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;
 
 try{
     $operation=$argv[1]??'--deploy';
-    if(!in_array($operation,['--deploy','--recover'],true))throw new DomainException('Operación de despliegue no válida.');
+    if(!in_array($operation,['--deploy','--recover','--enroll-writers'],true))throw new DomainException('Operación de despliegue no válida.');
     if(PHP_OS_FAMILY!=='Linux'||!function_exists('posix_geteuid')||posix_geteuid()===0)throw new DomainException('Ejecuta desde la cuenta cPanel de ZYNKO, sin root.');
     if(PHP_VERSION_ID<80513||PHP_VERSION_ID>=80600||realpath(PHP_BINARY)!==realpath('/opt/cpanel/ea-php85/root/usr/bin/php'))throw new DomainException('WEB01 requiere el PHP 8.5 autorizado de EasyApache.');
     $home=releasePath((string)getenv('HOME'));
@@ -545,7 +583,16 @@ try{
     $env=parse_ini_file($config,false,INI_SCANNER_RAW);
     if(!is_array($env)||rtrim((string)($env['APP_URL']??''),'/')!=='https://zynkocloud.app'||!preg_match('/^[A-Za-z0-9_]+$/D',$env['DB_DATABASE']??''))throw new DomainException('La configuración privada no corresponde a ZYNKO en WEB01.');
     $policy=json_decode(releaseRead($policyPath),true,512,JSON_THROW_ON_ERROR);
-    (new ZynkoCpanelDeployment($source,$live,$home,$env,$policy))->execute($operation==='--recover');
+    $deployment=new ZynkoCpanelDeployment($source,$live,$home,$env,$policy);
+    if($operation==='--enroll-writers'){
+        $limit=filter_var($argv[2]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>175]]);
+        if($limit===false||($argv[3]??null)!=='--confirm-exclusive-writers'){
+            throw new DomainException('Confirma el límite PHP-FPM y el inventario de escritores según la guía de WEB01.');
+        }
+        $deployment->enroll($limit);
+    }else{
+        $deployment->execute($operation==='--recover');
+    }
 }catch(Throwable $error){
     fwrite(STDERR,'ERROR '.(($error instanceof RuntimeException||$error instanceof DomainException)?$error->getMessage():'configuración o publicación no verificable').PHP_EOL);
     exit(1);

@@ -513,7 +513,7 @@ CREATE TABLE IF NOT EXISTS whatsapp_ai_calls (
 );
 
 CREATE TABLE system_settings (setting_key VARCHAR(80) PRIMARY KEY, setting_value TEXT NOT NULL, updated_by BIGINT UNSIGNED NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
-INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES('app_version','2.31.172');
+INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES('app_version','2.31.173');
 -- Los planes incluidos ya reflejan la configuración comercial vigente; evitar migraciones históricas que los reescriban.
 INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES ('commercial_catalog_2_31_144','1'),('commercial_whatsapp_2_31_145','1'),('commercial_catalog_2_31_146','1'),('commercial_catalog_2_31_152','1'),('commercial_plan_config_2_31_154','1');
 UPDATE subscription_plans SET distinct_external_types=1 WHERE code IN ('free','starter','pro','business');

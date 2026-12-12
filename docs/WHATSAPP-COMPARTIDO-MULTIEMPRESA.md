@@ -10,7 +10,7 @@ Antes de habilitar el modelo compartido se necesita evidencia de elegibilidad pa
 
 ## Alcance vigente
 
-La publicación controlada se ejecuta desde cPanel a partir de 2.31.171. La versión 2.31.172 corrige la lectura no interactiva de cron y registra el resultado de la tarea antes de la próxima ventana de validación en WEB01. La [guía de WEB01](WEB01-ZYNKO-2.31.171.md) conserva la activación independiente y las verificaciones previas a las pruebas de cada canal. WhatsApp compartido continúa suspendido.
+La versión 2.31.173 retira el acceso a crontab del worker de publicación y lo sustituye por un contrato de alta inicial, bloqueos y una confirmación reciente del rescate programado. La validación del worker y la cola en WEB01 antecede a las pruebas externas de canales. WhatsApp compartido continúa suspendido. [Guía de WEB01](WEB01-ZYNKO-2.31.171.md)
 
 La versión 2.31.170 mantiene suspendido WhatsApp compartido. El [complemento de WEB01](WEB01-ZYNKO-2.31.170.md) documenta la preparación de la próxima ventana sin cambiar el alcance comercial pendiente.
 

@@ -63,14 +63,43 @@ function releaseRead(string $path): string
 
 function releaseGit(string $root, string ...$args): string
 {
-    $process = proc_open(['git', '-C', $root, ...$args], [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']], $io);
-    if (!is_resource($process)) throw new RuntimeException('Git no disponible.');
-    fclose($io[0]);
-    $out = stream_get_contents($io[1]);
-    fclose($io[1]);
-    fclose($io[2]);
-    if (proc_close($process) !== 0) throw new RuntimeException('No se pudo verificar Git.');
-    return $out;
+    $git='git';
+    if(PHP_OS_FAMILY==='Linux'){
+        $git='';
+        foreach(['/usr/bin/git','/bin/git','/usr/local/cpanel/3rdparty/bin/git'] as $path){
+            if(is_file($path)&&is_executable($path)){$git=$path;break;}
+        }
+        if($git==='')throw new RuntimeException('Git no disponible para este proceso de cPanel.');
+    }
+    $out=tmpfile();
+    $errors=tmpfile();
+    try{
+        if(!$out||!$errors)throw new RuntimeException('No se pudo preparar la salida privada de Git.');
+        $process=@proc_open([$git,'-c','core.fsmonitor=false','-C',$root,...$args],[0=>['pipe','r'],1=>$out,2=>$errors],$io,$root,null,['bypass_shell'=>true]);
+        if(!is_resource($process))throw new RuntimeException('Git no disponible.');
+        fclose($io[0]);
+        $deadline=hrtime(true)+90_000_000_000;
+        do{
+            $status=proc_get_status($process);
+            if(!$status['running'])break;
+            if(hrtime(true)>=$deadline){
+                proc_terminate($process,9);
+                proc_close($process);
+                throw new RuntimeException('Git excedió el tiempo de verificación.');
+            }
+            usleep(50000);
+        }while(true);
+        $closed=proc_close($process);
+        $code=$status['exitcode']>=0?$status['exitcode']:$closed;
+        if($code!==0||$status['signaled'])throw new RuntimeException('No se pudo verificar Git (estado '.$code.').');
+        rewind($out);
+        $result=stream_get_contents($out);
+        if($result===false)throw new RuntimeException('No se pudo leer la salida de Git.');
+        return $result;
+    }finally{
+        if(is_resource($out))fclose($out);
+        if(is_resource($errors))fclose($errors);
+    }
 }
 
 function releaseHandler(string $candidate, string $original): string
@@ -224,14 +253,16 @@ try {
                 releaseWrite(releaseTarget($live,$path),$prefix.releaseRead(releaseTarget($job,'before/'.$path)).$errorDocument,$entries[$path]['mode']);
             }
             releaseWrite($maintenance,$state['commit']);
-            if($drain>0)sleep($drain);
-            foreach ($entries as $path=>$entry) {
-                if (isset($gates[$path])) continue;
-                $target=releaseTarget($live,$path);
-                if ($entry['old']===null) { releaseRemove($target); continue; }
-                $bytes=releaseRead(releaseTarget($job,'before/'.$path));
-                if (hash('sha256',$bytes)!==$entry['old']) throw new RuntimeException('Respaldo alterado: '.$path);
-                releaseWrite($target,$bytes,$entry['mode'],0755);
+            if($phase!=='frozen'){
+                if($drain>0)sleep($drain);
+                foreach ($entries as $path=>$entry) {
+                    if (isset($gates[$path])) continue;
+                    $target=releaseTarget($live,$path);
+                    if ($entry['old']===null) { releaseRemove($target); continue; }
+                    $bytes=releaseRead(releaseTarget($job,'before/'.$path));
+                    if (hash('sha256',$bytes)!==$entry['old']) throw new RuntimeException('Respaldo alterado: '.$path);
+                    releaseWrite($target,$bytes,$entry['mode'],0755);
+                }
             }
             $state['phase']='restored';
         } else {

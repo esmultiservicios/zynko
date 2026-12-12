@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/../app/Support/DeploymentWriterGate.php';
+ZynkoDeploymentWriterGate::enter(dirname(__DIR__));
 require_once __DIR__.'/../app/Support/ConversationAttachment.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);require_once $root.'/app/Support/Realtime.php';require_once $root.'/app/Support/Plan.php';require_once $root.'/app/Support/Cors.php';require_once $root.'/app/Services/NivoEngine.php';

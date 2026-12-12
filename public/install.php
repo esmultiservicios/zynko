@@ -1,5 +1,9 @@
 <?php
 
+require_once __DIR__.'/../app/Support/DeploymentWriterGate.php';
+if (!is_dir(__DIR__.'/../storage')) @mkdir(__DIR__.'/../storage',0775,true);
+ZynkoDeploymentWriterGate::enter(dirname(__DIR__));
+
 header("Content-Security-Policy: frame-ancestors 'self'");
 header('X-Frame-Options: SAMEORIGIN');
 
@@ -51,7 +55,6 @@ if (!$receipt) {
         http_response_code(409); exit;
     }
 }
-if (!is_dir($root.'/storage')) @mkdir($root.'/storage',0775,true);
 function h($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 function uuidv4(){ $d=random_bytes(16); $d[6]=chr((ord($d[6])&0x0f)|0x40); $d[8]=chr((ord($d[8])&0x3f)|0x80); return vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split(bin2hex($d),4)); }
 function writeEnv($path,$data){$out=''; foreach($data as $k=>$v){$v=str_replace(["\r","\n"],'',(string)$v); $out.=$k.'="'.addcslashes($v,"\\\"")."\"\n";} if (is_file($path)) return false; $f=@fopen($path,'x'); if(!$f)return false; @chmod($path,0600); $ok=fwrite($f,$out)===strlen($out); fclose($f); if(!$ok)@unlink($path); return $ok;}

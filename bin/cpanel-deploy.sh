@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export PATH=/usr/bin:/bin:/usr/local/cpanel/3rdparty/bin:/usr/local/bin
 operation="${1:---deploy}"
 if [[ "$operation" == --deploy ]]; then
     report_result() {
         local status=$?
         trap - EXIT
-        if (( status != 0 )); then
-            printf 'ZYNKO: publicación terminada con error (estado %s).\n' "$status" >&2
+        if (( status == 0 )); then
+            printf 'ZYNKO cPanel: resultado=%s duración=%ss\n' "$status" "$SECONDS"
+        else
+            printf 'ZYNKO cPanel: resultado=%s duración=%ss\n' "$status" "$SECONDS" >&2
         fi
         exit "$status"
     }
@@ -18,4 +21,4 @@ php="$(zynko_php_cli "$root")" || { echo 'ERROR No está disponible el PHP de ZY
 if [[ "$operation" == --recover ]]; then
     exec "$php" "$root/bin/cpanel-deploy.php" "$operation"
 fi
-"$php" "$root/bin/cpanel-deploy.php" "$operation"
+"$php" "$root/bin/cpanel-deploy.php" "$operation" "${@:2}"

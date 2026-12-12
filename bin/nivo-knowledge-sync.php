@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+require_once __DIR__.'/../app/Support/DeploymentWriterGate.php';
+ZynkoDeploymentWriterGate::enter(dirname(__DIR__),true);
 set_exception_handler(static function (Throwable $error): never {
     fwrite(STDERR, 'Error de tarea: '.get_class($error).PHP_EOL);
     exit(1);

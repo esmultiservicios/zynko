@@ -4,7 +4,7 @@
 
 En **cPanel → Git Version Control → ZYNKO – Staging → Manage → Pull or Deploy**, pulsa **Update from Remote** y después **Deploy HEAD Commit**. El primero actualiza `/home/esmultiservicios/repositories/zynko`. El segundo autoriza ejecutar `.cpanel.yml` y activar el commit comprobado en `/home/esmultiservicios/public_html/zynkocloud.app`. El remoto de desarrollo sigue siendo GitHub. Mantén el checkout de cPanel en modo pull y reserva los permisos de escritura en ese repositorio para su administración. Un push directo a un repositorio cPanel puede ejecutar su hook de publicación. [Guía oficial de publicación desde cPanel](https://docs.cpanel.net/knowledge-base/web-services/guide-to-git-set-up-deployment/).
 
-El orquestador confirma la revisión activa, la ascendencia del candidato y las diferencias del plan. Instala Composer cuando el lock cambió o falta el caché, ejecuta preflight, verifica el SQL y adquiere los mismos locks que usan los cron de ZYNKO. Activa el mantenimiento 503, drena las solicitudes anteriores, respalda, verifica y publica. Si el código o la configuración del daemon cambió, o hay SQL pendiente, reinicia WebSocket si estaba activo. Tras reabrir, comprueba PHP web, versión, lectura de base de datos y WSS. Los bloqueos se liberan al terminar. Una nueva ejecución del mismo commit verifica el sitio y termina sin volver a publicar.
+El orquestador confirma la revisión activa y el candidato. Comprueba Composer, Git, SQL, permisos de respaldo, tar, HTTPS y WSS desde el worker. Adquiere los bloqueos de los escritores, activa el mantenimiento HTTP 503 y lo verifica en cada punto de entrada de escritura. Detiene WebSocket y confirma que dejó de escuchar. Espera el límite comprobado de PHP-FPM antes de respaldar y publicar. Si WebSocket estaba activo, lo inicia y verifica su identidad; si estaba detenido deliberadamente, conserva ese estado. Tras reabrir, verifica PHP web, versión, lectura de base y WSS. Una nueva ejecución del mismo commit verifica el sitio sin volver a publicar.
 
 ## Configuración inicial de WEB01
 
@@ -16,25 +16,33 @@ git -C /home/esmultiservicios/repositories/zynko config --local --replace-all re
 
 Esta opción se aplica a la recepción de un push y deja intacto el acceso de lectura. [Referencia de `receive.hideRefs`](https://git-scm.com/docs/git-config#Documentation/git-config.txt-receivehideRefs).
 
-1. Conserva PHP 8.5.13, Composer en `/home/esmultiservicios/bin/composer`, el proxy WSS y la configuración externa existente. La cuenta cPanel ejecuta todo con su propio usuario y acceso exclusivo a ZYNKO. Verifica que `mariadb-dump`, `tar` y `crontab` estén disponibles para esa cuenta. El usuario de MariaDB necesita leer y respaldar los objetos de ZYNKO y, solo si se habilitan, ejecutar las adiciones compatibles en esa misma base. El preflight y el código verifican los objetos antes de activar una versión.
-2. Confirma con la configuración efectiva de PHP-FPM que las solicitudes de escritura que ya ingresaron tienen un límite duro. En `/home/esmultiservicios/credentials/zynko/deploy.json`, con permisos `0600`, registra una espera como mínimo igual a ese límite y si autorizas las clases SQL compatibles. Este ejemplo corresponde a un límite verificado de hasta 65 segundos:
+1. Conserva PHP 8.5.13, Composer en `/home/esmultiservicios/bin/composer`, el proxy WSS, jailshell y la configuración externa existente. Confirma que Apache sirve este DocumentRoot y aplica sus reglas también a las rutas directas y webhooks. El worker verifica que el usuario MariaDB pueda respaldar los objetos de ZYNKO y que tar pueda crear y leer el archivo de prueba en el directorio privado.
+2. Confirma el límite duro efectivo de PHP-FPM, incluso después de terminar la respuesta (`request_terminate_timeout_track_finished=yes`). Registra `drain_seconds` al menos cinco segundos por encima, en `/home/esmultiservicios/credentials/zynko/deploy.json`, con permisos `0600`. Para los 120 segundos ya comprobados en WEB01, conserva:
 
    ```json
-   {"drain_seconds": 65, "allow_additive": true}
+   {"drain_seconds": 130, "allow_additive": false}
    ```
 
-   El margen admitido es de 15 a 180 segundos. Si PHP-FPM no impone un límite dentro de ese margen o hay escritores externos sin exclusión mutua, corrige esa condición antes de activar la automatización. `allow_additive: false` permite las versiones de código y bloquea las que incluyan migraciones compatibles pendientes.
+   El margen admitido es de 15 a 180 segundos. `allow_additive: false` conserva el bloqueo de migraciones pendientes. El contrato presupone que no hay acceso de escritura externo por SQL, eventos de MariaDB, procesos sin lock, un bridge QR local activo ni VHosts alternos que eludan el mantenimiento. Compruébalo antes de confirmarlo. Si existe alguno, requiere una ventana especial con su propio procedimiento de exclusión.
 3. Conserva una sola entrada de Service Monitor con `flock -n -o` y `storage/service-monitor.lock`. Los cron adicionales de ZYNKO deben usar su lock de `storage` según `bin/install-zynko-tasks.sh`. Mantén esos scripts en las entradas existentes y no cambies el cron de IZZY o CAMI. En **Cron Jobs**, instala una vez el rescate automático cada minuto:
 
    ```cron
    * * * * * /bin/bash /home/esmultiservicios/repositories/zynko/bin/cpanel-deploy.sh --recover >> /home/esmultiservicios/credentials/zynko/deploy-recovery.log 2>&1
    ```
 
-   El rescate se retira inmediatamente cuando no hay trabajo o el orquestador sigue activo. Conserva el directorio de credenciales privado y verifica acceso de escritura y espacio para sus respaldos. Si una ventana falla, consulta su resultado antes de sincronizar otra revisión del orquestador.
+4. Después de **Update from Remote** a v2.31.173 y antes de **Deploy HEAD Commit**, ejecuta **una sola vez** desde Terminal de la cuenta de cPanel:
+
+   ```bash
+   /bin/bash /home/esmultiservicios/repositories/zynko/bin/cpanel-deploy.sh --enroll-writers 120 --confirm-exclusive-writers
+   ```
+
+   El alta lee los cron existentes y valida solo las tareas de ZYNKO. No los modifica. Guarda el contrato en `~/credentials/zynko/releases/writers.json`. Espera la siguiente ejecución programada del rescate. Su comprobante privado confirma que ve los mismos archivos de bloqueo que el worker. Si falta, venció o cambió un bloqueo, el despliegue se detiene antes del mantenimiento. Revalida el contrato si cambia el límite de PHP-FPM o el inventario de escritores; conserva los archivos de lock, aunque estén vacíos.
+
+**One-time setup (EN).** After pulling v2.31.173, verify the effective PHP-FPM hard limit and that it applies after the response finishes. Check that all external writers are excluded and that the existing monitor and recovery schedule match the ZYNKO installation. Run the command in step 4 from the account’s cPanel Terminal, using the verified limit, and wait for the next scheduled recovery check-in. Routine deployments never call crontab. Re-enroll only when the PHP-FPM limit or writer inventory changes.
 
 ## SQL y criterios de detención
 
-**2.31.170, 2.31.171 y 2.31.172 no requieren DDL desde 2.31.169.** La diferencia en `database/schema.sql` es el valor inicial de `app_version` para instalaciones nuevas. `database/upgrade-omnichannel.sql` es idéntico. El orquestador verifica la base activa y actualiza la versión registrada tras comprobar el sitio desplegado.
+**Desde 2.31.169 hasta 2.31.173 no se requiere DDL.** La diferencia en `database/schema.sql` es el valor inicial de `app_version` para instalaciones nuevas. `database/upgrade-omnichannel.sql` es idéntico. El orquestador verifica la base activa y actualiza la versión registrada tras comprobar el sitio desplegado.
 
 `database/deployment-migrations.json` fija el hash del incremental, la línea base de 2.31.169 y el hash del esquema que excluye la semilla de versión. Las futuras adiciones compatibles se declaran con identificador único y definición exacta. `ZynkoDeploymentMigrations::definition()` genera la sección idempotente que debe añadirse al SQL oficial, y la definición final debe quedar en `schema.sql`. Una migración aplicada queda registrada en `system_settings.deploy.migration.<id>` con su hash. El motor verifica también que la estructura coincida con esa definición.
 
@@ -46,9 +54,9 @@ Cada ventana guarda su SHA, versión anterior, versión nueva, etapas, duración
 
 Si falla la verificación, el orquestador congela y restaura los archivos administrados, preserva los datos posteriores y reabre la versión anterior. Las adiciones compatibles que alcanzaron a ejecutarse quedan registradas y se omiten en el reintento. Un corte del proceso deja una ventana pendiente para la tarea de rescate de Cron. Si los archivos se pudieron restaurar pero alguno de los servicios sigue indisponible, el sitio queda reabierto y se registra esa diferencia. Si el sistema de archivos o el respaldo no permite recuperar los archivos de forma segura, la tarea de rescate conserva el registro y reintenta. La importación de un respaldo SQL se reserva para una recuperación excepcional con conciliación de escrituras.
 
-### Diagnóstico de cPanel desde 2.31.172 / cPanel troubleshooting as of 2.31.172
+### Diagnóstico de cPanel / cPanel troubleshooting
 
-- **ES.** La publicación comprueba el crontab de la cuenta efectiva con `/bin/crontab -l`, sin shell interactivo y con un entorno mínimo. Usa `/usr/bin/crontab` solo si la primera ruta no está disponible. Un fallo de lectura detiene la publicación antes del mantenimiento. El registro privado indica la ruta, el estado, el tipo de shell configurado en la cuenta y una categoría de stderr sin copiar tareas ni credenciales.
-- **EN.** Deployment reads the effective account's crontab with `/bin/crontab -l`, without an interactive shell and with a minimal environment. It uses `/usr/bin/crontab` only if the first path is unavailable. A failed read stops deployment before maintenance. The private log records the path, exit status, configured account shell type, and a stderr category without copying scheduled jobs or credentials. [cPanel VirtFS reference](https://docs.cpanel.net/knowledge-base/accounts/virtfs-jailed-shell/#csf-or-lfd-alerts)
+- **ES.** WEB01 confirmó que el worker de cPanel con jailshell rechazaba la lectura de cron que sí funcionaba en Terminal. Desde v2.31.173, la publicación usa el contrato privado y el comprobante del rescate; la tarea escribe `ZYNKO cPanel: resultado=<código>` al terminar y devuelve ese mismo código.
+- **EN.** The WEB01 cPanel worker rejected a crontab read that worked in Terminal. As of v2.31.173, deployments use the private contract and scheduled recovery proof. The task emits `ZYNKO cPanel: resultado=<code>` at completion and exits with the same status.
 - **ES.** Si cPanel sigue mostrando el intento en curso después de que el lanzador haya terminado, consulta `VersionControlDeployment retrieve` mediante UAPI para identificar `log_path`, y correlaciona su hora con `~/.cpanel/logs/user_task_runner.log` y el `events.jsonl` privado. Revisa el estado del intento anterior antes de volver a pulsar Deploy. Los archivos internos de la cola pertenecen a cPanel.
-- **EN.** If cPanel still shows a deployment in progress after the launcher has exited, use UAPI `VersionControlDeployment retrieve` to find `log_path`. Match its timestamp against `~/.cpanel/logs/user_task_runner.log` and the private `events.jsonl`. Check the prior attempt before clicking Deploy again. cPanel owns its internal queue state. [cPanel deployment log reference](https://support.cpanel.net/hc/en-us/articles/360052409153-Git-Version-Control-Information-about-the-most-recent-deployment-is-unavailable)
+- **EN.** If cPanel still shows a deployment in progress after the launcher has exited, use UAPI `VersionControlDeployment retrieve` to find `log_path`. Match its timestamp against `~/.cpanel/logs/user_task_runner.log` and the private `events.jsonl`. Check the prior attempt before clicking Deploy again. cPanel owns its internal queue state. [Deployment log reference](https://support.cpanel.net/hc/en-us/articles/360052409153-Git-Version-Control-Information-about-the-most-recent-deployment-is-unavailable) · [Queue and deployment storage](https://docs.cpanel.net/knowledge-base/web-services/guide-to-git-advanced-configuration-and-troubleshooting/)
