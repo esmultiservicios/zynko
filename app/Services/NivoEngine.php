@@ -107,34 +107,8 @@ final class NivoEngine
     }
 
 
-    private static function ensureLearningQueue(PDO $pdo): void
-    {
-        try {
-            $pdo->exec("CREATE TABLE IF NOT EXISTS nivo_learning_queue (
-                id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-                tenant_id BIGINT UNSIGNED NOT NULL,
-                conversation_id BIGINT UNSIGNED NULL,
-                channel_type VARCHAR(40) NULL,
-                question VARCHAR(1200) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
-                normalized_question VARCHAR(1200) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
-                suggested_answer TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
-                source_hint VARCHAR(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
-                occurrences INT UNSIGNED NOT NULL DEFAULT 1,
-                status ENUM('pending','review','approved','rejected') NOT NULL DEFAULT 'pending',
-                first_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                reviewed_by BIGINT UNSIGNED NULL,
-                reviewed_at DATETIME NULL,
-                INDEX idx_nivo_learning_tenant_status(tenant_id,status,last_seen_at),
-                INDEX idx_nivo_learning_conversation(tenant_id,conversation_id)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        } catch (Throwable $ignore) {
-        }
-    }
-
     private static function captureLearningQuestion(PDO $pdo,int $tenantId,int $conversationId,string $channelType,string $question,?string $sourceHint=null): void
     {
-        self::ensureLearningQueue($pdo);
         $question=trim($question);
         if($question==='')return;
         $normalized=mb_substr(self::norm($question),0,1200);
@@ -185,20 +159,38 @@ final class NivoEngine
         return $message;
     }
 
+    /** Stream approved sources so large documents do not accumulate in the PDO result buffer. */
+    public static function approvedSourceRows(PDO $pdo,int $tenantId,int $maximum,?int $solutionId=null,?int $moduleId=null): Generator
+    {
+        $criteria=($solutionId===null?'':' AND solution_id=?').($moduleId===null?'':' AND module_id=?');
+        $params=[$tenantId];
+        if ($solutionId!==null) $params[]=$solutionId;
+        if ($moduleId!==null) $params[]=$moduleId;
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        if ($mysql) {
+            $attribute=defined('Pdo\\Mysql::ATTR_USE_BUFFERED_QUERY') ? constant('Pdo\\Mysql::ATTR_USE_BUFFERED_QUERY') : PDO::MYSQL_ATTR_USE_BUFFERED_QUERY;
+            $buffered=$pdo->getAttribute($attribute);
+            $pdo->setAttribute($attribute,false);
+        }
+        try {
+            $q=$pdo->prepare("SELECT id,name,source_type,source_ref,content,updated_at FROM knowledge_sources WHERE tenant_id=? AND status='ready' AND approval_status='approved' AND LENGTH(TRIM(content))>0".$criteria." ORDER BY updated_at DESC,id DESC LIMIT ".max(1,min(500,$maximum)));
+            $q->execute($params);
+            while ($row=$q->fetch(PDO::FETCH_ASSOC)) yield $row;
+        } finally {
+            if (isset($q)) $q->closeCursor();
+            if ($mysql) $pdo->setAttribute($attribute,$buffered);
+        }
+    }
+
     private static function rankedKnowledge(PDO $pdo,int $tenantId,string $query,array $words,int $limit=3,?int $solutionId=null,?array &$scan=null,?callable $eligible=null,string $contextTopic='',?int $moduleId=null): array
     {
         try {
-            $criteria=($solutionId===null?'':' AND solution_id=?').($moduleId===null?'':' AND module_id=?');
-            $q=$pdo->prepare("SELECT id,name,source_type,source_ref,content,updated_at FROM knowledge_sources WHERE tenant_id=? AND status='ready' AND approval_status='approved' AND LENGTH(TRIM(content))>0".$criteria." ORDER BY updated_at DESC,id DESC LIMIT 500");
-            $params=[$tenantId];
-            if($solutionId!==null)$params[]=$solutionId;
-            if($moduleId!==null)$params[]=$moduleId;
-            $q->execute($params);
-            $rows=$q->fetchAll(PDO::FETCH_ASSOC);
-            if($scan!==null)$scan['consulted']=count($rows);
+            $limit=max(1,min(5,$limit));
+            if ($scan!==null) $scan['consulted']=0;
             $topicWords=self::expandedWords($contextTopic);
             $ranked=[];
-            foreach($rows as $r){
+            foreach(self::approvedSourceRows($pdo,$tenantId,500,$solutionId,$moduleId) as $r){
+                if ($scan!==null) $scan['consulted']++;
                 if($eligible!==null&&!$eligible($r))continue;
                 $score=self::knowledgeScore($query,(string)($r['name']??''),(string)($r['content']??''),$words);
                 if($score<=0)continue;
@@ -206,18 +198,15 @@ final class NivoEngine
                 $r['_score']=$score;
                 // Rank by the inherited topic without treating the topic alone as evidence.
                 $r['_rank']=$score+($topicWords?min(7,self::knowledgeScore($contextTopic,(string)$r['name'],'',$topicWords)):0);
-                $ranked[]=$r;
-            }
-            usort($ranked,fn($a,$b)=>$b['_rank']<=>$a['_rank']);
-            $out=[];$seen=[];
-            foreach($ranked as $r){
+                if (count($ranked)===$limit && $r['_rank']<=end($ranked)['_rank']) continue;
                 $fingerprint=hash('sha256',self::norm(mb_substr((string)$r['content'],0,1200)));
-                if(isset($seen[$fingerprint]))continue;
-                $seen[$fingerprint]=true;
-                $out[]=$r;
-                if(count($out)>=max(1,min(5,$limit)))break;
+                if (isset($ranked[$fingerprint]) && $ranked[$fingerprint]['_rank'] >= $r['_rank']) continue;
+                unset($ranked[$fingerprint]);
+                $ranked[$fingerprint]=$r;
+                uasort($ranked,fn($a,$b)=>$b['_rank']<=>$a['_rank']);
+                if (count($ranked)>$limit) array_pop($ranked);
             }
-            return $out;
+            return array_values($ranked);
         } catch (PDOException $error) {
             if($scan!==null)$scan['error']='retrieval_error';
             // Una instalación heredada nunca debe dejar a NIVO mudo por una consulta de conocimiento.

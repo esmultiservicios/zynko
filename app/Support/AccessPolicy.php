@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/Cors.php';
 
 final class ZynkoApiPolicyException extends RuntimeException
 {
@@ -106,7 +107,11 @@ final class ZynkoAccessPolicy
 
     public static function requestOrigin(): string
     {
-        return self::normalizeOrigin((string)($_SERVER['HTTP_ORIGIN']??''));
+        $origin=ZynkoCors::requestOrigin();
+        if ($origin==='' && array_key_exists('HTTP_ORIGIN',$_SERVER)) {
+            throw new ZynkoApiPolicyException('Origen web inválido.','ORIGIN_NOT_ALLOWED');
+        }
+        return $origin;
     }
 
     public static function requestIp(): string
@@ -153,53 +158,8 @@ final class ZynkoAccessPolicy
         return (ord($ipBin[$bytes])&$mask)===(ord($subnetBin[$bytes])&$mask);
     }
 
-    public static function ensureTables(PDO $pdo): void
-    {
-        static $checked=[];
-        $connectionId=spl_object_id($pdo);
-        if(isset($checked[$connectionId]))return;
-        // Preserve existing keys and make the new per-channel policy opt-in.
-        foreach(['channel_id'=>'channel_id BIGINT UNSIGNED NULL','delivery_mode'=>"delivery_mode VARCHAR(20) NOT NULL DEFAULT 'inbox'"] as $column=>$ddl){
-            $q=$pdo->query("SHOW COLUMNS FROM api_keys LIKE ".$pdo->quote($column));
-            if(!$q->fetch())$pdo->exec("ALTER TABLE api_keys ADD ".$ddl);
-        }
-        $q=$pdo->query("SHOW COLUMNS FROM conversations LIKE 'api_only'");
-        if(!$q->fetch())$pdo->exec("ALTER TABLE conversations ADD api_only TINYINT(1) NOT NULL DEFAULT 0, ADD INDEX idx_conv_api_visibility(tenant_id,api_only)");
-        elseif(!$pdo->query("SHOW INDEX FROM conversations WHERE Key_name='idx_conv_api_visibility'")->fetch())$pdo->exec('CREATE INDEX idx_conv_api_visibility ON conversations(tenant_id,api_only)');
-        $pdo->exec("CREATE TABLE IF NOT EXISTS api_message_history(
-            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
-            api_key_id BIGINT UNSIGNED NOT NULL, channel_id BIGINT UNSIGNED NOT NULL,
-            message_id BIGINT UNSIGNED NOT NULL, destination VARCHAR(80) NOT NULL,
-            delivery_mode VARCHAR(20) NOT NULL DEFAULT 'independent',
-            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE KEY uq_api_history_message(message_id),
-            INDEX idx_api_history_tenant(tenant_id,created_at),
-            INDEX idx_api_history_key(tenant_id,api_key_id)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        $pdo->exec("CREATE TABLE IF NOT EXISTS api_client_policies(
-            api_key_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
-            tenant_id BIGINT UNSIGNED NOT NULL,
-            allowed_origins_json JSON NULL,
-            allowed_ips_json JSON NULL,
-            rate_limit_per_minute INT UNSIGNED NOT NULL DEFAULT 120,
-            require_https TINYINT(1) NOT NULL DEFAULT 1,
-            active TINYINT(1) NOT NULL DEFAULT 1,
-            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            INDEX idx_api_policy_tenant(tenant_id,active)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        $pdo->exec("CREATE TABLE IF NOT EXISTS api_rate_limits(
-            api_key_id BIGINT UNSIGNED NOT NULL,
-            bucket_minute CHAR(12) NOT NULL,
-            request_count INT UNSIGNED NOT NULL DEFAULT 0,
-            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            PRIMARY KEY(api_key_id,bucket_minute)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-        $checked[$connectionId]=true;
-    }
-
     public static function policyForKey(PDO $pdo,int $keyId,int $tenantId): array
     {
-        self::ensureTables($pdo);
         $q=$pdo->prepare('SELECT * FROM api_client_policies WHERE api_key_id=? AND tenant_id=? LIMIT 1');$q->execute([$keyId,$tenantId]);$row=$q->fetch()?:[];
         return [
             'active'=>!array_key_exists('active',$row)||(int)$row['active']===1,
@@ -216,7 +176,12 @@ final class ZynkoAccessPolicy
         if(!$policy['active'])throw new ZynkoApiPolicyException('La política de acceso de esta clave API está desactivada.','API_KEY_POLICY_DISABLED');
         $origin=self::requestOrigin();
         if($origin!==''&&!self::originAllowed($origin,$policy['allowed_origins']))throw new ZynkoApiPolicyException('El origen web no está autorizado para esta clave API.','ORIGIN_NOT_ALLOWED',['received_origin'=>$origin]);
-        if($origin!==''&&$policy['require_https']&&!str_starts_with($origin,'https://')&&!str_starts_with($origin,'http://localhost')&&!str_contains($origin,'.test'))throw new ZynkoApiPolicyException('Esta clave API exige HTTPS para solicitudes desde navegador.','HTTPS_REQUIRED');
+        if ($origin!=='' && $policy['require_https'] && parse_url($origin,PHP_URL_SCHEME)!=='https') {
+            $host=(string)parse_url($origin,PHP_URL_HOST);
+            if ($host!=='localhost' && !str_ends_with($host,'.test')) {
+                throw new ZynkoApiPolicyException('Esta clave API exige HTTPS para solicitudes desde navegador.','HTTPS_REQUIRED');
+            }
+        }
         $ip=self::requestIp();
         if(!self::ipAllowed($ip,$policy['allowed_ips'])){
             // Only reached after successful Bearer validation. Never trust client-supplied

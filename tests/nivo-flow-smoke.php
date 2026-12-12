@@ -151,7 +151,11 @@ foreach(['es','en'] as $language){
         $run=static fn(?array $previous,string $input)=>NivoFlowGraph::turn($graph,$previous['node']??null,$previous['variables']??[],
             array_replace($context,['message'=>$input,'simulation'=>true]),$answer,$integration);
         $turn=$run(null,'Hello');
-        if(in_array($key,['general','es-services'],true))$turn=$run($turn,'products');
+        if($key==='general'){
+            checkFlow(!empty($turn['outputs'][0]['selection_required'])&&$run($turn,'products')['node']==='main',"$language menú principal exige una opción");
+            $turn=$run($turn,'1');
+        }
+        if($key==='es-services')$turn=$run($turn,'products');
         $turn=$run($turn,$key==='es-services'?'Quiero información de IZZY':'approved-question');
         checkFlow($turn['state']==='waiting'&&$turn['outputs'][0]['text']===($key==='es-services'?'Fuente IZZY aprobada':'Fuente aprobada'),"$language $key consulta y continúa");
         $turn=$run($turn,$key==='es-services'?'pricing':'approved-question');
@@ -172,3 +176,26 @@ $menuContext=array_replace($context,['message'=>$asked,'simulation'=>true]);
 $scopedQuestion=NivoFlowGraph::turn($direct,'products',[],$menuContext,$evidence,$integration);
 checkFlow($scopedQuestion['knowledge'][0]['query']===$asked&&$scopedQuestion['variables']['product']==='izzy',
     'el menú conserva la frase del visitante al identificar un producto');
+
+foreach(['required','free','equivalent'] as $mode){
+    $menuGraph=NivoFlowGraph::validate(['nodes'=>[
+        ['type'=>'start','id'=>'start','next'=>'main'],
+        ['type'=>'menu','id'=>'main','text'=>'Seleccione','variable'=>'intent','menuMode'=>$mode,'fallback'=>'free',
+            'options'=>[['label'=>'Soporte técnico','value'=>'support','next'=>'support'],['label'=>'Ventas','value'=>'sales','next'=>'sales']]],
+        ['type'=>'end','id'=>'support','text'=>'Ruta de soporte'],
+        ['type'=>'end','id'=>'sales','text'=>'Ruta de ventas'],
+        ['type'=>'end','id'=>'free','text'=>'Pregunta libre'],
+    ]],true);
+    $turn=static fn(string $message)=>NivoFlowGraph::turn($menuGraph,'main',[],
+        array_replace($context,['message'=>$message,'simulation'=>true]),$knowledge,$integration);
+    checkFlow($turn('1')['outputs'][0]['text']==='Ruta de soporte',"$mode acepta el índice de la opción");
+    checkFlow(($turn('¿Cómo hago una consulta?')['outputs'][0]['text']==='Pregunta libre')===($mode==='free'),
+        "$mode deriva una pregunta solo si admite texto libre");
+    checkFlow(($turn('soporte tecnico')['outputs'][0]['text']==='Ruta de soporte')===($mode==='equivalent'),
+        "$mode acepta una etiqueta equivalente sin acentos solo cuando se configuró");
+    if($mode==='free'){
+        checkFlow($turn('Muchas gracias')['state']==='waiting','un agradecimiento conserva el menú');
+        $farewell=$turn('Gracias, hasta luego');
+        checkFlow($farewell['state']==='completed'&&!empty($farewell['end_requested']),'una despedida explícita solicita finalizar');
+    }
+}

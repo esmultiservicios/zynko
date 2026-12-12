@@ -56,7 +56,7 @@ final class RegistrationService{
     }
 
     public function request(array $data,string $ip,string $ua,int $platformTid): array{
-        $this->ensureSchema();zynkoEnsurePlanSchema($this->pdo);
+
         if(trim((string)($data['website']??''))!=='')throw new RuntimeException('No se pudo procesar el registro.');
         $company=mb_substr(trim((string)($data['company_name']??'')),0,160);
         $business=mb_substr(trim((string)($data['business_id']??'')),0,80);
@@ -98,7 +98,7 @@ final class RegistrationService{
     }
 
     public function resend(int $requestId,string $ip,int $platformTid): array{
-        $this->ensureSchema();$q=$this->pdo->prepare("SELECT * FROM registration_requests WHERE id=? AND status='pending' LIMIT 1");$q->execute([$requestId]);$r=$q->fetch();if(!$r)throw new RuntimeException('El registro ya no está disponible.');
+        $q=$this->pdo->prepare("SELECT * FROM registration_requests WHERE id=? AND status='pending' LIMIT 1");$q->execute([$requestId]);$r=$q->fetch();if(!$r)throw new RuntimeException('El registro ya no está disponible.');
         if(strtotime((string)$r['last_sent_at'])>time()-60)throw new RuntimeException('Espera 60 segundos antes de solicitar otro código.');
         $within=strtotime((string)$r['window_started_at'])>time()-3600;$count=$within?(int)$r['send_count']:0;if($count>=5)throw new RuntimeException('Alcanzaste el máximo de códigos por hora. Intenta más tarde.');
         $code=$this->code();$hash=password_hash($code,PASSWORD_DEFAULT);$this->pdo->prepare("UPDATE registration_requests SET verification_code_hash=?,code_expires_at=DATE_ADD(NOW(),INTERVAL 10 MINUTE),attempts=0,send_count=?,window_started_at=?,last_sent_at=NOW(),ip_address=? WHERE id=?")->execute([$hash,$count+1,$within?$r['window_started_at']:date('Y-m-d H:i:s'),$ip,$requestId]);
@@ -107,7 +107,7 @@ final class RegistrationService{
     }
 
     public function verify(int $requestId,string $code,int $platformTid): array{
-        $this->ensureSchema();zynkoEnsurePlanSchema($this->pdo);
+
         if(!preg_match('/^\d{6}$/',$code))throw new RuntimeException('Ingresa el código de 6 dígitos.');
         $q=$this->pdo->prepare("SELECT * FROM registration_requests WHERE id=? AND status='pending' LIMIT 1");$q->execute([$requestId]);$r=$q->fetch();if(!$r)throw new RuntimeException('El registro ya no está disponible.');
         if((int)$r['attempts']>=5){$this->pdo->prepare("UPDATE registration_requests SET status='blocked' WHERE id=?")->execute([$requestId]);throw new RuntimeException('Se agotaron los intentos de verificación. Solicita un nuevo registro.');}

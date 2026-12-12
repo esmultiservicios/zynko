@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/ZynkoSecrets.php';
+require_once __DIR__.'/Plan.php';
 require_once __DIR__.'/../Services/AccountSecurity.php';
 
 final class ZynkoRealtimeTicket
@@ -42,13 +43,19 @@ final class ZynkoRealtimeTicket
                 AND i.id=? AND v.token_expires_at>UTC_TIMESTAMP() AND w.enabled=1 AND t.status NOT IN ('closed','suspended')");
             $q->execute([$claims['visitor_id'],$claims['tenant_id'],$claims['widget_id'],$claims['generation'],$claims['installation_id']]);
         }elseif(($claims['aud']??'')==='inbox'){
-            $q=$db->prepare("SELECT 1 FROM user_sessions s JOIN users u ON u.id=s.user_id
+            $q=$db->prepare("SELECT m.role_code FROM user_sessions s JOIN users u ON u.id=s.user_id
                 JOIN tenant_users m ON m.user_id=s.user_id JOIN tenants t ON t.id=m.tenant_id
                 WHERE s.id=? AND s.user_id=? AND m.tenant_id=? AND s.revoked_at IS NULL AND s.expires_at>NOW()
                 AND COALESCE(s.last_active_epoch,UNIX_TIMESTAMP(s.created_at))>=?
                 AND u.status='active' AND t.status NOT IN ('closed','suspended')");
             $q->execute([$claims['session_id'],$claims['user_id'],$claims['tenant_id'],time()-AccountSecurity::SESSION_IDLE_SECONDS]);
         }else return false;
-        return (bool)$q->fetchColumn();
+        $membership=$q->fetchColumn();
+        if (!$membership) return false;
+        $tenant=(int)$claims['tenant_id'];
+        $plan=zynkoPlanContext($db,$tenant,false);
+        if ($claims['aud']==='webchat') return zynkoPlanAllowsChannel($plan,'webchat');
+        return zynkoPlanAllowsModule($plan,'inbox')
+            || (in_array($membership,['owner','admin'],true) && $tenant===zynkoPlatformTenantId($db));
     }
 }

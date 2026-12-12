@@ -5,6 +5,30 @@ final class ZynkoTransport
 {
     public const TLS_CLIENT = STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT | STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT;
 
+    /** Each configured reverse proxy must append its transport peer or overwrite the chain. */
+    public static function visitorAddress(array $server, array $environment): string
+    {
+        $peer = (string)($server['REMOTE_ADDR'] ?? '');
+        if (!filter_var($peer, FILTER_VALIDATE_IP)) return '';
+        $peer = inet_ntop(inet_pton($peer));
+        $trusted = [];
+        foreach (preg_split('/[\s,]+/', (string)($environment['ZYNKO_VISITOR_PROXY_IPS'] ?? ''), -1, PREG_SPLIT_NO_EMPTY) as $ip) {
+            if (filter_var($ip, FILTER_VALIDATE_IP)) $trusted[inet_ntop(inet_pton($ip))] = true;
+        }
+        if (!isset($trusted[$peer])) return $peer;
+        $chain = (string)($server['HTTP_X_FORWARDED_FOR'] ?? '');
+        if (strlen($chain) > 1024) return $peer;
+        $hops = explode(',', $chain);
+        if (count($hops) > 16) return $peer;
+        foreach (array_reverse($hops) as $hop) {
+            $hop = trim($hop);
+            if (!filter_var($hop, FILTER_VALIDATE_IP)) return $peer;
+            $address = inet_ntop(inet_pton($hop));
+            if (!isset($trusted[$address])) return $address;
+        }
+        return $peer;
+    }
+
     public static function isHttps(array $server, array $environment): bool
     {
         if (in_array(strtolower((string)($server['HTTPS'] ?? '')), ['on','1'], true)) return true;

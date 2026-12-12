@@ -425,6 +425,7 @@
     state.lastCount = 0;
     state.initialGreetingShown = false;
     state.initialMessages = [];
+    state.syncFlowMenu?.(null);
     state.messageCache = [];
     state.historyMode = 'end';
     const messages = state.shadow?.querySelector('.msgs');
@@ -455,7 +456,6 @@
     const host = document.createElement('div');
 
     host.id = 'zynko-nivo-host';
-    host.style.cssText = 'all:initial!important;position:static!important;display:block!important;width:0!important;height:0!important;margin:0!important;padding:0!important;border:0!important;font-size:16px!important;line-height:normal!important;color-scheme:light!important';
     document.body.appendChild(host);
     sessionLife?.signal.addEventListener('abort', () => host.remove(), {once:true});
     if (sessionMount) {
@@ -500,12 +500,13 @@
           .send-error:empty{display:none}
           .composer-hint{grid-column:1/-1;margin:0;color:#52647a;font-size:11px;line-height:1.3}
         ` : ''}
-        :host{all:initial!important;contain:style layout!important;color-scheme:light!important}
+        :host{all:initial;position:fixed!important;inset:0!important;display:block;width:100vw!important;height:100dvh!important;contain:style layout!important;pointer-events:none!important;z-index:2147483000!important;color-scheme:light!important}
         *,*:before,*:after{box-sizing:border-box!important;font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif!important;text-transform:none!important;letter-spacing:normal!important}
         button,input{font:inherit!important;appearance:none!important;-webkit-appearance:none!important}
         button{margin:0!important;text-decoration:none!important}
         input{margin:0!important;background-image:none!important}
-        .wrap{font-size:16px!important;line-height:1.35!important;color:#172033!important;text-align:left!important;direction:ltr!important;position:fixed;z-index:2147483000;${vertical}:${widget.offset_y || 24}px;${horizontal}:${widget.offset_x || 24}px}
+        .wrap{font-size:16px!important;line-height:1.35!important;color:#172033!important;text-align:left!important;direction:ltr!important;position:fixed;pointer-events:none;z-index:2147483000;${vertical}:${widget.offset_y || 24}px;${horizontal}:${widget.offset_x || 24}px}
+        .wrap .box,.wrap .launch,.wrap .launch-label{pointer-events:auto}
         .launcher-wrap{display:flex;align-items:center;gap:10px;justify-content:${horizontal === 'right' ? 'flex-end' : 'flex-start'}}
         .launch-label{border:1px solid #c9e8e1;background:#eef9f6;color:#17384e;padding:10px 13px;border-radius:13px;box-shadow:0 8px 24px #0f172a20;font-size:13px;font-weight:650;cursor:pointer;width:220px;max-width:min(220px,calc(100vw - 100px));white-space:normal;overflow:visible;text-overflow:clip;line-height:1.25;text-align:center;overflow-wrap:anywhere;transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease,background .2s ease}
         .launch-label strong{font-weight:900;color:#0b2d44}
@@ -578,6 +579,12 @@
         .send:hover{transform:translateY(-1px);box-shadow:0 10px 22px #0f766e30;filter:brightness(.97)}
         .send:active{transform:translateY(0)}
         .send:disabled{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none}
+        .flow-choices[hidden]{display:none}
+        .flow-choices{display:grid;gap:6px;margin:0 12px 8px;max-height:30vh;overflow:auto}
+        .flow-choices button{display:flex;align-items:center;gap:8px;text-align:left;border:0;border-radius:8px;padding:8px 12px;background:#0b6f68;color:#fff;font:inherit;cursor:pointer}
+        .flow-choices button::before{content:'›';font-size:16px;line-height:1}
+        .flow-choices button:hover,.flow-choices button:focus-visible{background:#0d4851;color:#fff}
+        .flow-choices button:focus-visible{outline:2px solid #008f86;outline-offset:-2px}
         .msgs-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:#f8fafc}
         .msgs-wrap .msgs{flex:1;min-height:0;overflow-y:auto}
         .history-nav{position:relative;z-index:2;flex:0 0 auto;display:flex;align-items:center;justify-content:flex-end;gap:7px;padding:8px 10px;background:linear-gradient(180deg,#ffffff,#f8fcfb);border-bottom:1px solid #dfeae7;box-shadow:0 5px 16px #0f172a0a}
@@ -608,7 +615,18 @@
         .finish-confirm[hidden]{display:none!important}.finish-confirm-actions{display:flex;justify-content:flex-end;gap:7px}.finish-confirm button{border:0;border-radius:9px;padding:7px 9px;font-size:10px;font-weight:800;cursor:pointer}.finish-confirm .cancel-finish{background:#edf2f7;color:#334155}.finish-confirm .confirm-finish{background:#b94a3c;color:#fff}
         .survey-card{margin:9px 12px;padding:12px;border:1px solid #cfe7e1;border-radius:14px;background:#f7fcfa;display:grid;gap:10px}.survey-card[hidden]{display:none!important}.survey-card>b{font-size:12px;color:#173a35}.survey-card>small{font-size:10px;color:#64748b;line-height:1.35}.survey-question{display:grid;gap:6px;padding-top:3px}.survey-question b{font-size:10px;color:#334155}.survey-choice{display:flex;gap:7px;flex-wrap:wrap}.survey-choice button{border:1px solid #d7e6e2;background:#fff;color:#334155;border-radius:999px;padding:7px 10px;font-size:10px;font-weight:800;cursor:pointer}.survey-choice button.active{background:#e5f8f2;border-color:#92d8c8;color:#08705c}
         .survey-stars{display:flex;gap:6px}.survey-stars button{width:34px;height:34px;border:1px solid #d7e6e2;border-radius:10px;background:#fff;cursor:pointer;font-size:18px}.survey-stars button.active{background:#fff4c7;border-color:#e5b72f;transform:translateY(-1px)}
-        .survey-comment{width:100%;min-height:58px;resize:vertical;border:1px solid #d5dee5;border-radius:10px;padding:9px 10px;font-size:11px;color:#172033;outline:none}.survey-actions{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap}.survey-actions button{border:0;border-radius:9px;padding:7px 9px;font-size:10px;font-weight:800;cursor:pointer}.survey-submit{background:${widget.accent_color};color:#fff}.survey-skip{background:#edf2f7;color:#334155}
+        .survey-choice button,.survey-stars button{background:#183a52;color:#fff}
+        .survey-choice button:hover,.survey-stars button:hover{background:#102a3b;color:#fff}
+        .survey-choice button.active,.survey-stars button.active{background:#08756a;color:#fff}
+        .box .history-nav button,.box .profile-edit,.box .attach,.box .finish-chat{background:#183a52;border-color:#183a52;color:#fff}
+        .box .history-nav button:hover,.box .profile-edit:hover,.box .attach:hover,.box .finish-chat:hover{background:#102a3b;border-color:#102a3b;color:#fff}
+        .box .finish-chat .finish-copy small,.box .finish-chat .finish-arrow{color:#d8e8f3}
+        .box .finish-chat .finish-icon{background:transparent;color:#a5dedc}
+        .box .attach:disabled{opacity:.55;cursor:not-allowed}
+        .survey-comment{width:100%;min-height:58px;resize:vertical;border:1px solid #d5dee5;border-radius:10px;padding:9px 10px;font-size:11px;color:#172033;outline:none}.survey-actions{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap}.survey-actions button{border:0;border-radius:9px;padding:7px 9px;font-size:10px;font-weight:800;cursor:pointer}.survey-submit{background:${widget.accent_color};color:#fff}.survey-skip{background:#183a52;color:#fff}
+        .survey-choice button,.survey-stars button{background:#183a52;color:#fff}
+        .survey-choice button:hover,.survey-stars button:hover,.survey-skip:hover{background:#102a3b;color:#fff}
+        .survey-choice button.active,.survey-stars button.active{background:#08756a;color:#fff}
         .composer.is-closed{display:none!important}
         .brand{display:flex;align-items:center;justify-content:center;gap:6px;text-align:center;font-size:10px;color:#94a3b8;padding:0 9px 9px}
         .brand b{color:#64748b}
@@ -866,6 +884,7 @@
       const actions = shadow.querySelector('.session-actions:not(.new-chat-wrap)');
       const newWrap = shadow.querySelector('.new-chat-wrap');
       const surveyCard = shadow.querySelector('.survey-card');
+      if(state.conversationClosed)state.syncFlowMenu?.(null);
       const handoffBanner = shadow.querySelector('.handoff-banner');
       if (composer) composer.classList.toggle('is-closed', state.conversationClosed);
       if (actions) actions.hidden = state.conversationClosed;
@@ -1006,20 +1025,50 @@
 
     syncConversationStateUi(data.survey || null);
 
-    shadow.querySelector('.composer').onsubmit = async event => {
-      event.preventDefault();
+    const flowChoices=document.createElement('div');
+    flowChoices.className='flow-choices';
+    flowChoices.hidden=true;
+    composer.before(flowChoices);
+    let flowMenu=null;
+    const setFlowMenu=(menu,focus=false)=>{
+      const wasRequired=Boolean(flowMenu?.selection_required);
+      const next=state.conversationClosed?null:menu;
+      if(JSON.stringify(flowMenu)===JSON.stringify(next)&&!focus)return;
+      flowMenu=next;
+      flowChoices.replaceChildren();
+      for(const option of flowMenu?.options||[]){
+        const button=document.createElement('button');
+        button.type='button';
+        button.textContent=option.label;
+        button.addEventListener('click',()=>submitMessage(null,option));
+        flowChoices.append(button);
+      }
+      flowChoices.hidden=!flowChoices.childElementCount;
+      const required=Boolean(flowMenu?.selection_required);
+      const input=shadow.querySelector('.text');
+      input.disabled=required;
+      const attach=shadow.querySelector('.attach');
+      if(attach)attach.disabled=required;
+      if(required)input.placeholder='Selecciona una opción';
+      else if(wasRequired)input.placeholder='Escribe un mensaje…';
+      shadow.querySelector('.send').disabled=required||state.sending;
+      if(focus&&!required&&!state.conversationClosed)input.focus({preventScroll:true});
+    };
+    state.syncFlowMenu=setFlowMenu;
+    const submitMessage=async (event,option=null) => {
+      event?.preventDefault();
 
       if (state.conversationClosed) {
         setPresence('Inicia un nuevo chat para continuar', true);
         return;
       }
 
-      if (state.sending && (privateEndpoint || experience.prevent_double_submit)) {
+      if (state.sending || (flowMenu?.selection_required&&!option)) {
         return;
       }
 
       const input = shadow.querySelector('.text');
-      const body = input.value.trim();
+      const body = option?.value || input.value.trim();
       if (!body && !state.attachments.length) {
         return;
       }
@@ -1062,7 +1111,7 @@
       }
 
       state.historyMode = 'end';
-      const optimisticMessage = add(shadow, body || (state.attachments.length ? 'Adjunto enviado' : ''), 'out', state.profile.name || 'Tú');
+      const optimisticMessage = add(shadow, option?.label || body || (state.attachments.length ? 'Adjunto enviado' : ''), 'out', state.profile.name || 'Tú');
       optimisticMessage?.classList.add('pending-send');
       input.value = '';
       if(experience.draft_persistence!==false){try{localStorage.removeItem(`${storagePrefix}.draft`)}catch(_){}}
@@ -1071,7 +1120,7 @@
       const typing = experience.typing_indicator === false ? null : addTyping(shadow);
 
       try {
-        const filesToSend=[...state.attachments];
+        const filesToSend=option?[]:[...state.attachments];
         const previous=state.pendingSend;
         const retry=previous?.body===body&&previous.files.length===filesToSend.length&&previous.files.every((file,index)=>file===filesToSend[index]);
         const messageId=retry?previous.id:Array.from(crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
@@ -1118,6 +1167,12 @@
         }
 
         syncProfileUi();
+        setFlowMenu(result.flow_menu||null,Boolean(option));
+        if(result.end_requested){
+          state.sending=false;
+          shadow.querySelector('.confirm-finish')?.click();
+          return;
+        }
         setPresence(result.human_assigned && state.handoffAgent ? `Conectado con ${state.handoffAgent}` : (result.conversation_pending ? 'En cola para atención humana' : (result.handoff ? 'Transferencia a atención humana' : (experience.delivery_status===false?'Esperando tu respuesta':'Enviado · esperando respuesta'))));
         touchSession();
 
@@ -1141,10 +1196,12 @@
       } finally {
         state.sending = false;
         if (sendButton) {
-          sendButton.disabled = false;
+          sendButton.disabled = Boolean(flowMenu?.selection_required);
         }
       }
     };
+    composer.onsubmit=submitMessage;
+    setFlowMenu(data.flow_menu||null);
 
     const remembered = experience.remember_open_state && localStorage.getItem(`${storagePrefix}.open`) === '1';
     const autoDelay = Math.max(0, Math.min(30, parseInt(experience.auto_open_delay || 0, 10)));
@@ -1299,25 +1356,81 @@
     setPresence('NIVO está escribiendo…');
     await sleep(delay);
     typing?.remove();
+    if(state.sending||state.lastCount>0)return;
     add(state.shadow, message, 'in', 'NIVO');
     setPresence('Listo para ayudarte');
   }
 
-  function add(shadow, body, direction, who, autoScroll = true, media = []) {
+  const attachmentCache = new Map();
+  let attachmentSession = '';
+  function loadAttachment(messageId, index) {
+    const session = state.visitor_token + ':' + state.conversation_id;
+    if (session !== attachmentSession) {
+      for (const pending of attachmentCache.values()) pending.then(URL.revokeObjectURL, () => {});
+      attachmentCache.clear();
+      attachmentSession = session;
+    }
+    const id = messageId + ':' + index;
+    if (!attachmentCache.has(id)) {
+      const pending = fetch(api, {
+        method: 'POST', credentials: 'omit',
+        body: new URLSearchParams({action:'attachment',key,visitor_token:state.visitor_token,message_id:messageId,index})
+      }).then(async response => {
+        if (!response.ok || response.headers.get('Content-Type')?.includes('json')) throw new Error('Adjunto no disponible');
+        return URL.createObjectURL(await response.blob());
+      });
+      attachmentCache.set(id,pending);
+      pending.catch(() => { if (attachmentCache.get(id) === pending) attachmentCache.delete(id); });
+    }
+    return attachmentCache.get(id);
+  }
+
+  function add(shadow, body, direction, who, autoScroll = true, media = [], messageId = 0) {
     const message = document.createElement('div');
     const stamp = state.widget?.experience?.show_timestamps
       ? `<span class="stamp">${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>`
       : '';
     const rows=Array.isArray(media)?media:[];
-    const mediaHtml=rows.length?`<div class="message-media">${rows.map(item=>{
-      const url=new URL(String(item.url||''),api).href;const mime=String(item.mime||'');const name=esc(item.name||'Archivo');
+    const mediaHtml=rows.length?`<div class="message-media">${rows.map((item,index)=>{
+      if (!privateEndpoint && /^uploads\/(?:chat|quick[-_]replies)\//.test(item.url || '')) {
+        const label = esc(item.name || 'Archivo');
+        return String(item.mime).startsWith('image/')
+          ? `<button type="button" data-attachment="${index}" title="Ver imagen"><img alt="${label}"></button>`
+          : `<a class="message-file" href="#" data-attachment="${index}" download="${label}"><span>📎</span>${label}</a>`;
+      }
+      let parsed;
+      try { parsed = new URL(String(item.url||''),api); } catch { return ''; }
+      if (!['https:','http:'].includes(parsed.protocol)) return '';
+      const url=parsed.href;const mime=String(item.mime||'');const name=esc(item.name||'Archivo');
       return mime.startsWith('image/')?`<button type="button" data-media-preview="${esc(url)}" title="Ver imagen"><img src="${esc(url)}" alt="${name}"></button>`:`<a class="message-file" href="${esc(url)}" target="_blank" rel="noopener" download><span>📎</span>${name}</a>`;
     }).join('')}</div>`:'';
 
     message.className = `m ${direction}`;
-    message.innerHTML = `<div class="who">${esc(who)}</div>${body?esc(body):''}${mediaHtml}${stamp}`;
+    let display=body?esc(body):'';
+    if(direction==='in'){
+      const welcome=String(body||'').match(/^(¡Bienvenido a |Welcome to )([^\n]+?)(!.*?\n)(Soy |I’m )(NIVO)(?=,)/u);
+      if(welcome)display=esc(welcome[1])+'<strong>'+esc(welcome[2])+'</strong>'+esc(welcome[3]+welcome[4])+
+        '<strong>'+esc(welcome[5])+'</strong>'+esc(String(body).slice(welcome[0].length));
+    }
+    message.innerHTML = `<div class="who">${esc(who)}</div>${display}${mediaHtml}${stamp}`;
     const box = shadow.querySelector('.msgs');
     box.appendChild(message);
+    message.querySelectorAll('[data-attachment]').forEach(control => {
+      const index = Number(control.dataset.attachment);
+      const image = control.querySelector('img');
+      if (image) {
+        loadAttachment(messageId,index).then(url => {
+          if (control.isConnected) { image.src=url; control.dataset.mediaPreview=url; }
+        }).catch(() => { control.title='Adjunto no disponible'; });
+      } else {
+        control.addEventListener('click',async event => {
+          if (control.href.startsWith('blob:')) return;
+          event.preventDefault();
+          try { control.href=await loadAttachment(messageId,index); control.click(); }
+          catch { control.title='Adjunto no disponible'; }
+        });
+      }
+    });
     if (autoScroll) {
       const isIncoming = direction === 'in';
       const isLong = isIncoming && (String(body||'').length>180 || message.offsetHeight > Math.max(110, box.clientHeight * 0.34));
@@ -1439,7 +1552,7 @@
           message.direction === 'in' ? 'out' : 'in',
           messageAuthorLabel(message),
           false,
-          (()=>{try{return Array.isArray(message.media_json)?message.media_json:JSON.parse(message.media_json||'[]')}catch(_){return []}})()
+          (()=>{try{return Array.isArray(message.media_json)?message.media_json:JSON.parse(message.media_json||'[]')}catch(_){return []}})(), message.id
         );
         if (privateEndpoint && bubble && message.direction === 'out' && typeof message.help_url === 'string') {
           const linkUrl = new URL(message.help_url, apiUrl);
@@ -1536,6 +1649,7 @@
         state.conversation_id = serverConversationId;
       }
       state.conversationClosed = Boolean(data.conversation_closed);
+      state.syncFlowMenu?.(data.flow_menu||null);
       state.handoffActive = Boolean(data.conversation_pending || data.human_assigned);
       state.humanAssigned = Boolean(data.human_assigned);
       state.handoffAgent = data.handoff_agent?.name || state.handoffAgent || '';
@@ -1731,6 +1845,7 @@
             if (Array.isArray(next.messages)) {
               renderMessages(next.messages, false);
             }
+            state.syncFlowMenu?.(next.flow_menu||null);
             connect(next);
           } catch {
             state.wsReconnectTimer = setTimeout(() => connect(data), reconnect);

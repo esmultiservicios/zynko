@@ -1181,6 +1181,7 @@
     };
     const choice = (key,label,choices,fallback='',onChange) => {
       const el=document.createElement('select');
+      el.name=key;
       el.add(new Option(t('Seleccionar…','Select…'),''));
       for (const [value,caption] of choices) el.add(new Option(caption,value));
       el.value=node[key]||fallback;
@@ -1193,6 +1194,11 @@
     if (['ask','menu','variable','condition','integration'].includes(node.type)) input('variable',
       node.type==='menu'?t('Guardar respuesta en variable','Save reply to variable'):t('Nombre de variable','Variable name'),32);
     if(node.type==='menu'){
+      choice('menuMode',t('Comportamiento del menú','Menu behavior'),[
+        ['required',t('Selección obligatoria','Selection required')],
+        ['free',t('Selección o pregunta libre','Selection or free text')],
+        ['equivalent',t('Selección mediante texto equivalente','Selection by matching text')]
+      ]);
       const preview=document.createElement('section');
       preview.className='nivo-flow-menu-preview';
       preview.dataset.menuPreview='';
@@ -1425,7 +1431,16 @@
     const execute=button(t('Ejecutar conversación','Run conversation'),'play',null,'nivo-sim-execute');execute.type='submit';
     const close=button(t('Cerrar','Close'),'xmark',()=>Swal.close());close.classList.add('nivo-sim-close');
     const reset=button(t('Reiniciar','Restart'),'rotate-left',()=>resetSimulation());
-    actions.append(reset,close,execute);setup.append(prompt,channelLabel,actions);
+    const sites=catalog.surveySites||[];
+    const surveySite=document.createElement('select');
+    surveySite.add(new Option(t('Sin sitio seleccionado','No site selected'),''));
+    for(const site of sites)surveySite.add(new Option(site.name,String(site.id)));
+    if(sites.length===1)surveySite.value=String(sites[0].id);
+    const surveyLabel=text('label','');surveyLabel.className='nivo-sim-field';
+    surveyLabel.append(text('span',t('Sitio para probar la encuesta','Site for survey preview')),surveySite);
+    surveyLabel.hidden=!sites.length;
+    select.addEventListener('change',()=>{surveyLabel.hidden=!sites.length||select.value!=='webchat';});
+    actions.append(reset,close,execute);setup.append(prompt,channelLabel,surveyLabel,actions);
     config.append(panelHead(t('Configuración de prueba','Test configuration'),'gear','teal'),setup);
 
     const log=text('div',''), empty=text('p',t('Ejecuta la conversación para empezar.','Run the conversation to get started.'));
@@ -1485,7 +1500,7 @@
     const debugBody=text('div','');debugBody.className='nivo-sim-debug-body';
     knowledgePanel.className='nivo-sim-knowledge';knowledgePanel.hidden=true;
     debugBody.append(progress,limits,knowledgePanel,error);debug.append(panelHead(t('Seguimiento','Execution tracking'),'wave-square','teal'),debugBody);
-    let id='',pending=false,ended=false,dismissed=false,deferred=null,steps=[],decisions=[],knowledge=[];
+    let id='',pending=false,ended=false,dismissed=false,deferred=null,steps=[],decisions=[],knowledge=[],selectionRequired=false;
     const step=(title,description,tone,time)=>{
       const item=text('li','');item.dataset.tone=tone;
       const detail=text('div','');detail.append(text('strong',title),text('small',description));
@@ -1581,9 +1596,30 @@
       card.append(choices);showChoices.disabled=false;
     };
     const syncControls=()=>{
-      initial.disabled=select.disabled=pending||Boolean(id);
-      execute.disabled=pending||Boolean(id);send.disabled=pending||ended;reset.disabled=pending;
-      input.disabled=emoji.disabled=ended;
+      initial.disabled=select.disabled=surveySite.disabled=pending||Boolean(id);
+      execute.disabled=pending||Boolean(id);send.disabled=pending||ended||selectionRequired;reset.disabled=pending;
+      input.disabled=emoji.disabled=ended||selectionRequired;
+    };
+    const previewSurvey=()=>{
+      const questions=sites.find(site=>String(site.id)===surveySite.value)?.questions;
+      if(select.value!=='webchat'||!questions)return;
+      const preview=document.createElement('form');preview.className='nivo-sim-card';
+      preview.append(text('strong',t('Encuesta de prueba','Survey preview')));
+      for(const [key,label] of Object.entries(questions)){
+        const field=text('label',label);field.className='nivo-sim-field';
+        const answer=document.createElement('select');answer.required=true;answer.className='no-select2';
+        answer.add(new Option(t('Seleccionar…','Select…'),''));
+        for(const value of key==='rating'?['1','2','3','4','5']:[t('Sí','Yes'),'No'])answer.add(new Option(value,value));
+        field.append(answer);preview.append(field);
+      }
+      const finish=button(t('Probar envío','Test submission'),'check',null,'nivo-sim-execute');finish.type='submit';
+      preview.append(finish);
+      preview.addEventListener('submit',event=>{
+        event.preventDefault();
+        const confirmed=text('p',t('Encuesta simulada. No se guardó ninguna evaluación.','Survey simulated. No evaluation was saved.'));
+        confirmed.setAttribute('role','status');preview.replaceWith(confirmed);
+      });
+      log.append(preview);
     };
     const submit=async(value,caption=value)=>{
       value=value.trim();
@@ -1599,6 +1635,7 @@
         if(dismissed)return;
         id=data.simulation;deferred=null;lockOptions();empty.remove();
         const turn=data.turn;
+        selectionRequired=Boolean(turn.outputs.at(-1)?.selection_required);
         const primaryMenu=!steps.length;
         const visitor=bubble('visitor');visitor.append(text('p',caption),stamp());input.value='';
         for(const node of turn.trace)steps.push({id:node,time:stamp()});
@@ -1609,6 +1646,9 @@
           const texts=turn.outputs.map(element=>element.text||(element.template?t('Plantilla de WhatsApp ','WhatsApp template ')+element.template:'')).filter(Boolean);
           for(const [index,value] of texts.entries()){
             const paragraph=text('p',value);
+            const welcome=value.match(/^(¡Bienvenido a |Welcome to )([^\n]+?)(!.*?\n)(Soy |I’m )(NIVO)(?=,)/u);
+            if(welcome)paragraph.replaceChildren(welcome[1],text('strong',welcome[2]),welcome[3]+welcome[4],
+              text('strong',welcome[5]),value.slice(welcome[0].length));
             if(index===0&&texts.length>1)paragraph.className='nivo-sim-greeting';
             reply.append(paragraph);
           }
@@ -1617,15 +1657,18 @@
         }
         ended=turn.state!=='waiting';
         if(ended)lockOptions();
+        if(turn.state==='completed')previewSurvey();
         tracking(turn);log.scrollTop=log.scrollHeight;
       }catch(failure){if(!dismissed){error.textContent=failure.message||t('No se pudo simular este turno.','Unable to simulate this turn.');error.hidden=false;debugBody.scrollTop=debugBody.scrollHeight;}}
       finally{
         pending=false;syncControls();
-        if(!dismissed)(ended?reset:id?input:initial).focus({preventScroll:true});
+        if(!dismissed)(ended?(log.querySelector('form select:enabled')||reset):
+          selectionRequired?log.querySelector('[data-sim-option]:enabled'):id?input:initial)?.focus({preventScroll:true});
       }
     };
     const resetSimulation=()=>{
       if(pending)return;
+      selectionRequired=false;
       id='';ended=false;steps=[];decisions=[];knowledge=[];deferred=null;
       log.replaceChildren(empty);input.value='';error.hidden=true;showChoices.disabled=true;
       emojis.hidden=true;emoji.setAttribute('aria-expanded','false');

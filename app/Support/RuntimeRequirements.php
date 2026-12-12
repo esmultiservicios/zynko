@@ -26,10 +26,20 @@ final class ZynkoRuntimeRequirements
         $add('argon','Argon2id',$argon?'Disponible':'No disponible',$argon,'Instala un PHP construido con Argon2id. Es obligatorio para cambiar credenciales.');
         $aes=function_exists('openssl_get_cipher_methods')&&in_array('aes-256-gcm',openssl_get_cipher_methods(),true);
         $add('aes','AES-256-GCM',$aes?'Disponible':'No disponible',$aes,'Habilita OpenSSL con AES-256-GCM. Sin este cifrado los secretos 2FA no se pueden administrar.');
-        $support=['ZynkoCredentialMigration','ZynkoPasswords','ZynkoRealtimeTicket','ZynkoSecrets','ZynkoTransport','ZynkoVisitorTokens'];
-        $missingSupport=array_filter($support,static fn(string $class):bool=>!is_readable($root.'/app/Support/'.$class.'.php'));
-        $add('security_support','Archivos de seguridad',!$missingSupport?'6 archivos presentes':implode(', ',$missingSupport),
-            !$missingSupport,'Incluye los seis archivos de app/Support en el candidato antes de activarlo.');
+        $support=['ZynkoCredentialMigration','ZynkoPasswords','ZynkoRealtimeTicket','ZynkoSecrets','ZynkoTransport','ZynkoVisitorTokens',
+            'ApiMessageReceipt','ConversationAttachment'];
+        $missingSupport=[];
+        foreach($support as $component){
+            $path=$root.'/app/Support/'.$component.'.php';
+            $handle=is_file($path)?@fopen($path,'rb'):false;
+            if($handle===false){
+                $missingSupport[]=$component;
+                continue;
+            }
+            fclose($handle);
+        }
+        $add('security_support','Archivos de seguridad',!$missingSupport?count($support).' archivos presentes':implode(', ',$missingSupport),
+            !$missingSupport,'Incluye los archivos requeridos de app/Support antes de activar el candidato.');
         $crawlerTransport=defined('CURLOPT_CONNECT_TO')&&function_exists('proc_open');
         $add('nivo_crawler_transport','Transporte del rastreador NIVO',$crawlerTransport?'Conexión fijada y resolvedor CLI disponibles':'Falta cURL CONNECT_TO o proc_open',
             $crawlerTransport,'Habilita cURL con CURLOPT_CONNECT_TO y proc_open para el resolvedor fijo de NIVO.');
@@ -99,6 +109,12 @@ final class ZynkoRuntimeRequirements
                 $expected=['account_authenticators'=>['secret_envelope','last_step'],'account_recovery_codes'=>['consumed_at'],
                     'account_recognized_devices'=>['token_hash','expires_at'],'channel_webhook_health'=>['last_received_at','last_reason'],'channel_webhook_batches'=>['received_at','details_json'],
                     'password_reset_tokens'=>['token_hash','expires_at','used_at'],
+                    'api_keys'=>['key_prefix','key_hash','expires_at','revoked_at','channel_id','delivery_mode'],
+                    'api_client_policies'=>['api_key_id','tenant_id','active','require_https','allowed_origins_json','allowed_ips_json','rate_limit_per_minute'],
+                    'api_rate_limits'=>['api_key_id','bucket_minute','request_count'],
+                    'api_message_history'=>['tenant_id','api_key_id','channel_id','message_id'],
+                    'api_idempotency'=>['tenant_id','idempotency_key','response_json','http_status'],
+                    'conversations'=>['api_only'],
                     'webchat_visitors'=>['token_expires_at','token_rotated_at','token_generation','previous_token_digest','previous_token_until'],
                     'whatsapp_ai_call_profiles'=>['tenant_id','channel_id','voice_name','handoff_enabled'],
                     'whatsapp_ai_calls'=>['tenant_id','channel_id','external_call_id','status'],
@@ -112,7 +128,10 @@ final class ZynkoRuntimeRequirements
                 }
                 $q=$db->query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitors' AND INDEX_NAME='idx_monitor_due'");
                 if(!(int)$q->fetchColumn())$missing[]='infrastructure_monitors.idx_monitor_due';
-                $add('schema','Estructuras verificadas de la versión',$missing?implode(', ',$missing):'Tablas, columnas e índice presentes',!$missing,'Respalda y aplica database/upgrade-omnichannel.sql antes de activar el código.');
+                $q=$db->query("SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+                    AND TABLE_NAME='api_idempotency' AND INDEX_NAME='uq_api_idem' AND NON_UNIQUE=0 ORDER BY SEQ_IN_INDEX");
+                if($q->fetchAll(PDO::FETCH_COLUMN)!==['tenant_id','idempotency_key'])$missing[]='api_idempotency.uq_api_idem';
+                $add('schema','Estructuras verificadas de la versión',$missing?implode(', ',$missing):'Tablas, columnas e índices presentes',!$missing,'Compara el esquema, respalda y ensaya database/upgrade-omnichannel.sql antes de activar el código.');
             }
         }else{
             $add('db','Conexión de base de datos','Sin conexión de verificación',$schema?false:null,'Comprueba la configuración externa y la conectividad del usuario MySQL.');

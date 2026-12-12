@@ -6,7 +6,7 @@ $historySize=(string)($_GET['history_size']??'10');
 if(!in_array($historySize,['10','25','50','100','all'],true))$historySize='10';
 $historyRows=[];$historyTotal=0;$historyPages=1;
 try{
- $pdo=appDb();ZynkoAccessPolicy::ensureTables($pdo);
+ $pdo=appDb();
  $where=' WHERE h.tenant_id=?';$args=[(int)$_SESSION['user']['tenant_id']];
  if($historyQuery!==''){$where.=' AND (h.destination LIKE ? OR k.name LIKE ? OR ch.name LIKE ? OR m.uuid LIKE ?)';$like='%'.$historyQuery.'%';array_push($args,$like,$like,$like,$like);}
  $joins=' FROM api_message_history h JOIN messages m ON m.id=h.message_id AND m.tenant_id=h.tenant_id JOIN channels ch ON ch.id=h.channel_id AND ch.tenant_id=h.tenant_id LEFT JOIN api_keys k ON k.id=h.api_key_id AND k.tenant_id=h.tenant_id LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id';

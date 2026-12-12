@@ -51,7 +51,17 @@ function unwrap(m){let v=m;for(let i=0;i<4;i++){const inner=v?.ephemeralMessage?
 async function storeAttachment(entry,m,v){
  const match=[['image','imageMessage'],['video','videoMessage'],['audio','audioMessage'],['document','documentMessage'],['image','stickerMessage']].find(([,k])=>v[k]);if(!match)return null;
  const [type,key]=match;const data=v[key];const length=Number(data.fileLength||0);if(length>15*1024*1024)return null;
- try{const bytes=await downloadMediaMessage(m,'buffer',{}, {logger,reuploadRequest:entry.sock.updateMediaMessage});if(!Buffer.isBuffer(bytes)||bytes.length>15*1024*1024)return null;
+ try{
+  const stream=await downloadMediaMessage(m,'stream',{options:{timeout:30000}}, {logger,reuploadRequest:entry.sock.updateMediaMessage});
+  let total=0;
+  const chunks=[];
+  for await(const chunk of stream){
+   total+=chunk.length;
+   if(total>15*1024*1024)return null;
+   chunks.push(chunk);
+  }
+  if(!total)return null;
+  const bytes=Buffer.concat(chunks,total);
   const id=createHash('sha256').update(String(m.key.id)+'|'+String(m.key.remoteJid)).digest('hex');const dir=path.join(sessionDir(entry.id),'media');await fs.mkdir(dir,{recursive:true,mode:0o700});await fs.writeFile(path.join(dir,id),bytes,{mode:0o600});
   return {id,type,name:path.basename(String(data.fileName||`${type}-${id.slice(0,12)}`)),mime:String(data.mimetype||'application/octet-stream')};
  }catch{return null;}

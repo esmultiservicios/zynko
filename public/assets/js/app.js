@@ -459,7 +459,13 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  accountTrigger?.addEventListener('click',e=>{e.stopPropagation();const open=accountMenu.classList.toggle('open');accountTrigger.setAttribute('aria-expanded',String(open));});
  document.addEventListener('click',e=>{if(!accountMenu?.contains(e.target))closeAccount();});
  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&accountMenu?.classList.contains('open'))closeAccount(true);});
- $('#logoutBtn')?.addEventListener('click',async()=>{const ok=await Swal.fire({title:zynkoUiLang("Cerrar sesión","Sign out"),text:zynkoUiLang("¿Deseas salir de ZYNKO?","Do you want to sign out of ZYNKO?"),icon:'question',showCancelButton:true,confirmButtonText:zynkoUiLang("Sí, cerrar sesión","Yes, sign out"),confirmButtonIcon:'fa-solid fa-right-from-bracket',cancelButtonText:zynkoUiLang("Cancelar","Cancel"),cancelButtonIcon:'fa-solid fa-xmark',allowOutsideClick:false});if(ok.isConfirmed)location.href='?page=logout'});
+ $('#logoutBtn')?.addEventListener('click',async()=>{const ok=await Swal.fire({title:zynkoUiLang("Cerrar sesión","Sign out"),text:zynkoUiLang("¿Deseas salir de ZYNKO?","Do you want to sign out of ZYNKO?"),icon:'question',showCancelButton:true,confirmButtonText:zynkoUiLang("Sí, cerrar sesión","Yes, sign out"),confirmButtonIcon:'fa-solid fa-right-from-bracket',cancelButtonText:zynkoUiLang("Cancelar","Cancel"),cancelButtonIcon:'fa-solid fa-xmark',allowOutsideClick:false});if(ok.isConfirmed){
+   const form=document.createElement('form');
+   form.method='post';form.action='?page=logout';
+   const csrf=document.createElement('input');
+   csrf.type='hidden';csrf.name='csrf';csrf.value=document.querySelector('meta[name="zynko-identity-csrf"]')?.content||'';
+   form.append(csrf);document.body.append(form);form.submit();
+ }});
  // modals
  const openModal=id=>window.ZynkoModal.open(document.getElementById(id)); const closeModal=m=>{const shell=m.closest('.modal-shell');shell?.classList.remove('open');if(!document.querySelector('.modal-shell.open'))document.body.classList.remove('modal-open')};
  $$('[data-open]').forEach(b=>b.addEventListener('click',()=>openModal(b.dataset.open)));$$('.modal-close').forEach(b=>b.addEventListener('click',()=>closeModal(b)));

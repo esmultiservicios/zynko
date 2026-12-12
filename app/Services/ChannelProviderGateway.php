@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once dirname(__DIR__).'/Support/ConversationAttachment.php';
 require_once __DIR__ . '/../Support/Environment.php';
 
 require_once __DIR__.'/../Support/ChannelSecurity.php';
@@ -32,7 +33,7 @@ final class ChannelProviderGateway
     {
         if(!zynkoPlanAllowsChannel(zynkoPlanContext($this->pdo,(int)$channel['tenant_id'],false),(string)$channel['type']))return [false,'Canal no incluido en el plan.'];
         if($messageId){$q=$this->pdo->prepare('SELECT m.conversation_id FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id WHERE m.id=? AND m.tenant_id=? AND c.channel_id=?');$q->execute([$messageId,(int)$channel['tenant_id'],(int)$channel['id']]);$cid=(int)$q->fetchColumn();if(!$cid)return [false,'Mensaje no pertenece al canal.'];return $this->dispatchByConversation((int)$channel['tenant_id'],$cid,$messageId);}
-        try{$responses=$this->sendParts($channel,$destination,$body,$media);return [true,'Mensaje aceptado por el proveedor.',end($responses)?:[]];}catch(Throwable $e){return [false,$e instanceof ChannelDispatchException?$e->getMessage():'No se pudo despachar el mensaje.'];}
+        try{$responses=$this->sendParts($channel,$destination,$body,$media);return [true,'Mensaje aceptado por el proveedor.',end($responses)?:[]];}catch(Throwable $e){return [false,$e instanceof ChannelDispatchException?$e->getMessage():'No se pudo despachar el mensaje.',['delivery_state'=>$e instanceof ChannelDispatchException?$e->deliveryState:'uncertain']];}
     }
     public function dispatchQueued(int $tenantId,int $messageId,?int $conversationId=null): array
     {
@@ -107,7 +108,8 @@ final class ChannelProviderGateway
         if(!empty(ChannelSecurity::settings($ch)['phone_conflict']))throw new ChannelDispatchException('Existe un conflicto de titularidad del número.');
         if(($ch['status']??'')!=='connected')throw new ChannelDispatchException('El canal no está conectado.');
         $q=$this->pdo->prepare('SELECT status FROM tenants WHERE id=?');$q->execute([(int)$ch['tenant_id']]);if(in_array((string)$q->fetchColumn(),['suspended','closed'],true))throw new ChannelDispatchException('La empresa no está habilitada.');
-        $main=(int)$this->pdo->query("SELECT id FROM tenants WHERE LOWER(REPLACE(TRIM(name),' ','')) IN ('esmultiservicios','esmultsiervicios') OR LOWER(slug) LIKE 'es-multiservicios%' OR LOWER(slug) LIKE 'es-multsiervicios%' ORDER BY id LIMIT 1")->fetchColumn();if(!$main)$main=(int)$this->pdo->query('SELECT MIN(id) FROM tenants')->fetchColumn();if(!zynkoPlanAllowsChannel(zynkoPlanContext($this->pdo,(int)$ch['tenant_id'],(int)$ch['tenant_id']===$main),(string)$ch['type']))throw new ChannelDispatchException('Canal no incluido en el plan activo.');
+        $main=zynkoPlatformTenantId($this->pdo);
+        if(!zynkoPlanAllowsChannel(zynkoPlanContext($this->pdo,(int)$ch['tenant_id'],(int)$ch['tenant_id']===$main),(string)$ch['type']))throw new ChannelDispatchException('Canal no incluido en el plan activo.');
         if(ChannelSecurity::tokenExpired($ch)){$this->markWarning($ch);throw new ChannelDispatchException('La autorización venció. Vuelva a vincular o renovar el canal.');}
     }
     private function markWarning(array $ch): void {$this->pdo->prepare("UPDATE channels SET status='warning' WHERE id=? AND tenant_id=? AND status='connected'")->execute([(int)$ch['id'],(int)$ch['tenant_id']]);}
@@ -149,9 +151,8 @@ final class ChannelProviderGateway
             if(!isset($types[$mime]))throw new ChannelDispatchException('Formato de adjunto no admitido.');
             return ['remote'=>true,'url'=>$url,'mime'=>$mime,'name'=>basename((string)($f['name']??'archivo')),'type'=>$types[$mime]];
         }
-        $base=realpath($this->root.'/public/uploads');
-        if(!preg_match('#^uploads/(?:chat|quick-replies|quick_replies)/'.preg_quote((string)$tid,'#').'/[A-Za-z0-9_./-]+$#D',$url)||str_contains($url,'..')||!$base)throw new ChannelDispatchException('Adjunto fuera del espacio de la empresa.');
-        $path=realpath($this->root.'/public/'.$url);if(!$path||!str_starts_with($path,$base.DIRECTORY_SEPARATOR)||!is_file($path)||filesize($path)>10*1024*1024)throw new ChannelDispatchException('Adjunto no disponible o superior a 10 MB.');
+        $path=ConversationAttachment::path($this->root,$url,$tid);
+        if(!$path||filesize($path)>10*1024*1024)throw new ChannelDispatchException('Adjunto no disponible o superior a 10 MB.');
         $mime=AttachmentMime::file($path);if($mime==='application/octet-stream'&&!class_exists('finfo'))throw new ChannelDispatchException('Habilite la extensión PHP Fileinfo para verificar este adjunto.');$type=str_starts_with($mime,'image/')?'image':(str_starts_with($mime,'audio/')?'audio':(str_starts_with($mime,'video/')?'video':'document'));
         return ['path'=>$path,'mime'=>$mime,'name'=>basename((string)($f['name']??basename($path))),'type'=>$type,'url'=>$url];
     }
@@ -186,7 +187,7 @@ final class ChannelProviderGateway
     }
     public function dispatchWhatsAppCampaign(array $ch,string $to,string $body,?string $templateName=null,string $language='es'): array
     {
-        try{$this->requireConnected($ch);if(ChannelSecurity::mode($ch)==='qr_bridge'||!$templateName)return $this->dispatch($ch,$to,$body);$r=$this->http('POST',$this->graph().'/'.ChannelSecurity::asset($ch).'/messages',['messaging_product'=>'whatsapp','to'=>$to,'type'=>'template','template'=>['name'=>trim($templateName),'language'=>['code'=>$language]]],$this->auth($this->token($ch)));$this->check($ch,$r);return [true,'Plantilla aceptada por Meta.',$r['json']];}catch(Throwable $e){return [false,$e instanceof ChannelDispatchException?$e->getMessage():'No se pudo verificar el envío.'];}
+        try{$this->requireConnected($ch);if(ChannelSecurity::mode($ch)==='qr_bridge'||!$templateName)return $this->dispatch($ch,$to,$body);$r=$this->http('POST',$this->graph().'/'.ChannelSecurity::asset($ch).'/messages',['messaging_product'=>'whatsapp','to'=>$to,'type'=>'template','template'=>['name'=>trim($templateName),'language'=>['code'=>$language]]],$this->auth($this->token($ch)));$this->check($ch,$r);return [true,'Plantilla aceptada por Meta.',$r['json']];}catch(Throwable $e){return [false,$e instanceof ChannelDispatchException?$e->getMessage():'No se pudo verificar el envío.',['delivery_state'=>$e instanceof ChannelDispatchException?$e->deliveryState:'uncertain']];}
     }
     public function validate(array $ch): array
     {

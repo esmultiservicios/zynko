@@ -41,8 +41,10 @@ function zynkoDepartmentAction(PDO $pdo, int $tenantId, int $actorId, string $ro
         $on=!empty($post['enabled'])?1:0;
         $q=$pdo->prepare('SELECT id FROM teams WHERE id=? AND tenant_id=? AND active=1');$q->execute([$teamId,$tenantId]);
         if(!$q->fetchColumn())throw new RuntimeException('Departamento inválido o inactivo.');
-        $q=$pdo->prepare("SELECT u.id FROM users u JOIN tenant_users tu ON tu.user_id=u.id AND tu.tenant_id=? WHERE u.id=? AND u.status='active'");$q->execute([$tenantId,$userId]);
-        if(!$q->fetchColumn())throw new RuntimeException('Usuario no pertenece a la empresa o está inactivo.');
+        $q=$pdo->prepare("SELECT tu.role_code FROM users u JOIN tenant_users tu ON tu.user_id=u.id AND tu.tenant_id=? WHERE u.id=? AND u.status='active'");$q->execute([$tenantId,$userId]);
+        $memberRole=$q->fetchColumn();
+        if(!$memberRole)throw new RuntimeException('Usuario no pertenece a la empresa o está inactivo.');
+        if(!$isAdmin && $memberRole!=='agent')throw new RuntimeException('Solo puede gestionar agentes de sus departamentos supervisados.');
         $q=$pdo->prepare('INSERT INTO department_members(tenant_id,team_id,user_id,is_supervisor,max_active,enabled) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE is_supervisor=VALUES(is_supervisor),max_active=VALUES(max_active),enabled=VALUES(enabled)');
         $q->execute([$tenantId,$teamId,$userId,$roleSupervisor,$max,$on]);
         return ['message'=>'Agente o supervisor actualizado.'];

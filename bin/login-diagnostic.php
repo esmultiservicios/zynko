@@ -7,8 +7,6 @@ try {
  $path=zynkoEnvFile(dirname(__DIR__));
  $e=@parse_ini_file($path,false,INI_SCANNER_RAW);
  if(!is_array($e)) throw new RuntimeException('No se pudo leer la configuración.');
- echo 'Archivo: '.$path.PHP_EOL;
- echo 'Base configurada: '.($e['DB_DATABASE']??'(ausente)').PHP_EOL;
  $step='Conexión MySQL';
  $db=new PDO('mysql:host='.($e['DB_HOST']??'127.0.0.1').';port='.($e['DB_PORT']??'3306').';dbname='.($e['DB_DATABASE']??'zynko').';charset=utf8mb4',$e['DB_USERNAME']??'root',$e['DB_PASSWORD']??'',[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
  echo 'OK conexión MySQL'.PHP_EOL;
@@ -23,6 +21,6 @@ try {
  'account_security_recoveries'=>'SELECT user_id,tenant_id,actor_id,case_reference FROM account_security_recoveries LIMIT 0',
  'service_incidents'=>'SELECT id FROM service_incidents LIMIT 0'];
  $failed=false;
- foreach($queries as $name=>$sql){try{$db->query($sql);echo 'OK '.$name.PHP_EOL;}catch(PDOException $ex){$failed=true;echo 'ERROR '.$name.' | '.$ex->getMessage().PHP_EOL;}}
+ foreach($queries as $name=>$sql){try{$db->query($sql);echo 'OK '.$name.PHP_EOL;}catch(PDOException $ex){$failed=true;echo 'ERROR '.$name.' | '.get_class($ex).PHP_EOL;}}
  exit($failed?1:0);
-} catch(Throwable $ex){echo 'ERROR '.$step.' | '.$ex->getMessage().PHP_EOL;exit(1);}
+} catch(Throwable $ex){echo 'ERROR '.$step.' | '.get_class($ex).PHP_EOL;exit(1);}

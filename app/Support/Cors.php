@@ -12,26 +12,18 @@ final class ZynkoCors
 {
     public static function requestOrigin(): string
     {
-        $origin = trim((string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
-        if ($origin === '') {
-            return '';
-        }
-
-        $parts = parse_url($origin);
-        if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
-            return '';
-        }
-
-        $scheme = strtolower((string) $parts['scheme']);
-        if (!in_array($scheme, ['http', 'https'], true)) {
-            return '';
-        }
-
-        $normalized = $scheme . '://' . strtolower((string) $parts['host']);
-        if (!empty($parts['port'])) {
-            $normalized .= ':' . (int) $parts['port'];
-        }
-
+        $origin=$_SERVER['HTTP_ORIGIN'] ?? '';
+        if (!is_string($origin) || strlen($origin)>512 ||
+            !preg_match('~^https?://(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?$~iD',$origin)) return '';
+        $parts=parse_url($origin);
+        if ($parts===false || (isset($parts['port']) && $parts['port']<1)) return '';
+        $host=strtolower($parts['host']);
+        $validHost=str_starts_with($host,'[')
+            ? filter_var(trim($host,'[]'),FILTER_VALIDATE_IP,FILTER_FLAG_IPV6)
+            : filter_var($host,FILTER_VALIDATE_DOMAIN,FILTER_FLAG_HOSTNAME);
+        if ($validHost===false) return '';
+        $normalized=strtolower($parts['scheme']).'://'.$host;
+        if (isset($parts['port'])) $normalized.=':'.$parts['port'];
         return $normalized;
     }
 

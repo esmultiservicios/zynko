@@ -7,7 +7,7 @@ final class NivoConversationIntelligence
     private PDO $pdo;
     private string $root;
 
-    public function __construct(PDO $pdo,string $root){$this->pdo=$pdo;$this->root=$root;self::ensureSchema($pdo);}
+    public function __construct(PDO $pdo,string $root){$this->pdo=$pdo;$this->root=$root;}
 
     public static function ensureSchema(PDO $pdo): void
     {

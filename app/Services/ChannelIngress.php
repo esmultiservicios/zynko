@@ -29,7 +29,7 @@ final class ChannelIngress
     public function recordHealth(array $ch,string $status,string $display=''): void
     {
         if(!in_array($status,['connected','pending','warning','disconnected'],true))return;if($status==='connected'&&$ch['type']==='whatsapp'&&$display!==''&&!ChannelIdentity::claim($this->pdo,$ch,$display)){$this->audit($ch,'warning','Número de WhatsApp ya asociado a otra conexión.');return;}$tid=(int)$ch['tenant_id'];$id=(int)$ch['id'];$this->pdo->prepare('UPDATE channels SET status=?,last_event_at=NOW() WHERE tenant_id=? AND id=? AND status<>\'disconnected\'')->execute([$status,$tid,$id]);
-        
+
         if(($ch['status']??'')!==$status)$this->audit($ch,'info','Estado de canal actualizado: '.$status);
     }
     public function audit(array $ch,string $level,string $message): void
@@ -68,7 +68,7 @@ final class ChannelIngress
 
     public function handle(array $ch,array $events,?array &$details=null): int
     {
-        ZynkoAccessPolicy::ensureTables($this->pdo);$count=0;$tid=(int)$ch['tenant_id'];$id=(int)$ch['id'];$type=(string)$ch['type'];$plan=zynkoPlanContext($this->pdo,$tid,false);$apiOnlyTenant=($plan['plan_code']??'')==='api_only';
+        $count=0;$tid=(int)$ch['tenant_id'];$id=(int)$ch['id'];$type=(string)$ch['type'];$plan=zynkoPlanContext($this->pdo,$tid,false);$apiOnlyTenant=($plan['plan_code']??'')==='api_only';
         $details=['received'=>[],'processed'=>[],'ignored'=>[],'rejected'=>[],'routing'=>[]];
         $namedPlatformTenant=null;
         $record=static function(string $stage,string $key) use (&$details):void{
@@ -129,7 +129,12 @@ final class ChannelIngress
                 $this->pdo->prepare('INSERT INTO messages(tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,type,body,media_json,status,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$tid,$cid,self::uuid(),ChannelSecurity::externalKey($ch,$external,$from),$direction,$sender,$typeStored,$text,$media?json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):null,$status,$sentAt]);$mid=(int)$this->pdo->lastInsertId();
                 if($media){foreach($media as $i=>&$f){if(!empty($f['provider_id'])&&$type==='whatsapp'&&ChannelSecurity::mode($ch)!=='qr_bridge')$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;elseif(!empty($f['provider_id'])&&in_array($type,['telegram','whatsapp','messenger','instagram'],true))$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;else unset($f['url']);}unset($f);$this->pdo->prepare('UPDATE messages SET media_json=? WHERE tenant_id=? AND id=?')->execute([json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$tid,$mid]);}
                 if($historical)$this->pdo->prepare('UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?) WHERE id=? AND tenant_id=?')->execute([$sentAt,$sentAt,$cid,$tid]);
-                else{$this->pdo->prepare("UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?),unread_count=unread_count+?,archived_at=NULL WHERE id=? AND tenant_id=?")->execute([$sentAt,$sentAt,$echo?0:1,$cid,$tid]);}
+                else{
+                    $reopen=$whatsappIncoming&&($conv['status']??'')==='resolved';
+                    $this->pdo->prepare("UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?),
+                        unread_count=unread_count+?,archived_at=NULL,status=IF(?=1 AND status='resolved','open',status)
+                        WHERE id=? AND tenant_id=? AND deleted_at IS NULL")->execute([$sentAt,$sentAt,$echo?0:1,(int)$reopen,$cid,$tid]);
+                }
                 zynkoRealtimePublishMessage($this->pdo,$tid,$mid,['channel'=>$type,'sender'=>$sender,'historical'=>$historical]);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$type,'reason'=>$historical?'history_import':'provider_message','message_id'=>$mid],'conversation',(string)$cid);
                 $this->pdo->commit();$count++;$record('processed',$eventType);
                 if($whatsappIncoming&&!$historical){
@@ -145,11 +150,13 @@ final class ChannelIngress
     private function conversation(int $tenant,int $channel,int $contact,bool $apiOnly,bool $historical,string $replyTo,bool $whatsappIncoming,string $sentAt,bool $platformInbox): ?array
     {
         if(!$historical&&$replyTo!==''&&strlen($replyTo)<=512){
-            $quoted=$this->pdo->prepare("SELECT c.id,c.api_only FROM channel_message_receipts r
+            // An authenticated quote can resume the same resolved thread. The ordinary
+            // lookup below still considers only active threads for unquoted messages.
+            $quoted=$this->pdo->prepare("SELECT c.id,c.api_only,c.status FROM channel_message_receipts r
                 JOIN messages m ON m.id=r.message_id AND m.tenant_id=r.tenant_id AND m.direction='out'
                 JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id AND c.channel_id=r.channel_id
                 WHERE r.tenant_id=? AND r.channel_id=? AND c.contact_id=? AND r.provider_key=?
-                    AND c.deleted_at IS NULL AND c.status IN ('open','pending') AND (?=0 OR c.api_only=1) LIMIT 1");
+                    AND c.deleted_at IS NULL AND c.status IN ('open','pending','resolved') AND (?=0 OR c.api_only=1) LIMIT 1");
             $quoted->execute([$tenant,$channel,$contact,hash('sha256',$replyTo),(int)($apiOnly&&!$platformInbox)]);
             if($conversation=$quoted->fetch(PDO::FETCH_ASSOC))return $conversation;
         }

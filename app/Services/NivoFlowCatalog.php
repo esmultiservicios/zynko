@@ -43,7 +43,24 @@ final class NivoFlowCatalog
             unset($channel['settings_json']);
         }
         unset($channel);
-        return ['flows'=>$flows,'channels'=>$channels,'keys'=>$this->keys(),
+        require_once __DIR__.'/../Support/WebchatSurvey.php';
+        $surveySites=[];
+        if(zynkoPlanAllowsChannel($plan,'webchat')){
+            try{
+                $sites=$this->query('SELECT i.id,i.domain,i.label,i.survey_questions,w.experience_json FROM webchat_installations i
+                    JOIN webchat_widgets w ON w.id=i.widget_id AND w.tenant_id=i.tenant_id
+                    WHERE i.tenant_id=? AND i.enabled=1 AND w.enabled=1 ORDER BY i.domain,i.id')->fetchAll(PDO::FETCH_ASSOC);
+                foreach($sites as $site){
+                    $experience=json_decode((string)$site['experience_json'],true)?:[];
+                    $surveySites[]=['id'=>(int)$site['id'],'name'=>$site['label']?:$site['domain'],
+                        'questions'=>($experience['survey_enabled']??true)===false?null:
+                            (WebchatSurvey::questions($site['survey_questions'])??WebchatSurvey::defaults(zynkoLanguage()==='en'))];
+                }
+            }catch(PDOException $error){
+                if(!in_array($error->errorInfo[0]??'',['42S02','42S22'],true))throw $error;
+            }
+        }
+        return ['flows'=>$flows,'channels'=>$channels,'keys'=>$this->keys(),'surveySites'=>$surveySites,
             'managedConnections'=>$this->actor>0?$this->integrations()->nivoOperations($this->actor):[]];
     }
 

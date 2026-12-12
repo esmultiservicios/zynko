@@ -1,23 +1,14 @@
 <?php
 $title='NIVO Web Chat'; require __DIR__.'/partials/top.php'; $tid=(int)$_SESSION['user']['tenant_id'];
-try{
- $schemaPdo=appDb();
- if(!$schemaPdo->query("SHOW COLUMNS FROM webchat_installations LIKE 'installation_key'")->fetch())$schemaPdo->exec("ALTER TABLE webchat_installations ADD installation_key CHAR(40) NULL AFTER widget_id");
- $missingSchema=$schemaPdo->query("SELECT id FROM webchat_installations WHERE installation_key IS NULL OR installation_key=''")->fetchAll(PDO::FETCH_COLUMN);
- if($missingSchema){$fillSchema=$schemaPdo->prepare("UPDATE webchat_installations SET installation_key=? WHERE id=?");foreach($missingSchema as $mid)$fillSchema->execute([bin2hex(random_bytes(20)),(int)$mid]);}
-}catch(Throwable $ignore){}
 $q=appDb()->prepare('SELECT * FROM webchat_widgets WHERE tenant_id=? ORDER BY id LIMIT 1');$q->execute([$tid]);$w=$q->fetch();$tq=appDb()->prepare('SELECT name FROM tenants WHERE id=? LIMIT 1');$tq->execute([$tid]);$tenantName=(string)($tq->fetchColumn()?:($_SESSION['user']['company']??'Tu empresa'));$assistantSubtitle=trim((string)($w['assistant_subtitle']??''));if($assistantSubtitle==='')$assistantSubtitle='Asistente virtual de '.$tenantName;$experience=json_decode((string)($w['experience_json']??'{}'),true)?:[];$previewImage=trim((string)($experience['admin_preview_image']??''));$previewImageUrl='assets/img/webchat-preview-default.png?v='.filemtime(dirname(__DIR__,2).'/public/assets/img/webchat-preview-default.png');$previewIsCustom=false;if($previewImage!==''){$previewDisk=dirname(__DIR__,2).'/public/'.ltrim($previewImage,'/');if(is_file($previewDisk)){$previewImageUrl=$previewImage.'?v='.filemtime($previewDisk);$previewIsCustom=true;}else{$previewImage='';}}$canManageAdminPreview=in_array((string)($_SESSION['user']['role']??''),['owner','admin'],true);$nivoAiEnabled=false;try{$bq=appDb()->prepare('SELECT enabled FROM bot_profiles WHERE tenant_id=? LIMIT 1');$bq->execute([$tid]);$nivoAiEnabled=(int)($bq->fetchColumn()?:0)===1;}catch(Throwable $e){}$launcherPreview=trim((string)($w['launcher_label']??''));if($launcherPreview===''||mb_strtolower(str_replace('**','',$launcherPreview))==='¿necesitas ayuda?')$launcherPreview='**NIVO Web Chat** · ¿Necesitas ayuda?';$launcherEditorHtml=htmlspecialchars($launcherPreview,ENT_QUOTES,'UTF-8');$launcherEditorHtml=preg_replace('/\*\*(.+?)\*\*/us','<strong>$1</strong>',$launcherEditorHtml);$launcherEditorHtml=preg_replace('/__(.+?)__/us','<em>$1</em>',$launcherEditorHtml);$launcherEditorHtml=nl2br($launcherEditorHtml,false);$launcherPreviewHtml=$launcherEditorHtml;
 $inst=[];$officialSiteId=0;$officialDomain='';$isPlatformTenant=false;$webStats=['sites'=>0,'active'=>0,'detected'=>0,'visitors'=>0];
 if($w){
  try{
   $pdo=appDb();$isPlatformTenant=$tid===mainTenantId();
-  // Toda instalación debe tener una clave propia. Esto también repara registros creados antes de V2.31.37.
-  $missing=$pdo->prepare("SELECT id FROM webchat_installations WHERE tenant_id=? AND widget_id=? AND (installation_key IS NULL OR installation_key='')");$missing->execute([$tid,$w['id']]);
-  foreach($missing->fetchAll(PDO::FETCH_COLUMN) as $missingId){$pdo->prepare('UPDATE webchat_installations SET installation_key=? WHERE id=? AND tenant_id=?')->execute([bin2hex(random_bytes(20)),(int)$missingId,$tid]);}
   if($isPlatformTenant){
-   // El sitio principal se ancla al dominio canónico configurado y se consolida en una sola instalación.
-   // Esto elimina registros automáticos heredados de alias/hosts anteriores sin tocar sitios autorizados manualmente.
-   $official=zynkoEnsureOfficialWebchatInstallation($pdo,$tid,(int)$w['id']);
+   $query=$pdo->prepare('SELECT id,domain FROM webchat_installations WHERE tenant_id=? AND widget_id=? AND domain=? LIMIT 1');
+   $query->execute([$tid,(int)$w['id'],zynkoCanonicalWebchatHost()]);
+   $official=$query->fetch() ?: [];
    $officialSiteId=(int)($official['id']??0);
    $officialDomain=(string)($official['domain']??'');
   }
@@ -25,13 +16,10 @@ if($w){
  $q=appDb()->prepare('SELECT wi.*,u.name created_by_name FROM webchat_installations wi LEFT JOIN users u ON u.id=wi.created_by WHERE wi.tenant_id=? AND wi.widget_id=? ORDER BY CASE WHEN wi.id=? THEN 0 ELSE 1 END,wi.created_at DESC');$q->execute([$tid,$w['id'],$officialSiteId]);$inst=$q->fetchAll();$webStats['sites']=count($inst);foreach($inst as $site){if(!empty($site['enabled']))$webStats['active']++;if(!empty($site['last_seen_at']))$webStats['detected']++;}try{$sq=appDb()->prepare('SELECT COUNT(*) FROM webchat_visitors WHERE tenant_id=? AND widget_id=?');$sq->execute([$tid,$w['id']]);$webStats['visitors']=(int)$sq->fetchColumn();}catch(Throwable $e){}
 }
 $base=((!empty($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off')?'https':'http').'://'.($_SERVER['HTTP_HOST']??'localhost').rtrim(dirname($_SERVER['SCRIPT_NAME']??'/'),'/');
-$siteSnippets=[];foreach($inst as &$site){
+$siteSnippets=[];foreach($inst as $site){
  $siteKey=trim((string)($site['installation_key']??''));
- if($siteKey===''){
-   try{$siteKey=bin2hex(random_bytes(20));appDb()->prepare('UPDATE webchat_installations SET installation_key=? WHERE id=? AND tenant_id=?')->execute([$siteKey,(int)$site['id'],$tid]);$site['installation_key']=$siteKey;}catch(Throwable $ignore){$siteKey='';}
- }
  if($siteKey!=='')$siteSnippets[(int)$site['id']]=str_replace('\\/','/','<script src="'.$base.'/nivo-widget.js" data-zynko-key="'.$siteKey.'" async></script>');
-}unset($site);
+}
 $siteLimit=zynkoPlanLimit($zynkoPlanContext,'max_webchat_sites');$dailyLimit=zynkoPlanLimit($zynkoPlanContext,'max_daily_chats');$monthlyLimit=zynkoPlanLimit($zynkoPlanContext,'max_monthly_chats');$dailyUsage=zynkoPlanDailyChatUsage(appDb(),$tid);$monthlyUsage=zynkoPlanMonthlyChatUsage(appDb(),$tid);
 $activeSitesForPlan=0;foreach($inst as $site){if(empty($site['enabled']))continue;if($isPlatformTenant&&$officialSiteId>0&&(int)$site['id']===$officialSiteId)continue;$activeSitesForPlan++;}$siteLimitReached=$siteLimit!==null&&$activeSitesForPlan>=$siteLimit;
 ?>
@@ -102,7 +90,7 @@ $activeSitesForPlan=0;foreach($inst as $site){if(empty($site['enabled']))continu
   <label class="switch-line"><input name="accessibility_announcements" type="checkbox" <?=!array_key_exists('accessibility_announcements',$experience)||!empty($experience['accessibility_announcements'])?'checked':''?>><span class="switch-control"></span><span class="switch-label-text">Anuncios accesibles de mensajes</span></label>
   <label class="switch-line"><input name="sound_human_reply" type="checkbox" <?=!array_key_exists('sound_human_reply',$experience)||!empty($experience['sound_human_reply'])?'checked':''?>><span class="switch-control"></span><span class="switch-label-text">Sonido al responder un agente</span></label>
   <label class="switch-line"><input name="auto_scroll_messages" type="checkbox" <?=!array_key_exists('auto_scroll_messages',$experience)||!empty($experience['auto_scroll_messages'])?'checked':''?>><span class="switch-control"></span><span class="switch-label-text">Scroll inteligente al mensaje nuevo</span></label>
-  <label class="switch-line"><input name="offline_send_guard" type="checkbox" <?=!array_key_exists('offline_send_guard',$experience)||!empty($experience['offline_send_guard'])?'checked':''?>><span class="switch-control"></span><span class="switch-label-text">Avisar cuando tiempo real está reconectando</span></label>
+  <label class="switch-line"><input name="offline_send_guard" type="checkbox" <?=!array_key_exists('offline_send_guard',$experience)||!empty($experience['offline_send_guard'])?'checked':''?>><span class="switch-control"></span><span class="switch-label-text">Avisar cuando tiempo real está reconectando</span></label><label class="switch-line"><input name="survey_enabled" type="checkbox" <?=!array_key_exists('survey_enabled',$experience)||!empty($experience['survey_enabled'])?'checked':''?>><span class="switch-control"></span><span class="switch-label-text"><?=zynkoLanguage()==='en'?'Satisfaction survey':'Encuesta de satisfacción'?></span></label>
   <label class="switch-line"><input name="retry_failed_message" type="checkbox" <?=!array_key_exists('retry_failed_message',$experience)||!empty($experience['retry_failed_message'])?'checked':''?>><span class="switch-control"></span><span class="switch-label-text">Reintentar mensaje fallido</span></label>
  </div>
 </div></div>

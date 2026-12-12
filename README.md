@@ -1,4 +1,12 @@
-# Convención de base de datos — entrega API v029
+# ZYNKO v2.31.168 · Candidato acumulado
+
+Incluye WhatsApp con número propio, continuidad en Bandeja, Integraciones por empresa, NIVO y las correcciones de seguridad acumuladas. La validación de coexistencia y entrega real con Meta queda pendiente. WhatsApp compartido sigue suspendido.
+
+- [Preparación, requisitos, migración, pruebas reales y recuperación](docs/ZYNKO-2.31.168-actualizacion.md).
+- [Continuidad y resultados de QA](docs/ZYNKO-2.31.165-r12-continuidad.md).
+- Ayuda ES/EN en el sitio público → **Documentación e integración** y en **Documentación** del administrador.
+
+## Historial · Convención de base de datos de la entrega API v029
 
 ## PHP para instalaciones administradas por tu equipo
 
@@ -532,3 +540,17 @@ El manifiesto `bin/zynko-schedules.conf` incluye frecuencias **de ejemplo, desha
 - **Canales:** el selector NIVO consulta el catálogo conectado a la plataforma, respetando códigos anteriores; no convierte automáticamente un canal pendiente en operativo.
 - **Proveedores externos:** Meta Business Agent no es un endpoint de inferencia equivalente a OpenAI o Claude. Su habilitación y transferencia de control de hilos WhatsApp requieren autorización real de Meta, configuración del número y pruebas de handover. Esta entrega **no activa** Meta Business Agent ni Claude como proveedores de respuestas. Tampoco habilita cargos adicionales de tokens.
 - **Despliegue:** instalar primero en un entorno de pruebas, respaldar la base, ejecutar el upgrade en `database/upgrade-omnichannel.sql` una sola vez y comprobar la creación/edición de planes, fechas y el flujo de NIVO antes de publicar. La v035 no incluye credenciales.
+### Instalación web / Web installation
+
+Para una instalación nueva, genera 32 bytes aleatorios, codifícalos en 64 caracteres hexadecimales y entrega el valor a PHP mediante la variable privada de despliegue `ZYNKO_INSTALL_TOKEN`. Usa HTTPS o el servidor de desarrollo en loopback. Al abrir el instalador, autentícate como `installer` con ese valor. Conserva la misma sesión hasta finalizar y retira la variable al terminar.
+
+For a new installation, generate 32 random bytes, encode them as 64 hexadecimal characters and supply the value to PHP through the private deployment variable `ZYNKO_INSTALL_TOKEN`. Open the installer over HTTPS or a loopback development server, authenticate as `installer` with that value, and finish setup in the same browser session. Remove the variable after setup.
+
+Incluye `storage/uploads` y los adjuntos históricos de `public/uploads` en el respaldo privado coordinado con la base de datos. Apache debe aplicar las reglas de acceso del proyecto antes de abrir el sitio. En otro servidor web, deniega el acceso estático a los directorios de conversaciones y respuestas rápidas.
+
+Include `storage/uploads` and historical attachments under `public/uploads` in private backups taken together with the database. Enable the project's Apache access rules before opening the site. On other web servers, deny static requests to conversation and quick-reply upload directories.
+
+
+El instalador registra el identificador de la empresa de plataforma en la configuración privada mediante `ZYNKO_PLATFORM_TENANT_ID`. En una instalación anterior donde la empresa principal se creó después de otra empresa, configura esta variable con el ID verificado de la empresa principal antes de activar esta versión.
+
+The installer records the platform tenant identifier in the private deployment configuration as `ZYNKO_PLATFORM_TENANT_ID`. On an existing installation where the platform tenant was created after another tenant, set this variable to the verified platform tenant ID before activation.

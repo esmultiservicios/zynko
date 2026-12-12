@@ -1,5 +1,23 @@
 [
   {
+    "version": "2.31.168",
+    "date": "2026-12-11",
+    "title": "WhatsApp con número propio, Bandeja, NIVO y seguridad",
+    "title_en": "WhatsApp with your own number, Inbox, NIVO and security",
+    "changes": [
+      "Conserva las respuestas de WhatsApp en el hilo autorizado, identifica remitentes y adjuntos y protege la apertura de archivos.",
+      "Añade catálogo, conexiones por empresa, auditoría y diagnóstico, incluida la integración nativa de IZZY Empresarial.",
+      "Consolida el editor NIVO, los modos de menú, las fuentes aprobadas y las encuestas configuradas por sitio.",
+      "Refuerza el aislamiento, las credenciales y el envío idempotente de API. La validación real con Meta sigue pendiente."
+    ],
+    "changes_en": [
+      "Keeps WhatsApp replies in the authorized thread, identifies senders and attachments, and protects file access.",
+      "Adds a catalog, per-company connections, audit and diagnostics, including the native IZZY Enterprise integration.",
+      "Consolidates the NIVO editor, menu modes, approved sources, and site-specific surveys.",
+      "Strengthens isolation, credential handling and API send idempotency. Live Meta validation is pending."
+    ]
+  },
+  {
     "version": "2.31.165",
     "date": "2026-12-02",
     "title": "Seguridad de cuenta y gestión de incidencias",

@@ -190,6 +190,32 @@ SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TAB
 PREPARE zynko_stmt FROM @zynko_ddl;
 EXECUTE zynko_stmt;
 DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='api_keys' AND COLUMN_NAME='key_prefix' AND SEQ_IN_INDEX=1), 'SELECT 1','CREATE INDEX idx_api_key_prefix ON api_keys(key_prefix)');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+CREATE TABLE IF NOT EXISTS api_client_policies (
+ api_key_id BIGINT UNSIGNED NOT NULL PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
+ allowed_origins_json JSON NULL, allowed_ips_json JSON NULL, rate_limit_per_minute INT UNSIGNED NOT NULL DEFAULT 120,
+ require_https TINYINT(1) NOT NULL DEFAULT 1, active TINYINT(1) NOT NULL DEFAULT 1,
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ INDEX idx_api_policy_tenant(tenant_id,active)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS api_rate_limits (
+ api_key_id BIGINT UNSIGNED NOT NULL, bucket_minute CHAR(12) NOT NULL,
+ request_count INT UNSIGNED NOT NULL DEFAULT 0,
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ PRIMARY KEY(api_key_id,bucket_minute)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS api_idempotency (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
+ idempotency_key VARCHAR(190) NOT NULL, response_json JSON NOT NULL, http_status SMALLINT NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uq_api_idem(tenant_id,idempotency_key)
+);
+
 CREATE TABLE IF NOT EXISTS api_message_history (
   id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   tenant_id BIGINT UNSIGNED NOT NULL,
@@ -659,6 +685,396 @@ CREATE TABLE IF NOT EXISTS channel_webhook_batches (
     INDEX idx_webhook_batch_channel(tenant_id,channel_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Web Chat se actualiza durante mantenimiento antes de admitir tráfico HTTP.
+
+CREATE TABLE IF NOT EXISTS webchat_installations(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,widget_id BIGINT UNSIGNED NOT NULL,installation_key CHAR(40) NOT NULL,domain VARCHAR(255) NOT NULL,label VARCHAR(120) NULL,survey_questions JSON NULL,enabled TINYINT(1) NOT NULL DEFAULT 1,created_by BIGINT UNSIGNED NULL,first_seen_at DATETIME NULL,last_seen_at DATETIME NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE KEY uq_installation_key(installation_key),UNIQUE KEY uq_widget_domain(widget_id,domain),INDEX(tenant_id,enabled));
+
+CREATE TABLE IF NOT EXISTS nivo_rules (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,name VARCHAR(160) NOT NULL,keywords VARCHAR(500) NOT NULL,response TEXT NOT NULL,priority INT NOT NULL DEFAULT 100,active TINYINT(1) NOT NULL DEFAULT 1,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX idx_nivo_rules_tenant(tenant_id,active,priority)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS agent_presence (
+ tenant_id BIGINT UNSIGNED NOT NULL,
+ user_id BIGINT UNSIGNED NOT NULL,
+ status ENUM('online','busy','offline') NOT NULL DEFAULT 'online',
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ PRIMARY KEY(tenant_id,user_id),
+ INDEX idx_agent_presence_status(tenant_id,status,updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS conversation_surveys (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, conversation_id BIGINT UNSIGNED NOT NULL, visitor_id BIGINT UNSIGNED NULL, rating TINYINT UNSIGNED NULL, resolved TINYINT(1) NULL, nivo_helpful TINYINT(1) NULL, comment VARCHAR(1000) NULL, requested_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, responded_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uq_conversation_survey(tenant_id,conversation_id), INDEX idx_survey_tenant(tenant_id,responded_at,requested_at));
+
+CREATE TABLE IF NOT EXISTS webchat_security_events (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  widget_id BIGINT UNSIGNED NOT NULL,
+  installation_id BIGINT UNSIGNED NULL,
+  visitor_id BIGINT UNSIGNED NULL,
+  conversation_id BIGINT UNSIGNED NULL,
+  origin_domain VARCHAR(255) NULL,
+  ip_hash CHAR(64) NULL,
+  user_agent VARCHAR(500) NULL,
+  body_hash CHAR(64) NULL,
+  score SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  verdict ENUM('clean','suspicious','blocked') NOT NULL DEFAULT 'clean',
+  reasons_json JSON NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_wc_security_tenant_created(tenant_id,created_at),
+  INDEX idx_wc_security_ip_created(tenant_id,ip_hash,created_at),
+  INDEX idx_wc_security_body_created(tenant_id,body_hash,created_at),
+  INDEX idx_wc_security_verdict(tenant_id,verdict,created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS webchat_conversation_security (
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  conversation_id BIGINT UNSIGNED NOT NULL,
+  origin_domain VARCHAR(255) NULL,
+  ip_hash CHAR(64) NULL,
+  user_agent VARCHAR(500) NULL,
+  risk_score SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  verdict ENUM('clean','suspicious','blocked') NOT NULL DEFAULT 'clean',
+  blocked_events INT UNSIGNED NOT NULL DEFAULT 0,
+  last_reason VARCHAR(500) NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY(tenant_id,conversation_id),
+  INDEX idx_wc_conversation_security_verdict(tenant_id,verdict,risk_score)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_installations' AND COLUMN_NAME='installation_key'),
+ 'ALTER TABLE webchat_installations ADD COLUMN installation_key CHAR(40) NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bot_profiles' AND COLUMN_NAME='fallback_message'),
+ 'ALTER TABLE bot_profiles ADD COLUMN fallback_message TEXT NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bot_profiles' AND COLUMN_NAME='handoff_rules_json'),
+ 'ALTER TABLE bot_profiles ADD COLUMN handoff_rules_json JSON NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bot_profiles' AND COLUMN_NAME='business_hours_json'),
+ 'ALTER TABLE bot_profiles ADD COLUMN business_hours_json JSON NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bot_profiles' AND COLUMN_NAME='channel_policy_json'),
+ 'ALTER TABLE bot_profiles ADD COLUMN channel_policy_json JSON NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bot_profiles' AND COLUMN_NAME='knowledge_enabled'),
+ 'ALTER TABLE bot_profiles ADD COLUMN knowledge_enabled TINYINT(1) NOT NULL DEFAULT 0','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversations' AND COLUMN_NAME='archived_at'),
+ 'ALTER TABLE conversations ADD COLUMN archived_at DATETIME NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversations' AND COLUMN_NAME='deleted_at'),
+ 'ALTER TABLE conversations ADD COLUMN deleted_at DATETIME NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversations' AND COLUMN_NAME='deleted_by'),
+ 'ALTER TABLE conversations ADD COLUMN deleted_by BIGINT UNSIGNED NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_widgets' AND COLUMN_NAME='experience_json'),
+ 'ALTER TABLE webchat_widgets ADD COLUMN experience_json JSON NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='knowledge_sources' AND COLUMN_NAME='approval_status'),
+ 'ALTER TABLE knowledge_sources ADD COLUMN approval_status ENUM(''pending'',''approved'',''rejected'') NOT NULL DEFAULT ''pending''','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_surveys' AND COLUMN_NAME='resolved'),
+ 'ALTER TABLE conversation_surveys ADD COLUMN resolved TINYINT(1) NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_surveys' AND COLUMN_NAME='nivo_helpful'),
+ 'ALTER TABLE conversation_surveys ADD COLUMN nivo_helpful TINYINT(1) NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+-- Las fuentes conservan su estado explícito. Las nuevas sin decisión quedan pendientes.
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='knowledge_sources' AND COLUMN_NAME='approval_status' AND COLUMN_DEFAULT='approved'),
+ 'ALTER TABLE knowledge_sources ALTER COLUMN approval_status SET DEFAULT ''pending''','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+-- Las claves son identificadores públicos de instalación. Conservar todas las claves existentes.
+
+-- MariaDB anterior a 10.10: si faltan claves, pasar @zynko_webchat_seed en esta sesión
+-- como 64 dígitos hexadecimales generados con random_bytes(32) por el operador.
+SET @zynko_backfill = CASE
+ WHEN NOT EXISTS(SELECT 1 FROM webchat_installations WHERE installation_key IS NULL OR installation_key='') THEN 'SELECT 1'
+ WHEN CAST(@zynko_webchat_seed AS CHAR CHARACTER SET ascii) REGEXP '^[0-9A-Fa-f]{64}$' THEN
+   'UPDATE webchat_installations SET installation_key=LEFT(SHA2(CONCAT(UNHEX(@zynko_webchat_seed),CHAR(0),id),256),40) WHERE installation_key IS NULL OR installation_key='''''
+ ELSE 'UPDATE webchat_installations SET installation_key=LOWER(HEX(RANDOM_BYTES(20))) WHERE installation_key IS NULL OR installation_key='''''
+END;
+PREPARE zynko_stmt FROM @zynko_backfill;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_webchat_seed = NULL;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_installations' AND COLUMN_NAME='installation_key' AND IS_NULLABLE='YES'),
+ 'ALTER TABLE webchat_installations MODIFY installation_key CHAR(40) NOT NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_installations' AND INDEX_NAME='uq_installation_key'),
+ 'ALTER TABLE webchat_installations ADD UNIQUE INDEX uq_installation_key(installation_key)','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='messages' AND COLUMN_NAME='body' AND CHARACTER_SET_NAME<>'utf8mb4'),
+ 'ALTER TABLE messages MODIFY body TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+-- Registro público y servicios NIVO usan el esquema preparado por el operador.
+
+CREATE TABLE IF NOT EXISTS nivo_learning_queue (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  conversation_id BIGINT UNSIGNED NULL,
+  channel_type VARCHAR(40) NULL,
+  question VARCHAR(1200) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  normalized_question VARCHAR(1200) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  suggested_answer TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
+  source_hint VARCHAR(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
+  occurrences INT UNSIGNED NOT NULL DEFAULT 1,
+  status ENUM('pending','review','approved','rejected') NOT NULL DEFAULT 'pending',
+  first_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_seen_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  reviewed_by BIGINT UNSIGNED NULL,
+  reviewed_at DATETIME NULL,
+  INDEX idx_nivo_learning_tenant_status(tenant_id,status,last_seen_at),
+  INDEX idx_nivo_learning_conversation(tenant_id,conversation_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS registration_requests (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ company_name VARCHAR(160) NOT NULL,
+ business_id VARCHAR(80) NULL,
+ owner_name VARCHAR(160) NOT NULL,
+ phone VARCHAR(50) NULL,
+ email VARCHAR(190) NOT NULL UNIQUE,
+ password_hash VARCHAR(255) NOT NULL,
+ verification_code_hash VARCHAR(255) NOT NULL,
+ code_expires_at DATETIME NOT NULL,
+ attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+ send_count SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+ window_started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ last_sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ status ENUM('pending','verified','blocked') NOT NULL DEFAULT 'pending',
+ ip_address VARCHAR(64) NULL,
+ user_agent VARCHAR(500) NULL,
+ terms_version INT UNSIGNED NULL,
+ terms_accepted_at DATETIME NULL,
+ verified_at DATETIME NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ INDEX(status,code_expires_at), INDEX(ip_address,last_sent_at)
+);
+
+CREATE TABLE IF NOT EXISTS ai_provider_settings(
+ id TINYINT UNSIGNED NOT NULL PRIMARY KEY DEFAULT 1,
+ provider VARCHAR(30) NOT NULL DEFAULT 'openai', enabled TINYINT(1) NOT NULL DEFAULT 0,
+ api_key_ciphertext TEXT NULL, admin_key_ciphertext TEXT NULL,
+ model VARCHAR(120) NOT NULL DEFAULT 'gpt-6-luna', fallback_only TINYINT(1) NOT NULL DEFAULT 1,
+ monthly_budget_usd DECIMAL(12,4) NULL,
+ input_cost_per_million DECIMAL(12,6) NOT NULL DEFAULT 0.050000,
+ cached_input_cost_per_million DECIMAL(12,6) NOT NULL DEFAULT 0.005000,
+ output_cost_per_million DECIMAL(12,6) NOT NULL DEFAULT 0.250000,
+ max_output_tokens INT UNSIGNED NOT NULL DEFAULT 700,
+ remote_month_cost_usd DECIMAL(12,4) NULL, remote_cost_refreshed_at DATETIME NULL,
+ last_test_at DATETIME NULL, last_test_status VARCHAR(20) NULL, last_test_message VARCHAR(500) NULL,
+ updated_by BIGINT UNSIGNED NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS tenant_ai_settings(
+ tenant_id BIGINT UNSIGNED NOT NULL PRIMARY KEY, enabled TINYINT(1) NOT NULL DEFAULT 0,
+ allowed_channels_json JSON NULL, allowed_origins_json JSON NULL,
+ max_requests_per_minute INT UNSIGNED NOT NULL DEFAULT 60, redact_sensitive TINYINT(1) NOT NULL DEFAULT 1,
+ require_approved_knowledge TINYINT(1) NOT NULL DEFAULT 1, log_decisions TINYINT(1) NOT NULL DEFAULT 1,
+ updated_by BIGINT UNSIGNED NULL,
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS ai_usage_logs(
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
+ conversation_id BIGINT UNSIGNED NULL, provider VARCHAR(30) NOT NULL DEFAULT 'openai',
+ channel_type VARCHAR(50) NOT NULL, model VARCHAR(120) NOT NULL, request_id VARCHAR(190) NULL,
+ input_tokens BIGINT UNSIGNED NOT NULL DEFAULT 0, cached_input_tokens BIGINT UNSIGNED NOT NULL DEFAULT 0,
+ output_tokens BIGINT UNSIGNED NOT NULL DEFAULT 0, estimated_cost_usd DECIMAL(14,8) NOT NULL DEFAULT 0,
+ status ENUM('ok','error','blocked') NOT NULL DEFAULT 'ok', error_message VARCHAR(1000) NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ INDEX idx_ai_usage_tenant_month(tenant_id,created_at), INDEX idx_ai_usage_provider_month(provider,created_at), INDEX idx_ai_usage_conversation(conversation_id)
+);
+
+CREATE TABLE IF NOT EXISTS nivo_conversation_memory(
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  conversation_id BIGINT UNSIGNED NOT NULL,
+  summary TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
+  current_intent VARCHAR(120) NULL,
+  language VARCHAR(12) NULL,
+  entities_json JSON NULL,
+  requirements_json JSON NULL,
+  open_questions_json JSON NULL,
+  commercial_state_json JSON NULL,
+  last_user_message TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY(tenant_id,conversation_id),
+  INDEX idx_nivo_memory_updated(tenant_id,updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS nivo_prospects(
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  conversation_id BIGINT UNSIGNED NOT NULL,
+  contact_id BIGINT UNSIGNED NULL,
+  product_interest VARCHAR(190) NULL,
+  business_type VARCHAR(190) NULL,
+  city VARCHAR(160) NULL,
+  user_count VARCHAR(80) NULL,
+  branch_count VARCHAR(80) NULL,
+  needs_json JSON NULL,
+  evaluated_plan VARCHAR(190) NULL,
+  demo_url VARCHAR(500) NULL,
+  demo_sent TINYINT(1) NOT NULL DEFAULT 0,
+  status VARCHAR(80) NOT NULL DEFAULT 'new',
+  metadata_json JSON NULL,
+  next_follow_up_at DATETIME NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_nivo_prospect_conversation(tenant_id,conversation_id),
+  INDEX idx_nivo_prospect_status(tenant_id,status,updated_at),
+  INDEX idx_nivo_prospect_followup(tenant_id,next_follow_up_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS nivo_knowledge_chunks(
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  source_id BIGINT UNSIGNED NOT NULL,
+  chunk_index INT UNSIGNED NOT NULL,
+  title VARCHAR(255) NULL,
+  content TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL,
+  content_hash CHAR(64) NOT NULL,
+  embedding_json LONGTEXT NULL,
+  embedding_model VARCHAR(120) NULL,
+  source_updated_at DATETIME NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_nivo_chunk(tenant_id,source_id,chunk_index),
+  INDEX idx_nivo_chunk_tenant_source(tenant_id,source_id),
+  INDEX idx_nivo_chunk_hash(tenant_id,content_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS nivo_followup_suggestions(
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  tenant_id BIGINT UNSIGNED NOT NULL,
+  conversation_id BIGINT UNSIGNED NOT NULL,
+  reason VARCHAR(500) NULL,
+  suggested_days INT UNSIGNED NULL,
+  status ENUM('pending','accepted','dismissed') NOT NULL DEFAULT 'pending',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_nivo_followup_suggestion(tenant_id,status,created_at),
+  INDEX idx_nivo_followup_conversation(tenant_id,conversation_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT IGNORE INTO ai_provider_settings(id,provider,enabled,model,fallback_only) VALUES(1,'openai',0,'gpt-6-luna',1);
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tenants' AND COLUMN_NAME='business_id'),
+ 'SELECT 1','ALTER TABLE tenants ADD COLUMN business_id VARCHAR(80) NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tenants' AND COLUMN_NAME='contact_phone'),
+ 'SELECT 1','ALTER TABLE tenants ADD COLUMN contact_phone VARCHAR(50) NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tenants' AND COLUMN_NAME='registration_source'),
+ 'SELECT 1','ALTER TABLE tenants ADD COLUMN registration_source VARCHAR(30) NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='users' AND COLUMN_NAME='email_verified_at'),
+ 'SELECT 1','ALTER TABLE users ADD COLUMN email_verified_at DATETIME NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='registration_requests' AND COLUMN_NAME='terms_version'),
+ 'SELECT 1','ALTER TABLE registration_requests ADD COLUMN terms_version INT UNSIGNED NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='registration_requests' AND COLUMN_NAME='terms_accepted_at'),
+ 'SELECT 1','ALTER TABLE registration_requests ADD COLUMN terms_accepted_at DATETIME NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tenant_ai_settings' AND COLUMN_NAME='allowed_origins_json'),
+ 'SELECT 1','ALTER TABLE tenant_ai_settings ADD COLUMN allowed_origins_json JSON NULL');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tenant_ai_settings' AND COLUMN_NAME='max_requests_per_minute'),
+ 'SELECT 1','ALTER TABLE tenant_ai_settings ADD COLUMN max_requests_per_minute INT UNSIGNED NOT NULL DEFAULT 60');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tenant_ai_settings' AND COLUMN_NAME='redact_sensitive'),
+ 'SELECT 1','ALTER TABLE tenant_ai_settings ADD COLUMN redact_sensitive TINYINT(1) NOT NULL DEFAULT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tenant_ai_settings' AND COLUMN_NAME='require_approved_knowledge'),
+ 'SELECT 1','ALTER TABLE tenant_ai_settings ADD COLUMN require_approved_knowledge TINYINT(1) NOT NULL DEFAULT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tenant_ai_settings' AND COLUMN_NAME='log_decisions'),
+ 'SELECT 1','ALTER TABLE tenant_ai_settings ADD COLUMN log_decisions TINYINT(1) NOT NULL DEFAULT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
 -- Preguntas de satisfacción opcionales por instalación.
 SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS
  WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_installations' AND COLUMN_NAME='survey_questions'),
@@ -693,3 +1109,12 @@ CREATE TABLE IF NOT EXISTS tenant_integration_connections (
   UNIQUE KEY uq_integration_installation (tenant_id,product_code,installation_ref),
   KEY ix_integration_key (tenant_id,api_key_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Preserve interrupted campaign deliveries for operator reconciliation.
+SET @campaign_state_sql = IF(EXISTS(
+ SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+ AND TABLE_NAME='campaign_recipients' AND COLUMN_NAME='status' AND COLUMN_TYPE NOT LIKE '%uncertain%'
+), 'ALTER TABLE campaign_recipients MODIFY status ENUM(''pending'',''queued'',''sent'',''delivered'',''failed'',''skipped'',''uncertain'') NOT NULL DEFAULT ''pending''', 'SELECT 1');
+PREPARE campaign_state_stmt FROM @campaign_state_sql;
+EXECUTE campaign_state_stmt;
+DEALLOCATE PREPARE campaign_state_stmt;

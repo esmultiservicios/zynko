@@ -28,9 +28,8 @@ final class NotificationService
 
     private function platformTenantId(): int
     {
-        $platformId=(int)($this->pdo->query("SELECT id FROM tenants WHERE LOWER(REPLACE(TRIM(name),' ','')) IN ('esmultiservicios','esmultsiervicios') OR LOWER(slug) LIKE 'es-multiservicios%' OR LOWER(slug) LIKE 'es-multsiervicios%' ORDER BY id ASC LIMIT 1")->fetchColumn()?:0);
-        if (!$platformId) $platformId=(int)$this->pdo->query('SELECT MIN(id) FROM tenants')->fetchColumn();
-        return $platformId;
+        require_once __DIR__.'/../Support/Plan.php';
+        return zynkoPlatformTenantId($this->pdo);
     }
 
     /** Platform account-security mail must never use a customer's unrelated mailbox. */

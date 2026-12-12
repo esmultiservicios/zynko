@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once dirname(__DIR__).'/Support/ConversationAttachment.php';
 
 /** Copy an existing authenticated message to the normal send pipeline. Never fetch a user-supplied URL. */
 final class InboxMessageForward
@@ -23,7 +24,7 @@ final class InboxMessageForward
         $exts=['image/jpeg'=>'jpg','image/png'=>'png','image/webp'=>'webp','application/pdf'=>'pdf','text/plain'=>'txt','audio/mpeg'=>'mp3','audio/ogg'=>'ogg','video/mp4'=>'mp4','application/msword'=>'doc','application/vnd.openxmlformats-officedocument.wordprocessingml.document'=>'docx','application/vnd.ms-excel'=>'xls','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'=>'xlsx'];
         $gateway=new ChannelProviderGateway($pdo,$root);
         $media=[];$created=[];$total=0;
-        $dir=$root.'/public/uploads/chat/'.$tenantId.'/'.$targetConversation;
+        $dir=$root.'/storage/uploads/chat/'.$tenantId.'/'.$targetConversation;
         try{
             foreach($assets as $asset){
                 if(!is_array($asset))throw new RuntimeException('Adjunto original inválido.');
@@ -41,8 +42,8 @@ final class InboxMessageForward
                     $download=$gateway->downloadProviderMedia($source,(string)$asset['provider_id']);$bytes=$download['bytes']??'';
                 }else{
                     if(!preg_match('#^uploads/(chat|quick-replies|quick_replies)/'.preg_quote((string)$tenantId,'#').'/[A-Za-z0-9_./-]+$#D',$url,$match)||str_contains($url,'..'))throw new RuntimeException('Adjunto original fuera del espacio autorizado.');
-                    $base=realpath($root.'/public/uploads/'.$match[1].'/'.$tenantId);$path=realpath($root.'/public/'.$url);
-                    if(!$base||!$path||!str_starts_with($path,$base.DIRECTORY_SEPARATOR)||!is_file($path)||filesize($path)>10*1024*1024)throw new RuntimeException('El archivo original no está disponible o supera 10 MB.');
+                    $path=ConversationAttachment::path($root,$url,$tenantId,$sourceConversation);
+                    if(!$path||filesize($path)>10*1024*1024)throw new RuntimeException('El archivo original no está disponible o supera 10 MB.');
                     $bytes=file_get_contents($path);
                 }
                 if(!is_string($bytes)||$bytes===''||strlen($bytes)>10*1024*1024)throw new RuntimeException('El archivo original no está disponible o supera 10 MB.');

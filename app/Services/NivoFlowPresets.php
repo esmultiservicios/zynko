@@ -50,6 +50,7 @@ final class NivoFlowPresets
             };
             $entry=['next'=>$opening,'handoff'=>'request_human'];
             if(in_array($key,['general','es-services','outside','knowledge'],true))$entry['query']='lookup';
+            if($key==='general')unset($entry['query'],$entry['handoff']);
             $add('start','start',1,0,$entry);
             if(in_array($key,['general','es-services'],true)){
                 $options=[];
@@ -57,9 +58,9 @@ final class NivoFlowPresets
                     $options[]=$option($labels[$intent],$intent,$intent==='products'?($company?'products':'product_ask'):$intent.'_ask');
                 }
                 $options[]=$option($labels['human'],'human','request_human');
-                $greeting=$key==='general'?$t('Elige una opción o escribe tu pregunta','Choose an option or type your question'):
+                $greeting=$key==='general'?$t("¡Bienvenido a {{company}}! 👋\nSoy NIVO, tu asistente virtual. Selecciona una opción para comenzar.","Welcome to {{company}}! 👋\nI’m NIVO, your virtual assistant. Select an option to begin."):
                     $t("¡Bienvenido a {{company}}! 👋\n¿En qué podemos ayudarle hoy?","Welcome to {{company}}! 👋\nHow can we help you today?");
-                $add('main','menu',1,1,['text'=>$greeting,'variable'=>'intent','options'=>$options,'fallback'=>'lookup']);
+                $add('main','menu',1,1,['text'=>$greeting,'variable'=>'intent','options'=>$options]+($key==='general'?['menuMode'=>'required']:['fallback'=>'lookup']));
             }
             if($company){
                 $add('products','menu',1,2,['text'=>$t('¿Sobre qué producto desea información?','Which product would you like to learn about?'),'variable'=>'product','options'=>[

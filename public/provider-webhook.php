@@ -25,7 +25,7 @@ try{
     if(isset($payload['session_id'],$payload['event'])&&isset($_SERVER['HTTP_X_ZYNKO_QR_TOKEN'])){
         $session=(string)$payload['session_id'];$rows=$ingress->findQr($session);if(count($rows)!==1)webhookOut(count($rows)>1?409:404,['ok'=>false]);$ch=$rows[0];$token=ChannelSecurity::secret((string)($ch['token_ciphertext']??''),$env);
         if($token===''||!hash_equals($token,(string)$_SERVER['HTTP_X_ZYNKO_QR_TOKEN']))webhookOut(403,['ok'=>false]);
-        ChannelSchema::ensure($pdo);
+
         if($payload['event']==='status'){$ingress->recordHealth($ch,!empty($payload['connected'])?'connected':'warning',(string)($payload['phone']??''));webhookOut(200,['ok'=>true]);}
         if($payload['event']==='message'){
             $from=(string)($payload['from']??'');if(!preg_match('/^[0-9]+(?::[0-9]+)?@s\.whatsapp\.net$/D',$from))webhookOut(200,['ok'=>true,'processed'=>0]);$from=preg_replace('/[:@].*$/','',$from);$media=[];$m=$payload['attachment']??null;
@@ -39,7 +39,7 @@ try{
         $settings=ChannelSecurity::settings($hint);
         $secret=ChannelSecurity::webhookSecret($hint,$env,!empty($settings['telegram_webhook_secret'])?'telegram_webhook_secret':'verify_token');
         if($secret===''||!hash_equals($secret,(string)($_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN']??'')))webhookOut(403,['ok'=>false]);
-        ChannelSchema::ensure($pdo);$m=$payload['message']??$payload['edited_message']??null;
+        $m=$payload['message']??$payload['edited_message']??null;
         if(is_array($m)){$from=(string)($m['chat']['id']??'');$text=(string)($m['text']??$m['caption']??'');$media=[];foreach(['photo','video','voice','audio','document','sticker'] as $kind){$f=$m[$kind]??null;if($kind==='photo'&&is_array($f))$f=end($f);if(is_array($f)&&!empty($f['file_id'])){$media[]=['provider_id'=>(string)$f['file_id'],'provider_type'=>$kind,'name'=>(string)($f['file_name']??$kind),'mime'=>(string)($f['mime_type']??'')];if($text==='')$text='['.$kind.']';break;}}$processed=$ingress->handle($hint,[ChannelWebhookEvents::message($from,$text,(string)($m['message_id']??''),(string)($m['from']['first_name']??''),false,$media,(int)($m['date']??0))]);}
         webhookOut(200,['ok'=>true,'processed'=>$processed]);
     }
@@ -54,7 +54,7 @@ try{
         if($batch['type']==='whatsapp_template'){
             $q=$pdo->prepare("SELECT ch.* FROM channels ch JOIN tenants t ON t.id=ch.tenant_id WHERE ch.type='whatsapp' AND (ch.external_account_id=? OR JSON_UNQUOTE(JSON_EXTRACT(ch.settings_json,'$.business_id'))=?) AND ch.status<>'disconnected' AND t.status NOT IN ('suspended','closed')");$q->execute([$batch['account'],$batch['account']]);$matches=[];foreach($q->fetchAll() as $ch){if(($hint&&(int)$hint['id']!==(int)$ch['id'])||ChannelSecurity::mode($ch)==='qr_bridge'||!ChannelSecurity::verifiesMeta($raw,$signature,ChannelSecurity::metaSecret($ch,$env)))continue;$authenticated=true;$matches[(int)$ch['tenant_id']][]=$ch;}
             // A WABA shared across different tenants is not assigned implicitly.
-            if(count($matches)===1){if(!$schemaReady){ChannelSchema::ensure($pdo);$schemaReady=true;}$matched++;}if(count($matches)>1)$ambiguous++;
+            if(count($matches)===1){if(!$schemaReady){$schemaReady=true;}$matched++;}if(count($matches)>1)$ambiguous++;
             if(count($matches)===1)foreach(reset($matches) as $ch)foreach($batch['events'] as $event){if(!preg_match('/^[0-9]{1,30}$/D',(string)$event['external']))continue;$pdo->prepare('INSERT INTO channel_template_events(channel_id,tenant_id,provider_template_id,template_name,language,event_status) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE template_name=VALUES(template_name),language=VALUES(language),event_status=VALUES(event_status)')->execute([(int)$ch['id'],(int)$ch['tenant_id'],$event['external'],mb_substr($event['name'],0,160),mb_substr($event['language'],0,20),mb_substr($event['status'],0,40)]);$processed++;}continue;
         }
         $channels=$ingress->findMeta($batch['type'],$batch['asset'],$batch['account']);$authorized=[];
@@ -68,12 +68,12 @@ try{
         if(count($authorized)!==1){
             if(count($authorized)>1){
                 $ambiguous++;
-                if(!$schemaReady){ChannelSchema::ensure($pdo);$schemaReady=true;}
+                if(!$schemaReady){$schemaReady=true;}
                 foreach($authorized as $ch)$ingress->recordWebhook($ch,200,'ambiguous_asset',count($batch['events']),0);
             }
             continue;
         }
-        if(!$schemaReady){ChannelSchema::ensure($pdo);$schemaReady=true;}
+        if(!$schemaReady){$schemaReady=true;}
         $matched++;$ch=$authorized[0];
         $events=$batch['events'];$details=[];
         try{

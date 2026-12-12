@@ -25,6 +25,9 @@ error_log
 
 # Uploads persistentes del servidor
 public/uploads/*
+storage/uploads/
+/bridge/whatsapp-qr/node_modules/
+/bridge/whatsapp-qr/sessions/
 
 # Sistema / editor
 .DS_Store

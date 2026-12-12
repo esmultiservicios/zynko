@@ -12,6 +12,12 @@ require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 
 $root = dirname(__DIR__);
 
+const WS_MAX_CLIENTS = 192;
+const WS_MAX_PENDING = 24;
+const WS_HANDSHAKE_SECONDS = 10;
+const WS_MAX_INPUT_BYTES = 8192;
+const WS_MAX_QUEUE_BYTES = 2 * 1024 * 1024;
+
 function wsEnv(string $path): array
 {
     $values = @parse_ini_file($path, false, INI_SCANNER_RAW);
@@ -65,14 +71,15 @@ function decodeFrame(string &$buffer): ?array
         $position = 10;
     }
 
-    $mask = '';
-    if ($masked) {
-        if (strlen($buffer) < $position + 4) {
-            return null;
-        }
-        $mask = substr($buffer, $position, 4);
-        $position += 4;
+    if (!$masked || $length > WS_MAX_INPUT_BYTES || ($opcode >= 8 && $length > 125)) {
+        return ['opcode' => 8, 'payload' => ''];
     }
+
+    if (strlen($buffer) < $position + 4) {
+        return null;
+    }
+    $mask = substr($buffer, $position, 4);
+    $position += 4;
 
     if (strlen($buffer) < $position + $length) {
         return null;
@@ -81,10 +88,8 @@ function decodeFrame(string &$buffer): ?array
     $payload = substr($buffer, $position, $length);
     $buffer = substr($buffer, $position + $length);
 
-    if ($masked) {
-        for ($index = 0; $index < $length; $index++) {
-            $payload[$index] = $payload[$index] ^ $mask[$index % 4];
-        }
+    for ($index = 0; $index < $length; $index++) {
+        $payload[$index] = $payload[$index] ^ $mask[$index % 4];
     }
 
     return ['opcode' => $opcode, 'payload' => $payload];
@@ -132,12 +137,14 @@ function handshake($socket, string $request, array $env, PDO $db): ?array
 
 function queueFrame(array &$client, string $payload, int $opcode = 1): void
 {
-    $client['out'] .= frame($payload, $opcode);
-
-    // A slow/disconnected browser must never consume unbounded server memory.
-    if (strlen($client['out']) > 2 * 1024 * 1024) {
+    if ($client['drop']) return;
+    $length = strlen($payload);
+    $headerBytes = $length <= 125 ? 2 : ($length <= 65535 ? 4 : 10);
+    if (strlen($client['out']) + $length + $headerBytes > WS_MAX_QUEUE_BYTES) {
         $client['drop'] = true;
+        return;
     }
+    $client['out'] .= frame($payload, $opcode);
 }
 
 function currentVisitorConversation(PDO $pdo, int $tenantId, int $visitorId): int
@@ -175,6 +182,23 @@ function webchatMayReceiveEvent(PDO $pdo, array &$client, array $payload, array 
     } catch (PDOException $error) {
         return false;
     }
+}
+
+/** Match the public widget's HTTP message fields and refresh notifications. */
+function webchatEvent(array $event): ?array
+{
+    $data = $event['data'];
+    $public = ['conversation_id' => (int)($data['conversation_id'] ?? 0)];
+    if ($event['event'] === 'message.created' && is_array($data['message'] ?? null)) {
+        $fields = ['id','uuid','conversation_id','direction','sender_type','sender_user_id',
+            'sender_name','type','body','media_json','status','sent_at','created_at'];
+        $public['message'] = array_intersect_key($data['message'],array_flip($fields));
+    } elseif (!in_array($event['event'], ['conversation.assigned','conversation.updated',
+        'conversation.resolved','conversation.closed'],true)) {
+        return null;
+    }
+    $event['data'] = $public;
+    return $event;
 }
 
 $env = wsEnv(zynkoEnvFile($root));
@@ -260,7 +284,17 @@ while (true) {
     $write = [];
     $except = [];
 
-    foreach ($clients as $client) {
+    $pending = 0;
+    $now = microtime(true);
+    foreach ($clients as $id => $client) {
+        if (!$client['handshake']) {
+            if ($now - $client['connected'] >= WS_HANDSHAKE_SECONDS) {
+                fclose($client['socket']);
+                unset($clients[$id]);
+                continue;
+            }
+            $pending++;
+        }
         $read[] = $client['socket'];
         if ($client['out'] !== '') {
             $write[] = $client['socket'];
@@ -273,6 +307,10 @@ while (true) {
         if ($socket === $server) {
             $new = @stream_socket_accept($server, 0);
             if ($new) {
+                if (count($clients) >= WS_MAX_CLIENTS || $pending >= WS_MAX_PENDING) {
+                    fclose($new);
+                    continue;
+                }
                 stream_set_blocking($new, false);
                 $clients[(int) $new] = [
                     'socket' => $new,
@@ -281,7 +319,7 @@ while (true) {
                     'out' => '',
                     'drop' => false,
                     'auth' => null,
-                    'connected' => time()
+                    'connected' => microtime(true)
                 ];
             }
             continue;
@@ -436,13 +474,21 @@ while (true) {
                 fwrite(STDERR, "Realtime outbox: MySQL reconectado; eventos pendientes desde #{$lastEvent}.\n");
             }
             $statement = $pdo->prepare(
-                'SELECT id,tenant_id,event_type,entity_type,entity_id,payload_json,created_at '
-                . 'FROM realtime_events WHERE id>? ORDER BY id ASC LIMIT 500'
+                "SELECT e.id,e.tenant_id,e.event_type,e.entity_type,e.entity_id,e.payload_json,e.created_at,
+                    COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.conversation_id')),
+                        IF(e.entity_type='conversation',e.entity_id,NULL)) AS scoped_conversation,
+                    c.id AS visible_conversation,c.deleted_at
+                 FROM realtime_events e LEFT JOIN conversations c ON c.tenant_id=e.tenant_id AND c.api_only=0
+                    AND c.id=CAST(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.conversation_id')),
+                        IF(e.entity_type='conversation',e.entity_id,NULL)) AS UNSIGNED)
+                 WHERE e.id>? ORDER BY e.id LIMIT 500"
             );
             $statement->execute([$lastEvent]);
 
             foreach ($statement as $event) {
                 $lastEvent = max($lastEvent, (int) $event['id']);
+                if ((int)$event['scoped_conversation'] > 0 && (!$event['visible_conversation']
+                    || ($event['deleted_at'] !== null && $event['event_type'] !== 'conversation.deleted'))) continue;
                 $data = json_decode((string) $event['payload_json'], true);
                 if (!is_array($data)) {
                     $data = [];
@@ -458,6 +504,8 @@ while (true) {
                     'created_at' => $event['created_at']
                 ];
                 $encoded = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $publicEvent = webchatEvent($payload);
+                $visitorFrame = $publicEvent === null ? null : json_encode($publicEvent,JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
                 foreach ($clients as $clientId => &$client) {
                     if (!$client['handshake']) {
@@ -466,11 +514,12 @@ while (true) {
                     if ((int) ($client['auth']['tenant_id'] ?? 0) !== (int) $event['tenant_id']) {
                         continue;
                     }
-                    if (!webchatMayReceiveEvent($pdo, $client, $payload, $event)) {
+                    $visitor = $client['auth']['aud'] === 'webchat';
+                    if ($visitor && ($visitorFrame === null || !webchatMayReceiveEvent($pdo, $client, $payload, $event))) {
                         continue;
                     }
 
-                    queueFrame($client, $encoded);
+                    queueFrame($client, $visitor ? $visitorFrame : $encoded);
                 }
                 unset($client);
             }

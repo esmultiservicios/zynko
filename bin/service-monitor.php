@@ -12,9 +12,8 @@ $dsn = 'mysql:host=' . ($env['DB_HOST'] ?? '127.0.0.1') . ';port=' . ($env['DB_P
 try {
     $pdo = new PDO($dsn, $env['DB_USERNAME'] ?? 'root', $env['DB_PASSWORD'] ?? '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
     $pdo->exec('SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci');
-    $q = $pdo->query("SELECT id FROM tenants WHERE LOWER(REPLACE(TRIM(name),' ','')) IN ('esmultiservicios','esmultsiervicios') OR LOWER(slug) LIKE 'es-multiservicios%' OR LOWER(slug) LIKE 'es-multsiervicios%' ORDER BY id ASC LIMIT 1");
-    $tenantId = (int)($q->fetchColumn() ?: 0);
-    if ($tenantId <= 0) $tenantId = (int)($pdo->query('SELECT MIN(id) FROM tenants')->fetchColumn() ?: 0);
+    require_once $root.'/app/Support/Plan.php';
+    $tenantId = zynkoPlatformTenantId($pdo);
     if ($tenantId <= 0) throw new RuntimeException('No existe empresa principal para monitoreo.');
     require_once $root . '/app/Services/ServiceMonitor.php';
     $monitor = new ZynkoServiceMonitor($pdo, $root, $env, $tenantId);

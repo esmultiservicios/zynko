@@ -255,7 +255,7 @@ body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!imp
   color:#fff!important;
   border-color:var(--nivo-button)!important;
 }
-#nivo-flow-builder .secondary-action[data-tone]:not(:disabled):hover { filter:brightness(1.15); }
+#nivo-flow-builder .secondary-action[data-tone]:not(:disabled):hover { filter:brightness(.88); }
 #nivo-flow-builder .secondary-action[data-tone] > i { color:var(--nivo-button-icon)!important; }
 #nivo-flow-builder :is([data-flow-action=save],[data-flow-action=simulate]) {
   background:var(--nivo-button-blue)!important; color:#fff!important;
@@ -263,6 +263,8 @@ body.nivo-flow-entry:not(.zynko-section-ready) main #behavior { display:none!imp
 #nivo-flow-builder [data-flow-action=simulate] { background:var(--nivo-button-purple)!important; }
 #nivo-flow-builder [data-flow-action=save] i { color:#bbd9ff!important; }
 #nivo-flow-builder [data-flow-action=simulate] i { color:#e2ceff!important; }
+#nivo-flow-builder .primary { background:var(--nivo-button-teal)!important;color:#fff!important;border-color:var(--nivo-button-teal)!important; }
+#nivo-flow-builder :is(.primary,[data-flow-action=save],[data-flow-action=simulate]):not(:disabled):hover { filter:brightness(.88); }
 #nivo-flow-builder .primary i { color:#afffdf!important; }
 #nivo-flow-builder .danger i { color:#ffc8d2!important; }
 #nivo-flow-builder :is(.nivo-flow-tabs,.nivo-flow-type-heading,.nivo-flow-tool-mode,.nivo-flow-symbol,.nivo-flow-table) i { color:var(--nivo-ink,var(--nivo-icon-teal))!important; }

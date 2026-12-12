@@ -13,6 +13,13 @@ function verifyHardening(bool $condition,string $case): void
     echo "OK $case\n";
 }
 
+$proxyPeer = ['REMOTE_ADDR'=>'192.0.2.10','HTTP_X_FORWARDED_FOR'=>'203.0.113.9, 198.51.100.10, 192.0.2.11'];
+$proxyConfig = ['ZYNKO_VISITOR_PROXY_IPS'=>'192.0.2.10,192.0.2.11'];
+verifyHardening(ZynkoTransport::visitorAddress($proxyPeer,[])==='192.0.2.10','Sin proxy autorizado se usa el par HTTP');
+verifyHardening(ZynkoTransport::visitorAddress($proxyPeer,$proxyConfig)==='198.51.100.10','La cadena termina en el primer salto no autorizado');
+$proxyPeer['HTTP_X_FORWARDED_FOR']='198.51.100.10, invalid';
+verifyHardening(ZynkoTransport::visitorAddress($proxyPeer,$proxyConfig)==='192.0.2.10','Una cadena ambigua mantiene el límite del par HTTP');
+
 $env=['APP_KEY'=>bin2hex(random_bytes(32)),'APP_URL'=>'https://example.test/zynko','ZYNKO_TRUSTED_HTTPS_PROXIES'=>'192.0.2.10,2001:db8::1'];
 verifyHardening(ZynkoTransport::recoveryBase($env)==='https://example.test/zynko/','Canonical recovery URL');
 verifyHardening(!ZynkoTransport::isHttps(['HTTP_ORIGIN'=>'https://example.test','HTTP_X_FORWARDED_PROTO'=>'https','REMOTE_ADDR'=>'192.0.2.4'],$env),'Untrusted proxy and HTTPS Origin cannot authorize transport');

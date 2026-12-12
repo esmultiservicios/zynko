@@ -212,3 +212,17 @@ Si el visitante continúa inactivo hasta el segundo tiempo, ZYNKO cierra la conv
 - El tiempo real usa WebSocket como vía principal y reconciliación HTTP como respaldo.
 - Salud del sistema distingue daemon interno, endpoint público, proxy y capacidad de control desde PHP.
 - Las encuestas se consultan desde **NIVO IA → Encuestas y satisfacción**.
+
+
+### Sesiones y archivos / Sessions and files
+
+Para volver a abrir un adjunto, entra en la conversación desde la misma sesión del widget. Si el sitio alcanza temporalmente el límite de visitantes nuevos, espera unos minutos y vuelve a abrir el chat. Una sesión vigente puede seguir consultando su conversación.
+
+To reopen an attachment, open its conversation from the same widget session. If the site temporarily reaches its limit for new visitors, wait a few minutes before opening the chat again. Existing sessions can continue reading their conversations.
+
+
+### Visitantes detrás de un proxy inverso / Visitors behind a reverse proxy
+
+El operador puede declarar las IP exactas de los proxies de entrada en la configuración externa mediante `ZYNKO_VISITOR_PROXY_IPS`. Cada proxy debe sobrescribir X-Forwarded-For con su par real o añadir la IP de ese par. La aplicación recorre la cadena desde el servidor y utiliza el primer salto no autorizado como origen. Un cliente directo no puede seleccionar la cuota enviando cabeceras. Con un NAT sin identidad individual verificable se utiliza la dirección compartida. Las sesiones válidas continúan al alcanzar el límite de altas.
+
+Configure exact ingress proxy IPs in the private deployment configuration. Each trusted hop must overwrite X-Forwarded-For with its transport peer or append that peer. The first untrusted hop identifies the source. A direct client cannot set its quota identity through headers. Visitors behind an opaque NAT share one source quota. Existing visitor sessions can continue when the registration limit is reached.

@@ -86,34 +86,110 @@ final class InboundEmailService {
         $this->pdo->commit();return $id;
         }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $e;}
     }
-    private function ingest(int $tenantId,int $channelId,string $externalId,string $email,string $name,string $subject,string $body,string $sentAt): bool {
+    /** true = inserted, false = already persisted on this channel, null = capacity deferred. */
+    private function ingest(int $tenantId,int $channelId,string $externalId,string $email,string $name,string $subject,string $body,string $sentAt,?string $oldImapId=null): ?bool {
         $externalId=mb_substr(trim($externalId),0,190);
-        $legacyId=$externalId;
+        $legacyId=$oldImapId===null?$externalId:mb_substr($oldImapId,0,190);
         if ($externalId==='') {
             $identity=$email.'|'.$subject.'|'.$sentAt.'|'.$body;
             $legacyId='email:'.sha1($identity);
             $externalId='email:'.hash('sha256',$identity);
         }
-        $q=$this->pdo->prepare('SELECT id FROM messages WHERE tenant_id=? AND external_message_id IN (?,?) LIMIT 1');
-        $q->execute([$tenantId,$externalId,$legacyId]);
-        if ($q->fetchColumn()) return false;
-        $q=$this->pdo->prepare('SELECT id FROM contacts WHERE tenant_id=? AND email=? ORDER BY id LIMIT 1');$q->execute([$tenantId,$email]);$contactId=(int)$q->fetchColumn();
-        if(!$contactId){$this->pdo->prepare('INSERT INTO contacts(tenant_id,uuid,name,email) VALUES(?,?,?,?)')->execute([$tenantId,$this->uuid4(),$name?:$email,$email]);$contactId=(int)$this->pdo->lastInsertId();}
-        $q=$this->pdo->prepare("SELECT id FROM conversations WHERE tenant_id=? AND channel_id=? AND contact_id=? AND status IN ('open','pending') AND archived_at IS NULL AND deleted_at IS NULL ORDER BY id DESC LIMIT 1");$q->execute([$tenantId,$channelId,$contactId]);$convId=(int)$q->fetchColumn();
-        if(!$convId){try{$convId=zynkoPlanCreateChat($this->pdo,$tenantId,$channelId,$contactId,'email',$this->uuid4());}catch(OverflowException $e){return false;}}
-        $message=trim(($subject!==''?'Asunto: '.$subject."\n\n":'').$body);if($message==='')$message='[Correo sin contenido de texto]';
-        $this->pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,?, 'in','contact','text',?,'received',?)")->execute([$tenantId,$convId,$this->uuid4(),$externalId,mb_substr($message,0,50000),$sentAt]);
-        $this->pdo->prepare('UPDATE conversations SET unread_count=unread_count+1,last_message_at=?,status=IF(status="closed","open",status) WHERE id=?')->execute([$sentAt,$convId]);
-        return true;
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE')->execute([$tenantId]);
+            $q=$this->pdo->prepare("SELECT 1 FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id JOIN contacts sender ON sender.id=c.contact_id AND sender.tenant_id=c.tenant_id WHERE m.tenant_id=? AND c.channel_id=? AND m.direction='in' AND (m.external_message_id=? OR (m.external_message_id=? AND sender.email=?)) LIMIT 1");
+            $q->execute([$tenantId,$channelId,$externalId,$legacyId,$email]);
+            if ($q->fetchColumn()) {
+                $this->pdo->commit();
+                return false;
+            }
+            $q=$this->pdo->prepare('SELECT id FROM contacts WHERE tenant_id=? AND email=? ORDER BY id LIMIT 1');$q->execute([$tenantId,$email]);$contactId=(int)$q->fetchColumn();
+            if(!$contactId){$this->pdo->prepare('INSERT INTO contacts(tenant_id,uuid,name,email) VALUES(?,?,?,?)')->execute([$tenantId,$this->uuid4(),mb_substr($name?:$email,0,160),$email]);$contactId=(int)$this->pdo->lastInsertId();}
+            $q=$this->pdo->prepare("SELECT id FROM conversations WHERE tenant_id=? AND channel_id=? AND contact_id=? AND status IN ('open','pending') AND archived_at IS NULL AND deleted_at IS NULL ORDER BY id DESC LIMIT 1");$q->execute([$tenantId,$channelId,$contactId]);$convId=(int)$q->fetchColumn();
+            if(!$convId){try{$convId=zynkoPlanCreateChat($this->pdo,$tenantId,$channelId,$contactId,'email',$this->uuid4());}catch(OverflowException $e){$this->pdo->rollBack();return null;}}
+            $message=trim(($subject!==''?'Asunto: '.$subject."\n\n":'').$body);if($message==='')$message='[Correo sin contenido de texto]';
+            $this->pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,?, 'in','contact','text',?,'received',?)")->execute([$tenantId,$convId,$this->uuid4(),$externalId,mb_strcut(mb_substr($message,0,50000),0,65535,'UTF-8'),$sentAt]);
+            $this->pdo->prepare('UPDATE conversations SET unread_count=unread_count+1,last_message_at=?,status=IF(status="closed","open",status) WHERE id=?')->execute([$sentAt,$convId]);
+            $this->pdo->commit();
+            return true;
+        } catch(Throwable $e) {
+            if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+            throw $e;
+        }
     }
+
     private function pollImap(int $tenantId,array $cfg): array {
         if(!function_exists('imap_open'))return ['ok'=>false,'processed'=>0,'message'=>'La extensión PHP IMAP no está habilitada.'];
         try{$stream=$this->openImap($cfg);}
         catch(RuntimeException $error){return ['ok'=>false,'processed'=>0,'message'=>$error->getMessage()];}
         if(!$stream)return ['ok'=>false,'processed'=>0,'message'=>'No se pudo verificar TLS o autenticar el buzón IMAP.'];
-        $ids=imap_search($stream,'UNSEEN')?:[];$ids=array_slice(array_reverse($ids),0,25);$channel=$this->emailChannel($tenantId,(string)($cfg['correo']??$cfg['imap_username']??''));$processed=0;
-        foreach(array_reverse($ids) as $n){$h=imap_headerinfo($stream,$n);$from=$h->from[0]??null;$email=$from?trim(($from->mailbox??'').'@'.($from->host??'')):'';if(!filter_var($email,FILTER_VALIDATE_EMAIL))continue;$name=isset($from->personal)?imap_utf8((string)$from->personal):$email;$subject=isset($h->subject)?imap_utf8((string)$h->subject):'';$msgid=trim((string)($h->message_id??('imap:'.$tenantId.':'.$n)));$body=imap_fetchbody($stream,$n,'1.1',FT_PEEK);if(trim((string)$body)==='')$body=imap_fetchbody($stream,$n,'1',FT_PEEK);if(trim((string)$body)==='')$body=imap_body($stream,$n,FT_PEEK);$enc=(int)($h->encoding??0);if($enc===3)$body=base64_decode((string)$body)?:$body;elseif($enc===4)$body=quoted_printable_decode((string)$body);$body=trim(strip_tags((string)$body));$sent=date('Y-m-d H:i:s',(int)($h->udate??time()));if($this->ingest($tenantId,$channel,$msgid,$email,$name,$subject,$body,$sent)){$processed++;imap_setflag_full($stream,(string)$n,'\\Seen');}}
-        imap_close($stream);return ['ok'=>true,'processed'=>$processed,'message'=>'IMAP procesó '.$processed.' correo(s) nuevo(s).'];
+        try {
+            $check=imap_check($stream);
+            if (!$check) throw new RuntimeException('No se pudo consultar el buzón IMAP.');
+            $count=(int)$check->Nmsgs;
+            if (!$count) return ['ok'=>true,'processed'=>0,'message'=>'El buzón IMAP está vacío.'];
+            $status=imap_status($stream,$check->Mailbox,SA_UIDVALIDITY);
+            if (!$status || empty($status->uidvalidity)) throw new RuntimeException('No se pudo verificar la identidad del buzón IMAP.');
+            $channel=$this->emailChannel($tenantId,(string)($cfg['correo']??$cfg['imap_username']??''));
+            $cursor=$this->pdo->prepare("SELECT JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.imap_scan_before')) FROM channels WHERE id=? AND tenant_id=?");
+            $cursor->execute([$channel,$tenantId]);
+            // Always include recent arrivals; rotate the second window through older unread mail.
+            $newestStart=max(1,$count-9);
+            $end=min($newestStart-1,(int)($cursor->fetchColumn()?:$newestStart-1));
+            $start=max(1,$end-14);
+            $sequence=$newestStart.':'.$count;
+            if ($end>0) $sequence=$start.':'.$end.','.$sequence;
+            $items=imap_fetch_overview($stream,$sequence);
+            if (!is_array($items)) throw new RuntimeException('No se pudieron leer los metadatos IMAP.');
+            $processed=0;
+            foreach ($items as $item) {
+                $uid=(int)($item->uid??0);
+                if ($uid<1 || !empty($item->seen) || !empty($item->deleted)) continue;
+                $addresses=imap_rfc822_parse_adrlist((string)($item->from??''),'');
+                $from=$addresses[0]??null;
+                $email=trim(($from->mailbox??'').'@'.($from->host??''));
+                if (!filter_var($email,FILTER_VALIDATE_EMAIL) || strlen($email)>190) continue;
+                $name=isset($from->personal)?imap_utf8($from->personal):$email;
+                $subject=mb_substr(imap_utf8((string)($item->subject??'')),0,500);
+                $rawId=trim((string)($item->message_id??''));
+                $stableId=$rawId!==''?$rawId:($check->Mailbox.'|'.$status->uidvalidity.'|'.$uid);
+                $externalId='imap:'.hash('sha256',$channel.'|'.$email.'|'.$stableId);
+                $size=(int)($item->size??-1);
+                if ($size<0 || $size>1048576) {
+                    $body='[El contenido completo de este correo está disponible en el buzón original.]';
+                } else {
+                    $structure=imap_fetchstructure($stream,$uid,FT_UID);
+                    $part=$structure->parts[0]->parts[0]??null;
+                    $body=$part?imap_fetchbody($stream,$uid,'1.1',FT_UID|FT_PEEK):false;
+                    if ($body===false || trim($body)==='') {
+                        $part=$structure->parts[0]??$structure;
+                        $body=imap_fetchbody($stream,$uid,'1',FT_UID|FT_PEEK);
+                    }
+                    if ($body===false || trim($body)==='') {
+                        $part=$structure;
+                        $body=imap_body($stream,$uid,FT_UID|FT_PEEK);
+                    }
+                    if ($body===false) continue;
+                    if (($part->encoding??0)===3) {
+                        $decoded=base64_decode($body,true);
+                        if ($decoded!==false) $body=$decoded;
+                    } elseif (($part->encoding??0)===4) $body=quoted_printable_decode($body);
+                    $body=trim(strip_tags($body));
+                }
+                $sent=date('Y-m-d H:i:s',(int)($item->udate??time()));
+                $saved=$this->ingest($tenantId,$channel,$externalId,$email,$name,$subject,$body,$sent,$rawId?:null);
+                if ($saved!==null) {
+                    if ($saved) $processed++;
+                    imap_setflag_full($stream,(string)$uid,'\Seen',ST_UID);
+                }
+            }
+            $next=$start>1?$start-1:0;
+            $this->pdo->prepare("UPDATE channels SET settings_json=JSON_SET(COALESCE(settings_json,JSON_OBJECT()),'$.imap_scan_before',?) WHERE tenant_id=? AND id=?")->execute([$next,$tenantId,$channel]);
+            return ['ok'=>true,'processed'=>$processed,'message'=>'IMAP procesó '.$processed.' correo(s) nuevo(s).'];
+        } finally {
+            imap_close($stream);
+        }
     }
     private function graphToken(array $cfg): string {
         $tenant=trim((string)$cfg['tenant_graph_id']);$client=trim((string)$cfg['client_id']);$secret=$this->decrypt($cfg['client_secret']??null);if($tenant===''||$client===''||$secret==='')return '';$ch=curl_init('https://login.microsoftonline.com/'.rawurlencode($tenant).'/oauth2/v2.0/token');curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>http_build_query(['client_id'=>$client,'client_secret'=>$secret,'scope'=>'https://graph.microsoft.com/.default','grant_type'=>'client_credentials']),CURLOPT_TIMEOUT=>15]);$raw=curl_exec($ch);unset($ch);return (string)(json_decode((string)$raw,true)['access_token']??'');

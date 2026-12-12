@@ -1,3 +1,12 @@
+# Routing and private upload protection require mod_rewrite.
+<IfModule !mod_rewrite.c>
+    Require all denied
+</IfModule>
+<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteRule ^(?:public/)?uploads/(?:chat|quick[-_]replies)(?:/|$) - [F,L,NC]
+</IfModule>
+
 # Preserve Bearer Authorization for PHP during Apache internal rewrites.
 # Necessary for external API clients (IZZY); does not weaken key/IP/scope checks.
 <IfModule mod_setenvif.c>
@@ -30,7 +39,8 @@ RewriteRule ^robots\.txt$ public/robots.php [L,NC]
 RewriteRule ^sitemap\.xml$ public/sitemap.php [L,NC]
 
 # Block direct web access to private project directories/files.
-RewriteRule ^(?:app|bin|database|docs|routes|storage|tests|vendor|websocket)(?:/|$) - [F,L,NC]
+RewriteRule (^|/)\.(?:git|svn|hg)(?:/|$) - [F,L,NC]
+RewriteRule ^(?:app|bin|bridge|database|docs|routes|storage|tests|vendor|websocket)(?:/|$) - [F,L,NC]
 RewriteRule ^(?:\.env(?:\.[^/]*)?|README(?:\.md)?|AGENTS\.md|CORE-README(?:\.txt)?|SEO-README(?:\.txt)?|composer\.(?:json|lock))$ - [F,L,NC]
 
 # Public files/endpoints are served from /public while keeping the clean root URL.

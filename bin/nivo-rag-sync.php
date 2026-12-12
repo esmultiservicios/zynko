@@ -1,5 +1,10 @@
 <?php
 declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+set_exception_handler(static function (Throwable $error): never {
+    fwrite(STDERR, 'Error de tarea: '.get_class($error).PHP_EOL);
+    exit(1);
+});
 require_once __DIR__ . '/../app/Support/Environment.php';
 
 $root=dirname(__DIR__);
@@ -10,4 +15,4 @@ $pdo=new PDO($dsn,$env['DB_USERNAME']??'root',$env['DB_PASSWORD']??'',[PDO::ATTR
 $pdo->exec("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci");
 $tenant=0;foreach($argv as $arg){if(str_starts_with($arg,'--tenant='))$tenant=(int)substr($arg,9);}
 $ids=[];if($tenant>0)$ids=[$tenant];else{$q=$pdo->query('SELECT id FROM tenants ORDER BY id');$ids=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));}
-foreach($ids as $tid){try{(new NivoConversationIntelligence($pdo,$root))->syncChunks($tid);echo "Tenant {$tid}: conocimiento fragmentado y listo para RAG.\n";}catch(Throwable $e){fwrite(STDERR,"Tenant {$tid}: {$e->getMessage()}\n");}}
+foreach($ids as $tid){try{(new NivoConversationIntelligence($pdo,$root))->syncChunks($tid);echo "Tenant {$tid}: conocimiento fragmentado y listo para RAG.\n";}catch(Throwable $e){fwrite(STDERR,'Tenant '.$tid.': '.get_class($e).PHP_EOL);}}

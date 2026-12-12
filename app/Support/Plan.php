@@ -380,13 +380,29 @@ function zynkoDecodeMap(mixed $value): array{
     return is_array($j)?$j:[];
 }
 
+function zynkoPlatformTenantId(PDO $pdo): int {
+    require_once __DIR__.'/Environment.php';
+    $file=zynkoEnvFile(dirname(__DIR__,2));
+    $config=is_file($file)?parse_ini_file($file,false,INI_SCANNER_RAW):[];
+    if (!is_array($config)) return 0;
+    if (isset($config['ZYNKO_PLATFORM_TENANT_ID'])) {
+        $id=filter_var($config['ZYNKO_PLATFORM_TENANT_ID'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        return $id===false?0:$id;
+    }
+    // Older installers created the first tenant without a registration source.
+    $first=$pdo->query('SELECT id,registration_source FROM tenants ORDER BY id LIMIT 1')->fetch(PDO::FETCH_ASSOC);
+    return $first && empty($first['registration_source'])?(int)$first['id']:0;
+}
+
 function zynkoNamedPlatformTenantId(PDO $pdo): int {
     $sql="SELECT id FROM tenants
-          WHERE LOWER(REPLACE(TRIM(name),' ','')) IN ('esmultiservicios','esmultsiervicios')
+          WHERE id=? AND (LOWER(REPLACE(TRIM(name),' ','')) IN ('esmultiservicios','esmultsiervicios')
              OR LOWER(slug) LIKE 'es-multiservicios%'
-             OR LOWER(slug) LIKE 'es-multsiervicios%'
+             OR LOWER(slug) LIKE 'es-multsiervicios%')
           ORDER BY id ASC LIMIT 1";
-    return (int)$pdo->query($sql)->fetchColumn();
+    $query=$pdo->prepare($sql);
+    $query->execute([zynkoPlatformTenantId($pdo)]);
+    return (int)$query->fetchColumn();
 }
 
 function zynkoPlanContext(PDO $pdo,int $tenantId,bool $platformOwner=false): array{

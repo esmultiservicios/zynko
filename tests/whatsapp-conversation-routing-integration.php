@@ -10,6 +10,11 @@ $db=new PDO(getenv('ZYNKO_TEST_DSN'),getenv('ZYNKO_TEST_DB_USER')?:'root',getenv
     PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,
 ]);
 if(!str_ends_with((string)$db->query('SELECT DATABASE()')->fetchColumn(),'_lab'))throw new RuntimeException('Se requiere una base aislada.');
+if(($argv[1]??'')==='--worker'){
+    [$configuration,$event]=json_decode((string)base64_decode($argv[2]??'',true),true,32,JSON_THROW_ON_ERROR);
+    echo (new ChannelIngress($db,dirname(__DIR__)))->handle($configuration,[$event]),"\n";
+    exit;
+}
 $exec=static function(string $sql,array $args=[])use($db): int {
     $db->prepare($sql)->execute($args);
     return (int)$db->lastInsertId();
@@ -19,6 +24,7 @@ $assert=static function(bool $valid,string $message):void {
     echo "OK $message\n";
 };
 $uuid=static fn()=>ChannelIngress::uuid();
+$platform=$exec("INSERT INTO tenants(uuid,name,slug,status) VALUES(?,'ES MULTISERVICIOS',?,'active')",[$uuid(),$uuid()]);
 $tenant=$exec("INSERT INTO tenants(uuid,name,slug,status) VALUES(?,'Regression',?,'active')",[$uuid(),$uuid()]);
 $exec("INSERT INTO tenant_subscriptions(tenant_id,plan_id,status,starts_at)
     SELECT ?,id,'active',NOW() FROM subscription_plans WHERE code='pro'",[$tenant]);
@@ -79,7 +85,6 @@ $q->execute([$tenant,$apiReply['text']]);
 $assert((int)$q->fetchColumn()===$hidden,'El plan exclusivo de API conserva su hilo independiente.');
 
 // The platform owner can use Inbox even while the commercial subscription says API-only.
-$platform=$exec("INSERT INTO tenants(uuid,name,slug,status) VALUES(?,'ES MULTISERVICIOS',?,'active')",[$uuid(),$uuid()]);
 $exec("INSERT INTO tenant_subscriptions(tenant_id,plan_id,status,starts_at)
     SELECT ?,id,'active',NOW() FROM subscription_plans WHERE code='api_only'",[$platform]);
 $platformChannel=$exec("INSERT INTO channels(tenant_id,uuid,type,name,status,settings_json)
@@ -112,3 +117,71 @@ $platformApiReply=ChannelWebhookEvents::message('15555550102','Platform API fall
 $ingress->handle($platformConfig,[$platformApiReply]);
 $q->execute([$platform,$platformApiReply['text']]);
 $assert((int)$q->fetchColumn()===$platformHidden,'Sin Bandeja abierta, la suscripción solo API de plataforma conserva su hilo técnico.');
+
+$quotedOutbound=$exec("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,body,status,sent_at)
+    VALUES(?,?,?,'out','user','Closed Inbox send','sent',NOW())",[$platform,$platformVisible,$uuid()]);
+$exec("INSERT INTO channel_outbox(message_id,tenant_id,conversation_id,channel_id,state)
+    VALUES(?,?,?,?,'sent')",[$quotedOutbound,$platform,$platformVisible,$platformChannel]);
+$agent=$exec("INSERT INTO users(uuid,name,email,password_hash,status) VALUES(?,'QA agent','routing-qa@example.invalid',?,'active')",
+    [$uuid(),password_hash(bin2hex(random_bytes(32)),PASSWORD_DEFAULT)]);
+$exec("INSERT INTO tenant_users(tenant_id,user_id,role_code) VALUES(?,?,'agent')",[$platform,$agent]);
+$provider='wamid.closed.'.$uuid();
+$exec("INSERT INTO channel_message_receipts(channel_id,tenant_id,provider_key,provider_id,destination,message_id)
+    VALUES(?,?,?,?,'15555550102',?)",[$platformChannel,$platform,hash('sha256',$provider),$provider,$quotedOutbound]);
+$exec("UPDATE conversations SET archived_at=NOW(),assigned_user_id=? WHERE tenant_id=? AND id=?",[$agent,$platform,$platformVisible]);
+$exec("UPDATE conversations SET status='closed' WHERE tenant_id=? AND id=?",[$platform,$platformHidden]);
+$payload=['object'=>'whatsapp_business_account','entry'=>[['id'=>'9988','changes'=>[[
+    'field'=>'messages','value'=>['metadata'=>['phone_number_id'=>'112233'],'messages'=>[[
+        'id'=>'wamid.document.'.$uuid(),'from'=>'15555550102','type'=>'document',
+        'context'=>['id'=>$provider],'document'=>['id'=>'4444','filename'=>'qa.pdf','mime_type'=>'application/pdf'],
+    ]]],
+]]]]];
+$document=ChannelWebhookEvents::meta($payload)[0]['events'][0];
+$status=['kind'=>'status','external'=>$provider,'status'=>'delivered','from'=>'15555550102'];
+$cursor=(int)zynkoInboxNotificationFeed($db,$platform,null)['cursor'];
+$ingress->handle($platformConfig,[$status,$document,$document]);
+$check=$db->prepare("SELECT c.status,c.archived_at,c.assigned_user_id,m.conversation_id,m.media_json
+    FROM conversations c JOIN messages m ON m.tenant_id=c.tenant_id AND m.conversation_id=c.id
+    WHERE c.tenant_id=? AND m.direction='in' AND m.body='[document]'");
+$check->execute([$platform]);$documents=$check->fetchAll();
+$assert(count($documents)===1&&(int)$documents[0]['conversation_id']===$platformVisible
+    &&$documents[0]['status']==='open'&&$documents[0]['archived_at']===null&&(int)$documents[0]['assigned_user_id']===$agent
+    &&(int)$db->query("SELECT COUNT(*) FROM conversations WHERE tenant_id=$platform")->fetchColumn()===2,
+    'La cita de Meta reabre el hilo resuelto, conserva su asignación y persiste el PDF duplicado una sola vez.');
+$media=json_decode($documents[0]['media_json'],true);
+$assert($media[0]['name']==='qa.pdf'&&str_starts_with($media[0]['url'],'channel-media.php?message_id='),
+    'El adjunto queda asociado al mensaje original con la ruta protegida.');
+$after=zynkoInboxNotificationFeed($db,$platform,$cursor);
+$assert(count($after['events'])===1&&(int)$after['events'][0]['data']['message']['conversation_id']===$platformVisible
+    &&zynkoInboxSnapshot($db,$tenant,$platformVisible)===null,
+    'El evento de Bandeja apunta al hilo que se reabrió y queda aislado de la otra empresa.');
+$delivery=$db->prepare('SELECT status FROM messages WHERE tenant_id=? AND id=?');
+$delivery->execute([$platform,$quotedOutbound]);
+$assert($delivery->fetchColumn()==='delivered','El estado de entrega actualiza el saliente original.');
+
+$sameQuoteOtherTenant=ChannelWebhookEvents::message('15555550102','QA otra empresa','wamid.foreign.'.$uuid());
+$sameQuoteOtherTenant['reply_to']=$provider;
+$ingress->handle($configuration,[$sameQuoteOtherTenant]);
+$q->execute([$tenant,$sameQuoteOtherTenant['text']]);
+$assert((int)$q->fetchColumn()===$hidden,'La referencia de otro tenant no desvia un entrante del canal solo API.');
+
+$concurrent=ChannelWebhookEvents::message('15555550102','QA duplicado concurrente','wamid.race.'.$uuid());
+$concurrent['reply_to']=$provider;
+$arguments=[PHP_BINARY,__FILE__,'--worker',base64_encode(json_encode([$platformConfig,$concurrent],JSON_THROW_ON_ERROR))];
+$workers=[];
+for($i=0;$i<2;$i++){
+    $process=proc_open($arguments,[1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    if(!is_resource($process))throw new RuntimeException('No se pudo iniciar el proceso de QA.');
+    $workers[]=[$process,$pipes];
+}
+$processed=0;
+foreach($workers as [$process,$pipes]){
+    $output=trim(stream_get_contents($pipes[1]));$error=trim(stream_get_contents($pipes[2]));
+    fclose($pipes[1]);fclose($pipes[2]);
+    if(proc_close($process)!==0||!ctype_digit($output))throw new RuntimeException('Falló el proceso de QA: '.$error);
+    $processed+=(int)$output;
+}
+$dupes=$db->prepare('SELECT COUNT(*),MIN(conversation_id) FROM messages WHERE tenant_id=? AND body=?');
+$dupes->execute([$platform,$concurrent['text']]);[$copies,$thread]=$dupes->fetch(PDO::FETCH_NUM);
+$assert($processed===1&&(int)$copies===1&&(int)$thread===$platformVisible,
+    'Dos procesos entregan una sola vez el mismo evento de entrada y conservan el hilo.');

@@ -102,6 +102,10 @@ Para habilitar la prueba de una empresa ya creada, la cuenta administradora de l
 
 El perfil de plan ZYNKO API opera con envíos independientes. Para ingresar mensajes a Bandeja con `v1/messages/receive`, use un plan compatible y una clave que opere en Bandeja. El envío genérico `v1/messages/send` devuelve HTTP 202 con el resultado del intento de despacho. Evalúe `ok` y `data.status`. La cola persistente de envíos nuevos a WhatsApp se utiliza con `v1/whatsapp/send`.
 
+En `v1/messages/send` y `v1/messages/receive`, use una `Idempotency-Key` por operación. Para consultar el resultado de un reintento, conserve la misma credencial, canal, ruta y cuerpo. Un HTTP 409 puede indicar que la primera solicitud sigue en curso o que su resultado requiere verificación. Revise el historial antes de enviar de nuevo. Para solicitudes anteriores a esta versión, la recuperación depende de que exista un registro verificable de la operación original.
+
+For `v1/messages/send` and `v1/messages/receive`, use one `Idempotency-Key` per operation. Retry with the same credential, channel, route and request body. HTTP 409 can mean that the first request is still running or its outcome needs verification. Check the message history before resubmitting. Replaying a request made before this update requires a verifiable record of the original operation.
+
 | Método | `r=` | Scope requerido | Uso / claves principales |
 |---|---|---|---|
 | GET | `v1/health` | Bearer válido y política permitida | Salud de la API autenticada; no es pública |

@@ -38,7 +38,7 @@ try{
         $run=static fn(?array $turn,string $input)=>$catalog->simulateTurn($graph,'webchat',$input,$turn['node']??null,$turn['variables']??[]);
         $turn=$run(null,'Hola');
         $check($turn['node']==='main'&&count($turn['outputs'][0]['options'])>2,"$preset muestra el menú inicial");
-        $turn=$run($turn,'products');
+        $turn=$run($turn,$turn['outputs'][0]['options'][0]['value']);
         $turn=$run($turn,'IZZY');
         $check($turn['variables']['knowledge_topic']==='IZZY'&&$turn['knowledge'][0]['status']==='answered',"$preset consulta la ficha activa de IZZY");
         $follow=$run($turn,'¿Qué funcionalidades tiene?');
@@ -62,8 +62,9 @@ try{
     $graph=NivoFlowGraph::validate($presets['general']['graph'],true);
     $run=static fn(?array $turn,string $input)=>$catalog->simulateTurn($graph,'webchat',$input,$turn['node']??null,$turn['variables']??[]);
     $start=$run(null,'Hola');
-    $definition=$run($start,'¿Qué es IZZY?');
-    $check($definition['knowledge'][0]['topic']==='IZZY', 'una pregunta desde el menú principal llega a conocimiento');
+    $productPrompt=$run($start,$start['outputs'][0]['options'][0]['value']);
+    $definition=$run($productPrompt,'¿Qué es IZZY?');
+    $check($definition['knowledge'][0]['topic']==='IZZY', 'la opción de productos del menú principal lleva la pregunta a conocimiento');
     $noGuide=$run($definition,'¿Y cómo funciona?');
     $check($noGuide['knowledge'][0]['query']==='¿Y cómo funciona?'&&$noGuide['knowledge'][0]['topic']==='IZZY'
         &&$noGuide['knowledge'][0]['sources']===[]&&str_contains($noGuide['outputs'][0]['text'],'función'), 'sin guía operativa pide una función concreta y conserva IZZY');

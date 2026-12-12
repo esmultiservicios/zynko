@@ -88,14 +88,14 @@ final class OpenAIProviderService
 
     public function settings(): array
     {
-        self::ensureSchema($this->pdo);$s=$this->pdo->query('SELECT * FROM ai_provider_settings WHERE id=1')->fetch()?:[];
+        $s=$this->pdo->query('SELECT * FROM ai_provider_settings WHERE id=1')->fetch()?:[];
         $s['api_key_configured']=$this->decrypt($s['api_key_ciphertext']??null)!=='';$s['admin_key_configured']=$this->decrypt($s['admin_key_ciphertext']??null)!=='';
         unset($s['api_key_ciphertext'],$s['admin_key_ciphertext']);return $s;
     }
 
     public function saveGlobal(array $data,int $userId): void
     {
-        self::ensureSchema($this->pdo);$current=$this->pdo->query('SELECT * FROM ai_provider_settings WHERE id=1')->fetch()?:[];
+        $current=$this->pdo->query('SELECT * FROM ai_provider_settings WHERE id=1')->fetch()?:[];
         $api=trim((string)($data['api_key']??''));$admin=trim((string)($data['admin_key']??''));
         $apiCipher=$api!==''?$this->encrypt($api):($current['api_key_ciphertext']??null);$adminCipher=$admin!==''?$this->encrypt($admin):($current['admin_key_ciphertext']??null);if(!empty($data['enabled'])&&$this->decrypt($apiCipher)==='')throw new RuntimeException('Guarda una API Key válida antes de activar OpenAI.');
         $model=preg_replace('/[^a-zA-Z0-9._-]/','',trim((string)($data['model']??'gpt-6-luna')))?:'gpt-6-luna';
@@ -106,7 +106,7 @@ final class OpenAIProviderService
 
     public function saveTenant(int $tenantId,array $data,int $userId,array $planCtx): void
     {
-        self::ensureSchema($this->pdo);$planAllowed=!empty($planCtx['unrestricted'])||!empty($planCtx['external_ai_included']);$enabled=!empty($data['enabled'])&&$planAllowed?1:0;if($enabled){$g=$this->pdo->query('SELECT enabled,api_key_ciphertext FROM ai_provider_settings WHERE id=1')->fetch()?:[];if(empty($g['enabled'])||$this->decrypt($g['api_key_ciphertext']??null)==='')throw new RuntimeException('OpenAI todavía no está conectado y habilitado por el administrador principal.');}
+        $planAllowed=!empty($planCtx['unrestricted'])||!empty($planCtx['external_ai_included']);$enabled=!empty($data['enabled'])&&$planAllowed?1:0;if($enabled){$g=$this->pdo->query('SELECT enabled,api_key_ciphertext FROM ai_provider_settings WHERE id=1')->fetch()?:[];if(empty($g['enabled'])||$this->decrypt($g['api_key_ciphertext']??null)==='')throw new RuntimeException('OpenAI todavía no está conectado y habilitado por el administrador principal.');}
         $channels=array_values(array_unique(array_filter(array_map(fn($v)=>preg_replace('/[^a-z0-9_-]/','',strtolower((string)$v)),(array)($data['channels']??[])))));
         $planChannels=$planCtx['external_ai_channels']??[];if(empty($planCtx['unrestricted'])&&$planChannels)$channels=array_values(array_intersect($channels,$planChannels));
         if(!$channels)$channels=['webchat'];
@@ -118,36 +118,59 @@ final class OpenAIProviderService
 
     public function tenantSettings(int $tenantId): array
     {
-        self::ensureSchema($this->pdo);$q=$this->pdo->prepare('SELECT * FROM tenant_ai_settings WHERE tenant_id=?');$q->execute([$tenantId]);$r=$q->fetch()?:[];$r['channels']=json_decode((string)($r['allowed_channels_json']??'[]'),true)?:[];$r['allowed_origins']=json_decode((string)($r['allowed_origins_json']??'[]'),true)?:[];return $r;
+        $q=$this->pdo->prepare('SELECT * FROM tenant_ai_settings WHERE tenant_id=?');$q->execute([$tenantId]);$r=$q->fetch()?:[];$r['channels']=json_decode((string)($r['allowed_channels_json']??'[]'),true)?:[];$r['allowed_origins']=json_decode((string)($r['allowed_origins_json']??'[]'),true)?:[];return $r;
     }
 
     private function curlJson(string $url,string $key,string $method='GET',?array $payload=null): array
     {
-        if(!function_exists('curl_init'))throw new RuntimeException('cURL no está disponible en el servidor.');$ch=curl_init($url);$headers=['Authorization: Bearer '.$key,'Content-Type: application/json'];$opts=[CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>35,CURLOPT_CONNECTTIMEOUT=>10,CURLOPT_HTTPHEADER=>$headers];if($method!=='GET'){$opts[CURLOPT_CUSTOMREQUEST]=$method;$opts[CURLOPT_POSTFIELDS]=json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);}curl_setopt_array($ch,$opts);$raw=curl_exec($ch);$errno=curl_errno($ch);$error=curl_error($ch);$code=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);unset($ch);if($errno)throw new RuntimeException('No fue posible conectar con OpenAI: '.$error);$json=json_decode((string)$raw,true);if($code<200||$code>=300){$msg=is_array($json)?(string)($json['error']['message']??'OpenAI rechazó la solicitud.'):'OpenAI rechazó la solicitud.';throw new RuntimeException($msg.' (HTTP '.$code.')');}return is_array($json)?$json:[];
+        if (!function_exists('curl_init')) throw new RuntimeException('cURL no está disponible.');
+        $ch=curl_init($url);
+        $raw='';
+        $options=[
+            CURLOPT_TIMEOUT=>35,
+            CURLOPT_CONNECTTIMEOUT=>10,
+            CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$key,'Content-Type: application/json'],
+            CURLOPT_WRITEFUNCTION=>static function ($handle,string $chunk) use (&$raw): int {
+                if (strlen($raw)+strlen($chunk)>16*1024*1024) return 0;
+                $raw.=$chunk;
+                return strlen($chunk);
+            },
+        ];
+        if ($method!=='GET') {
+            $options[CURLOPT_CUSTOMREQUEST]=$method;
+            $options[CURLOPT_POSTFIELDS]=json_encode($payload,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        }
+        curl_setopt_array($ch,$options);
+        if (curl_exec($ch)===false) throw new RuntimeException('No se pudo completar la consulta a OpenAI (cURL '.curl_errno($ch).').');
+        $status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);
+        if ($status<200 || $status>=300) throw new RuntimeException('OpenAI rechazó la solicitud (HTTP '.$status.').');
+        $result=json_decode($raw,true);
+        if (!is_array($result)) throw new RuntimeException('Respuesta de OpenAI inválida.');
+        return $result;
     }
 
     public function testConnection(): array
     {
-        self::ensureSchema($this->pdo);$raw=$this->pdo->query('SELECT * FROM ai_provider_settings WHERE id=1')->fetch()?:[];$key=$this->decrypt($raw['api_key_ciphertext']??null);if($key==='')throw new RuntimeException('Primero guarda una API Key de OpenAI.');
+        $raw=$this->pdo->query('SELECT * FROM ai_provider_settings WHERE id=1')->fetch()?:[];$key=$this->decrypt($raw['api_key_ciphertext']??null);if($key==='')throw new RuntimeException('Primero guarda una API Key de OpenAI.');
         try{$json=$this->curlJson('https://api.openai.com/v1/models',$key);$message='Conexión correcta con OpenAI. '.count($json['data']??[]).' modelo(s) visibles para la clave.';$this->pdo->prepare("UPDATE ai_provider_settings SET last_test_at=NOW(),last_test_status='ok',last_test_message=? WHERE id=1")->execute([$message]);return ['ok'=>true,'message'=>$message];}
-        catch(Throwable $e){$this->pdo->prepare("UPDATE ai_provider_settings SET last_test_at=NOW(),last_test_status='error',last_test_message=? WHERE id=1")->execute([mb_substr($e->getMessage(),0,500)]);throw $e;}
+        catch(Throwable $e){$this->pdo->prepare("UPDATE ai_provider_settings SET last_test_at=NOW(),last_test_status='error',last_test_message=? WHERE id=1")->execute([get_class($e)===RuntimeException::class?$e->getMessage():get_class($e)]);throw $e;}
     }
 
     public function refreshOrganizationCost(): float
     {
-        self::ensureSchema($this->pdo);$raw=$this->pdo->query('SELECT * FROM ai_provider_settings WHERE id=1')->fetch()?:[];$key=$this->decrypt($raw['admin_key_ciphertext']??null);if($key==='')throw new RuntimeException('Agrega una Admin API Key para consultar el costo real de la organización.');
+        $raw=$this->pdo->query('SELECT * FROM ai_provider_settings WHERE id=1')->fetch()?:[];$key=$this->decrypt($raw['admin_key_ciphertext']??null);if($key==='')throw new RuntimeException('Agrega una Admin API Key para consultar el costo real de la organización.');
         $start=(new DateTimeImmutable('first day of this month 00:00:00',new DateTimeZone('UTC')))->getTimestamp();$end=(new DateTimeImmutable('first day of next month 00:00:00',new DateTimeZone('UTC')))->getTimestamp();$url='https://api.openai.com/v1/organization/costs?start_time='.$start.'&end_time='.$end.'&limit=31';$json=$this->curlJson($url,$key);$sum=0.0;foreach(($json['data']??[]) as $bucket)foreach(($bucket['results']??[]) as $r)$sum+=(float)($r['amount']['value']??0);$this->pdo->prepare('UPDATE ai_provider_settings SET remote_month_cost_usd=?,remote_cost_refreshed_at=NOW() WHERE id=1')->execute([$sum]);return $sum;
     }
 
     public function usageSummary(?int $tenantId=null): array
     {
-        self::ensureSchema($this->pdo);$where="created_at>=DATE_FORMAT(CURDATE(),'%Y-%m-01')";$args=[];if($tenantId!==null){$where.=' AND tenant_id=?';$args[]=$tenantId;}$q=$this->pdo->prepare("SELECT COALESCE(SUM(input_tokens),0) input_tokens,COALESCE(SUM(cached_input_tokens),0) cached_input_tokens,COALESCE(SUM(output_tokens),0) output_tokens,COALESCE(SUM(estimated_cost_usd),0) estimated_cost_usd,COUNT(*) requests FROM ai_usage_logs WHERE $where AND status='ok'");$q->execute($args);return $q->fetch()?:['input_tokens'=>0,'cached_input_tokens'=>0,'output_tokens'=>0,'estimated_cost_usd'=>0,'requests'=>0];
+        $where="created_at>=DATE_FORMAT(CURDATE(),'%Y-%m-01')";$args=[];if($tenantId!==null){$where.=' AND tenant_id=?';$args[]=$tenantId;}$q=$this->pdo->prepare("SELECT COALESCE(SUM(input_tokens),0) input_tokens,COALESCE(SUM(cached_input_tokens),0) cached_input_tokens,COALESCE(SUM(output_tokens),0) output_tokens,COALESCE(SUM(estimated_cost_usd),0) estimated_cost_usd,COUNT(*) requests FROM ai_usage_logs WHERE $where AND status='ok'");$q->execute($args);return $q->fetch()?:['input_tokens'=>0,'cached_input_tokens'=>0,'output_tokens'=>0,'estimated_cost_usd'=>0,'requests'=>0];
     }
 
     private function canUse(int $tenantId,string $channelType): array
     {
-        self::ensureSchema($this->pdo);$global=$this->pdo->query('SELECT * FROM ai_provider_settings WHERE id=1')->fetch()?:[];if(empty($global['enabled']))return [false,'provider_disabled',$global,[]];$key=$this->decrypt($global['api_key_ciphertext']??null);if($key==='')return [false,'missing_api_key',$global,[]];
-        if(function_exists('zynkoEnsurePlanSchema'))zynkoEnsurePlanSchema($this->pdo);$planCtx=function_exists('zynkoPlanContext')?zynkoPlanContext($this->pdo,$tenantId,false):['unrestricted'=>true];
+        $global=$this->pdo->query('SELECT * FROM ai_provider_settings WHERE id=1')->fetch()?:[];if(empty($global['enabled']))return [false,'provider_disabled',$global,[]];$key=$this->decrypt($global['api_key_ciphertext']??null);if($key==='')return [false,'missing_api_key',$global,[]];
+        $planCtx=function_exists('zynkoPlanContext')?zynkoPlanContext($this->pdo,$tenantId,false):['unrestricted'=>true];
         $tenant=$this->tenantSettings($tenantId);
         // Compatibilidad segura: el tenant principal/unrestricted puede usar el orquestador si nunca se creó
         // una fila de preferencias. Un tenant que tenga fila explícita con enabled=0 continúa deshabilitado.
@@ -165,7 +188,7 @@ final class OpenAIProviderService
     {
         $texts=array_values(array_filter(array_map(static fn($v)=>trim((string)$v),$texts),static fn($v)=>$v!==''));
         if(!$texts)return [];
-        self::ensureSchema($this->pdo);
+
         $global=$this->pdo->query('SELECT * FROM ai_provider_settings WHERE id=1')->fetch()?:[];
         if(empty($global['enabled']))return [];
         $key=$this->decrypt($global['api_key_ciphertext']??null);if($key==='')return [];
@@ -201,7 +224,7 @@ final class OpenAIProviderService
             $raw='';if(!empty($json['output_text'])&&is_string($json['output_text']))$raw=trim($json['output_text']);if($raw===''){foreach(($json['output']??[]) as $out)foreach(($out['content']??[]) as $c){if(($c['type']??'')==='output_text'&&isset($c['text']))$raw.=($raw!==''?"\n":'').trim((string)$c['text']);}}
             $candidate=trim($raw);$candidate=preg_replace('/^```(?:json)?\s*|\s*```$/u','',$candidate)??$candidate;$turn=json_decode($candidate,true);if(!is_array($turn)||trim((string)($turn['reply']??''))==='')return null;
             $usage=$json['usage']??[];$in=(int)($usage['input_tokens']??0);$out=(int)($usage['output_tokens']??0);$cached=(int)($usage['input_tokens_details']['cached_tokens']??0);$billable=max(0,$in-$cached);$cost=($billable/1000000)*(float)$cfg['input_cost_per_million']+($cached/1000000)*(float)$cfg['cached_input_cost_per_million']+($out/1000000)*(float)$cfg['output_cost_per_million'];$this->pdo->prepare("INSERT INTO ai_usage_logs(tenant_id,conversation_id,provider,channel_type,model,request_id,input_tokens,cached_input_tokens,output_tokens,estimated_cost_usd,status) VALUES(?,?,'openai',?,?,?,?,?,?,?,'ok')")->execute([$tenantId,$conversationId,$channelType,(string)$cfg['model'],(string)($json['id']??''),$in,$cached,$out,$cost]);$turn['_source']='openai:conversation-orchestrator:'.($cfg['model']??'gpt-6-luna');return $turn;
-        }catch(Throwable $e){try{$this->pdo->prepare("INSERT INTO ai_usage_logs(tenant_id,conversation_id,provider,channel_type,model,status,error_message) VALUES(?,?,'openai',?,?,'error',?)")->execute([$tenantId,$conversationId,$channelType,(string)($cfg['model']??'gpt-6-luna'),mb_substr($e->getMessage(),0,1000)]);}catch(Throwable $ignore){}return null;}
+        }catch(Throwable $e){try{$this->pdo->prepare("INSERT INTO ai_usage_logs(tenant_id,conversation_id,provider,channel_type,model,status,error_message) VALUES(?,?,'openai',?,?,'error',?)")->execute([$tenantId,$conversationId,$channelType,(string)($cfg['model']??'gpt-6-luna'),get_class($e)]);}catch(Throwable $ignore){}return null;}
     }
 
     public function fallback(int $tenantId,int $conversationId,string $channelType,string $message,string $contactName,string $companyName): ?array
@@ -217,6 +240,6 @@ final class OpenAIProviderService
             if($reply==='')throw new RuntimeException('OpenAI no devolvió texto utilizable.');$usage=$json['usage']??[];$in=(int)($usage['input_tokens']??0);$out=(int)($usage['output_tokens']??0);$cached=(int)($usage['input_tokens_details']['cached_tokens']??0);$billable=max(0,$in-$cached);$cost=($billable/1000000)*(float)$cfg['input_cost_per_million']+($cached/1000000)*(float)$cfg['cached_input_cost_per_million']+($out/1000000)*(float)$cfg['output_cost_per_million'];
             $this->pdo->prepare("INSERT INTO ai_usage_logs(tenant_id,conversation_id,provider,channel_type,model,request_id,input_tokens,cached_input_tokens,output_tokens,estimated_cost_usd,status) VALUES(?,?,'openai',?,?,?,?,?,?,?,'ok')")->execute([$tenantId,$conversationId,$channelType,(string)$cfg['model'],(string)($json['id']??''),$in,$cached,$out,$cost]);
             return ['reply'=>$reply,'source'=>'openai:'.($cfg['model']??'gpt-6-luna'),'confidence'=>'ai','usage'=>['input_tokens'=>$in,'cached_input_tokens'=>$cached,'output_tokens'=>$out,'estimated_cost_usd'=>$cost]];
-        }catch(Throwable $e){try{$this->pdo->prepare("INSERT INTO ai_usage_logs(tenant_id,conversation_id,provider,channel_type,model,status,error_message) VALUES(?,?,'openai',?,?,'error',?)")->execute([$tenantId,$conversationId,$channelType,(string)($cfg['model']??'gpt-6-luna'),mb_substr($e->getMessage(),0,1000)]);}catch(Throwable $ignore){}return null;}
+        }catch(Throwable $e){try{$this->pdo->prepare("INSERT INTO ai_usage_logs(tenant_id,conversation_id,provider,channel_type,model,status,error_message) VALUES(?,?,'openai',?,?,'error',?)")->execute([$tenantId,$conversationId,$channelType,(string)($cfg['model']??'gpt-6-luna'),get_class($e)]);}catch(Throwable $ignore){}return null;}
     }
 }

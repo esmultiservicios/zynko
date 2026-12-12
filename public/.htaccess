@@ -1,3 +1,12 @@
+# Routing and private upload protection require mod_rewrite.
+<IfModule !mod_rewrite.c>
+    Require all denied
+</IfModule>
+<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteRule ^uploads/(?:chat|quick[-_]replies)(?:/|$) - [F,L,NC]
+</IfModule>
+
 # Preserve Bearer Authorization for PHP during Apache internal rewrites.
 # Necessary for external API clients (IZZY); does not weaken key/IP/scope checks.
 <IfModule mod_setenvif.c>
@@ -9,6 +18,15 @@
 </IfModule>
 
 Options -Indexes
+<FilesMatch "(?i)\.svg$">
+    <IfModule mod_headers.c>
+        Header always set Content-Security-Policy "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+        Header always set X-Content-Type-Options "nosniff"
+    </IfModule>
+    <IfModule !mod_headers.c>
+        Require all denied
+    </IfModule>
+</FilesMatch>
 DirectoryIndex index.php
 <IfModule mod_rewrite.c>
 RewriteEngine On

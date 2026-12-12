@@ -78,9 +78,12 @@ final class NivoFlowRuntime
             $hours=json_decode($record['business_hours_json']??'{}',true)?:[];
             $localNow=NivoFlowGraph::companyTime($now,$record['timezone']??'');
             $variables=json_decode($run['variables_json']??'{}',true,64,JSON_THROW_ON_ERROR);
-            $start=array_column($graph['nodes'],null,'id')['start'];
+            $nodes=array_column($graph['nodes'],null,'id');
+            $start=$nodes['start'];
+            $step=$nodes[$run['node_id']??$start['next']]??null;
+            $waitingForSelection=($step['type']??'')==='menu'&&($step['menuMode']??'')==='required';
             $english=preg_match('/\b(what|which|how|tell me|features|please)\b/i',(string)$record['input'])===1;
-            $blocked=NivoEngine::flowRequiresHuman((string)$record['input'],$policy,$settings,$hours,$localNow,empty($start['handoff']));
+            $blocked=NivoEngine::flowRequiresHuman((string)$record['input'],$policy,$settings,$hours,$localNow,empty($start['handoff'])&&!$waitingForSelection);
             $cap=max(0,min(10000,(int)($policy['max_auto_replies']??0)));
             if($cap>0&&!$blocked){
                 $sent=(int)$this->query("SELECT COUNT(*) FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='out' AND sender_type='bot'",[$tenant,$conversation])->fetchColumn();
@@ -98,6 +101,7 @@ final class NivoFlowRuntime
             $this->recordTurn($tenant,$flow,$number,$conversation,$message,$day,$turn['state'],$turn['trace']);
             $this->query('UPDATE nivo_flow_usage SET turns=turns+1,steps=steps+? WHERE tenant_id=? AND flow_id=? AND day=?',[count($turn['trace']),$tenant,$flow,$day]);
             $result['handoff']=$turn['state']==='handoff';
+            $result['end_requested']=!empty($turn['end_requested']);
             if($result['handoff']){
                 $this->query("UPDATE conversations SET status='pending' WHERE tenant_id=? AND id=?",[$tenant,$conversation]);
                 zynkoRealtimePublish($db,$tenant,'conversation.updated',['conversation_id'=>$conversation,'reason'=>'handoff','channel'=>$channel],'conversation',(string)$conversation);

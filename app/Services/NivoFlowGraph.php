@@ -50,7 +50,11 @@ final class NivoFlowGraph
                 $node[$field]=self::string($raw,$field,$limit);
             }
             if($type==='integration')$node['managedOperation']=self::string($raw,'managedOperation',40);
-            if($type==='menu')$node['options']=self::normalizeMenu($raw);
+            if($type==='menu'){
+                $node['options']=self::normalizeMenu($raw);
+                $mode=self::string($raw,'menuMode',16);
+                if(in_array($mode,['required','free','equivalent'],true))$node['menuMode']=$mode;
+            }
             if($type==='menu'||$type==='start'){
                 foreach($type==='menu'?['fallback']:['handoff','query'] as $port)$node[$port]=self::string($raw,$port,36);
             }
@@ -93,10 +97,12 @@ final class NivoFlowGraph
         if(in_array($type,['ask','menu','variable','integration'],true)&&in_array($node['variable'],['message','contact','company','channel'],true))throw new DomainException('variable');
         if($type==='menu'){
             if(count($node['options'])<2)throw new DomainException('menu');
+            if(($node['menuMode']??'')==='free'&&$node['fallback']==='')throw new DomainException('connection');
             $used=[];
             foreach($node['options'] as $index=>$option){
                 foreach(['label','value'] as $key){
-                    $token=mb_strtolower($option[$key]);
+                    $token=($node['menuMode']??'')==='equivalent'
+                        ?self::equivalentMenuText($option[$key]):mb_strtolower($option[$key]);
                     if($token===''||ctype_digit($token)||(isset($used[$token])&&$used[$token]!==$index))throw new DomainException('menu');
                     $used[$token]=$index;
                 }
@@ -168,13 +174,28 @@ final class NivoFlowGraph
         return implode("\n",$lines);
     }
 
+    public static function menuControls(array $node): array
+    {
+        $required=($node['menuMode']??'')==='required';
+        $options=[];
+        foreach(self::menuOptions($node) as $index=>$choice)
+            $options[]=['label'=>$choice['label'],'value'=>$required?(string)($index+1):$choice['value']];
+        return ['selection_required'=>$required,'options'=>$options];
+    }
+
+    private static function equivalentMenuText(string $value): string
+    {
+        $value=strtr(mb_strtolower(trim($value)),['á'=>'a','é'=>'e','í'=>'i','ó'=>'o','ú'=>'u','ü'=>'u']);
+        return preg_replace('/\s+/u',' ',$value)??$value;
+    }
+
     private static function menuOutput(array $node,array $vars,array $context): array
     {
-        if(empty($context['simulation']))return ['text'=>self::menuText($node,$vars)];
-        return ['text'=>self::render($node['text'],$vars),'options'=>array_map(
-            static fn(array $choice):array=>['label'=>$choice['label'],'value'=>$choice['value']],
-            self::menuOptions($node)
-        )];
+        if(empty($context['simulation'])){
+            $interactiveWeb=($context['channel']??'')==='webchat'&&!empty($node['menuMode']);
+            return ['text'=>$interactiveWeb?self::render($node['text'],$vars):self::menuText($node,$vars)];
+        }
+        return ['text'=>self::render($node['text'],$vars)]+self::menuControls($node);
     }
 
     public static function render(string $text,array $vars): string
@@ -199,7 +220,19 @@ final class NivoFlowGraph
         $selectionQuery='';
         $nodeId='start';$outputs=[];$trace=[];$decisions=[];$knowledgeTrace=[];$state='completed';
         $handoff=$nodes['start']['handoff']??'';
-        if($handoff!==''&&!empty($context['human_requested'])){
+        if($waiting!==null&&($nodes[$waiting]['menuMode']??'')!=='required'
+            &&preg_match('/^\s*[¡!]?(?:(?:muchas )?gracias[,\s]+)?(?:adi[oó]s|hasta luego|finalizar (?:el )?chat|goodbye|bye|end (?:the )?chat)[.!\s]*$/iu',$vars['message'])){
+            return ['node'=>null,'state'=>'completed','variables'=>$saved,
+                'outputs'=>[['text'=>!empty($context['english'])?'Goodbye. Thank you for visiting.':'Hasta luego. Gracias por su visita.']],
+                'trace'=>[$waiting],'end_requested'=>true];
+        }
+        if($waiting!==null&&isset($nodes[$waiting])&&($nodes[$waiting]['menuMode']??'')!=='required'
+            &&preg_match('/^\s*[¡!]?(?:muchas gracias|gracias|thank you|thanks)[.!¡!\s]*$/iu',$vars['message'])){
+            $outputs=[['text'=>!empty($context['english'])?'You’re welcome. I’m here if you need anything else.':'Con gusto. Si necesita algo más, estoy aquí para ayudarle.']];
+            if($nodes[$waiting]['type']==='menu')$outputs[]=self::menuOutput($nodes[$waiting],$vars,$context);
+            return ['node'=>$waiting,'state'=>'waiting','variables'=>$saved,'outputs'=>$outputs,'trace'=>[$waiting]];
+        }
+        if($handoff!==''&&!empty($context['human_requested'])&&($nodes[$waiting??'']['menuMode']??'')!=='required'){
             self::set($vars,'handoff_reason','visitor_request');
             $nodeId=$handoff;
         }elseif($waiting!==null){
@@ -214,18 +247,20 @@ final class NivoFlowGraph
             }elseif($node['type']==='menu'){
                 $options=self::menuOptions($node);
                 $input=trim($vars['message']);
+                $mode=$node['menuMode']??'';
                 $option=ctype_digit($input)?($options[(int)$input-1]??null):null;
-                if(!ctype_digit($input)){
+                if($mode!=='required'&&!ctype_digit($input)){
                     $token=mb_strtolower($input);
                     foreach($options as $choice){
-                        if($token===mb_strtolower($choice['label'])||$token===mb_strtolower($choice['value'])){$option=$choice;break;}
+                        if($mode==='equivalent'?self::equivalentMenuText($input)===self::equivalentMenuText($choice['label'])||self::equivalentMenuText($input)===self::equivalentMenuText($choice['value']):
+                            $token===mb_strtolower($choice['label'])||$token===mb_strtolower($choice['value'])){$option=$choice;break;}
                     }
                 }
-                $fallback=$node['fallback']??'';
+                $fallback=in_array($mode,['required','equivalent'],true)?'':($node['fallback']??'');
                 // A typed question uses the free-text branch even when it mentions a menu option.
                 // Exact labels, values and interactive selections still use their configured edges.
                 $asksQuestion=preg_match('/[¿?]|^(?:qu[eé]|c[oó]mo|cu[aá]l(?:es)?|d[oó]nde|cu[aá]ndo|por\s+qu[eé]|what|how|which|where|when|why)\b/iu',$input)===1;
-                if($option===null&&$fallback!==''&&!ctype_digit($input)){
+                if($mode===''&&$option===null&&$fallback!==''&&!ctype_digit($input)){
                     $matching=array_filter($options,static fn(array $choice):bool=>
                         mb_strtolower($choice['label'])===mb_strtolower($choice['value'])
                         &&(!$asksQuestion||(($nodes[$choice['next']]['type']??'')==='knowledge'
@@ -237,7 +272,7 @@ final class NivoFlowGraph
                     return ['node'=>$waiting,'state'=>'waiting','variables'=>$saved,'outputs'=>[self::menuOutput($node,$vars,$context)],'trace'=>[$waiting]];
                 }
                 self::set($vars,$option!==null?$node['variable']:'question',$option['value']??$input);
-                if($option!==null)$selectionQuery=ctype_digit($input)||mb_strtolower($input)===mb_strtolower($option['value'])?$option['label']:$input;
+                if($option!==null)$selectionQuery=$mode!==''||ctype_digit($input)||mb_strtolower($input)===mb_strtolower($option['value'])?$option['label']:$input;
                 $nodeId=$option['next']??$fallback;
             }else{
                 self::set($vars,$node['variable'],$vars['message']);
