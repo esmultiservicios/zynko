@@ -26,6 +26,77 @@ Con cliente MySQL 8, usar `mysqldump` y agregar `--set-gtid-purged=OFF --column-
 
 Usar `database/upgrade-omnichannel.sql` para instalaciones existentes y `database/schema.sql` para instalación nueva. Comparar primero el volcado con ambos archivos. Verificar tablas e índices de seguridad de cuenta, autorización y límites API, `api_message_history`, `api_idempotency` y su clave única, recibos y estados, instalaciones, visitantes, encuestas, flujos y fuentes NIVO, conexiones y monitoreo. Revisar en la copia las conversiones de tokens, la codificación de mensajes y el estado `uncertain` de campañas. La versión del footer por sí sola no identifica qué DDL ya se ejecutó. El diferencial exacto depende del volcado y del ensayo. Mantener el SQL oficial como único punto de actualización.
 
+### Consultas de prevalidación y verificación
+
+Seleccionar la base de ensayo y ejecutar primero el inventario. Las consultas siguientes son de lectura. La salida evita mostrar valores de credenciales, tokens, claves de instalación y recibos.
+
+```sql
+SELECT VERSION(), @@sql_mode, @@character_set_database, @@collation_database;
+
+SELECT TABLE_NAME, ENGINE, TABLE_COLLATION
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = DATABASE()
+ORDER BY TABLE_NAME;
+
+SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
+       CHARACTER_SET_NAME, COLLATION_NAME, EXTRA
+FROM information_schema.COLUMNS
+WHERE TABLE_SCHEMA = DATABASE()
+ORDER BY TABLE_NAME, ORDINAL_POSITION;
+
+SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, SEQ_IN_INDEX, COLUMN_NAME, SUB_PART
+FROM information_schema.STATISTICS
+WHERE TABLE_SCHEMA = DATABASE()
+ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX;
+
+SELECT tc.TABLE_NAME, tc.CONSTRAINT_NAME, tc.CONSTRAINT_TYPE,
+       k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME,
+       r.UPDATE_RULE, r.DELETE_RULE
+FROM information_schema.TABLE_CONSTRAINTS AS tc
+LEFT JOIN information_schema.KEY_COLUMN_USAGE AS k
+  USING (CONSTRAINT_SCHEMA, TABLE_NAME, CONSTRAINT_NAME)
+LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS AS r
+  USING (CONSTRAINT_SCHEMA, TABLE_NAME, CONSTRAINT_NAME)
+WHERE tc.CONSTRAINT_SCHEMA = DATABASE()
+ORDER BY tc.TABLE_NAME, tc.CONSTRAINT_NAME, k.ORDINAL_POSITION;
+```
+
+Si el inventario confirma la existencia de las tablas y columnas de cada consulta, ejecutar estos conteos antes de migrar. Los grupos duplicados deben dar cero. Si `api_idempotency` ya existe, comprobar que `uq_api_idem` sea único y cubra las dos columnas completas en orden `tenant_id, idempotency_key`. `CREATE TABLE IF NOT EXISTS` conserva la tabla existente, incluida cualquier discrepancia con la definición esperada.
+
+```sql
+SELECT COUNT(*) AS grupos_duplicados_api
+FROM (
+    SELECT tenant_id, idempotency_key FROM api_idempotency
+    GROUP BY tenant_id, idempotency_key HAVING COUNT(*) > 1
+) AS duplicates;
+
+SELECT COUNT(*) AS grupos_duplicados_instalacion
+FROM (
+    SELECT installation_key FROM webchat_installations
+    WHERE installation_key IS NOT NULL AND installation_key <> ''
+    GROUP BY installation_key HAVING COUNT(*) > 1
+) AS duplicates;
+
+SELECT COUNT(*) AS instalaciones_sin_clave
+FROM webchat_installations
+WHERE installation_key IS NULL OR installation_key = '';
+
+SELECT COUNT(*) AS visitantes_candidatos_a_conversion
+FROM webchat_visitors WHERE token_expires_at IS NULL;
+
+SELECT COUNT(*) AS configuraciones_con_valor_nulo
+FROM system_settings WHERE setting_value IS NULL;
+
+SELECT status, COUNT(*) AS filas FROM campaign_recipients GROUP BY status;
+
+SELECT setting_key, setting_value FROM system_settings
+WHERE setting_key IN ('app_version', 'commercial_plan_config_2_31_154', 'crypto_credentials_v2');
+```
+
+Si falta una columna, registrar el conteo como pendiente y revisar el DDL que la introduce. Verificar expresamente si el SQL histórico de planes se activaría por ausencia de `commercial_plan_config_2_31_154`. Cualquier duplicado, valor nulo incompatible con una conversión a `NOT NULL`, estado de campaña fuera del enum destino o índice con nombre correcto y definición distinta exige resolver el caso en la copia antes de activar. Verificar también los tokens candidatos a conversión y los identificadores de instalación ausentes con la estructura desplegada.
+
+En MariaDB 10.11.20 aislada, deshabilitar el programador de eventos antes de importar el volcado de estructura. Sembrar datos ficticios con dos empresas, instalaciones y claves distintas, recibos por empresa, configuraciones de planes personalizadas, estados de campaña y flujos existentes. Tomar una referencia privada de recuentos e identificadores y de las huellas de los valores que deban permanecer idénticos. Ejecutar el SQL oficial dos veces sin `--force`. Comparar DDL, índices, restricciones, recuentos y huellas tras cada ejecución y documentar cualquier transformación prevista. Repetir el inventario y ejecutar el preflight sobre esa misma copia antes de autorizar una actualización.
+
 ## Requisitos operativos
 
 | Componente | Requisito de activación |
