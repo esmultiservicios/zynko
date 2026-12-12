@@ -1,5 +1,9 @@
 # WhatsApp multiempresa · Alcance y plan maestro
 
+## Infraestructura · 2.31.175
+
+Se separa la solicitud cPanel del ejecutor systemd. Pendiente la puesta en marcha real, confirmación de la transición WebSocket, duración admisible del runner y recibo con SHA en WEB01. Se conservan los pendientes de proveedores y la suspensión comercial de WhatsApp compartido.
+
 ## Estado y elegibilidad
 
 La modalidad compartida para terceros queda sin activaciones ni tráfico. La política exige una identidad y afiliación veraces, consentimiento y respeto de la baja. Para iniciar conversaciones o enviar fuera de la ventana de servicio se requieren plantillas aprobadas. Un prefijo con el nombre comercial dentro del mensaje no acredita la elegibilidad del número, de la cuenta ni de la plantilla para este modelo. La documentación pública consultada no confirma la autorización de esta combinación de número, cuenta y empresas. [Política de mensajería de WhatsApp Business](https://whatsappbusiness.com/policy/).

@@ -1,5 +1,11 @@
 # ZYNKO · Git Deployment correcto en cPanel
 
+## 2.31.175 · Staging
+
+La tarea en primer plano firma el SHA completo y espera al ejecutor privado de systemd. Mantén la rama main sincronizada y no actualices el checkout hasta recibir el resultado. Consulta el procedimiento vigente de [instalación y reversión](WEB01-ZYNKO-2.31.171.md). Las referencias anteriores al worker como ejecutor son históricas.
+
+The foreground task signs the exact HEAD and waits for a matching receipt. Leave Staging unchanged throughout deployment. Systemd manages both the publisher and WebSocket under the hosting account.
+
 **Deploy HEAD Commit** ejecuta el orquestador. Desde v2.31.173 la tarea usa el contrato privado y el comprobante del rescate programado. La lectura del crontab solo forma parte del alta inicial desde Terminal. [Guía vigente de WEB01](WEB01-ZYNKO-2.31.171.md)
 
 ## Arquitectura

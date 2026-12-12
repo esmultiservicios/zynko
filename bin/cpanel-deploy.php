@@ -9,6 +9,8 @@ require_once __DIR__.'/../app/Support/WebSocketProbe.php';
 require_once __DIR__.'/../app/Support/MaintenanceMode.php';
 require_once __DIR__.'/cpanel-writer-contract.php';
 
+require_once __DIR__.'/ReleaseMailbox.php';
+
 class ZynkoCpanelDeployment
 {
     private const KNOWN=['2.31.169'=>'4486a4a','2.31.170'=>'c00b719','2.31.171'=>'7fbb073','2.31.172'=>'eb98c2b'];
@@ -51,10 +53,27 @@ class ZynkoCpanelDeployment
         }finally{fclose($lock);}
     }
 
-    public function execute(bool $onlyRecovery=false): void
+    public function verifySupervisor(): void
+    {
+        $lock=fopen(releaseTarget($this->live,'storage/deployment.orchestration.lock'),'c+e');
+        if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))throw new DomainException('Publicación ocupada.');
+        try{
+            if($this->readState('pending')!==null||ZynkoMaintenanceMode::active($this->live))throw new DomainException('La comprobación requiere el sitio abierto.');
+            [, $from,,, $active]=$this->identify();
+            $this->contract->verify($this->policy['drain_seconds']);
+            $this->wsRequired('status');
+            $this->verifySocket(false);
+            $this->ready($from,$active['entry']??null,true);
+            if((int)$this->database()->query('SELECT 1')->fetchColumn()!==1)throw new DomainException('Base no disponible.');
+        }finally{fclose($lock);}
+    }
+
+    public function heartbeat(): void { $this->contract->heartbeat(); }
+
+    public function execute(bool $onlyRecovery=false,?string $approved=null,bool $fromCron=true): void
     {
         $started=time();
-        if($onlyRecovery)$this->contract->heartbeat();
+        if($onlyRecovery&&$fromCron)$this->contract->heartbeat();
         $lock=@fopen(releaseTarget($this->live,'storage/deployment.orchestration.lock'),'c+e');
         if(!$lock)throw new DomainException('No se pudo abrir el bloqueo de publicación.');
         if(!flock($lock,LOCK_EX|LOCK_NB,$busy)){
@@ -76,6 +95,7 @@ class ZynkoCpanelDeployment
             }
             if($onlyRecovery)return;
             [$sha,$from,$to,$origin,$active]=$this->identify();
+            if($approved!==null&&!hash_equals($approved,$sha))throw new DomainException('El HEAD de Staging cambió desde la solicitud.');
             $diagnose=($this->policy['diagnose_only']??false);
             if(!is_bool($diagnose))throw new DomainException('diagnose_only debe ser booleano.');
             if(!$diagnose&&($active['sha']??null)===$sha){
@@ -122,6 +142,7 @@ class ZynkoCpanelDeployment
                 echo 'Diagnóstico correcto, sin publicación. Registro: '.basename($job).PHP_EOL;
                 return;
             }
+            if($this->candidateCommit()!==$sha)throw new DomainException('El candidato cambió antes de mantenimiento.');
             $pending=['sha'=>$sha,'job'=>basename($job),'from'=>$from,'to'=>$to,'entry'=>hash_file('sha256',$this->source.'/public/index.php'),
                 'previous_entry'=>$active['entry']??null,'previous_db_version'=>ZynkoDeploymentMigrations::setting($db,'app_version'),
                 'ws'=>$running,'restart'=>$restart,'locks'=>$locks,'phase'=>'freezing','started'=>$started];
@@ -648,7 +669,7 @@ if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;
 
 try{
     $operation=$argv[1]??'--deploy';
-    if(!in_array($operation,['--deploy','--recover','--enroll-writers'],true))throw new DomainException('Operación de despliegue no válida.');
+    if(!in_array($operation,['--deploy','--recover','--enroll-writers','--consume','--check-executor'],true))throw new DomainException('Operación de despliegue no válida.');
     if(PHP_OS_FAMILY!=='Linux'||!function_exists('posix_geteuid')||posix_geteuid()===0)throw new DomainException('Ejecuta desde la cuenta cPanel de ZYNKO, sin root.');
     if(PHP_VERSION_ID<80513||PHP_VERSION_ID>=80600||realpath(PHP_BINARY)!==realpath('/opt/cpanel/ea-php85/root/usr/bin/php'))throw new DomainException('WEB01 requiere el PHP 8.5 autorizado de EasyApache.');
     $home=releasePath((string)getenv('HOME'));
@@ -668,8 +689,46 @@ try{
             throw new DomainException('Confirma el límite PHP-FPM y el inventario de escritores según la guía de WEB01.');
         }
         $deployment->enroll($limit);
+    }elseif($operation==='--recover'){
+        // Preserve the enrolled Cron and its independent lock proof.
+        if(is_file($home.'/credentials/zynko/releases/executor.key'))$deployment->heartbeat();
+        else $deployment->execute(true);
     }else{
-        $deployment->execute($operation==='--recover');
+        $dir=$home.'/credentials/zynko/releases';
+        $queue=new ReleaseMailbox($dir,'zynko:'.$source.':'.$live);
+        $authorizedHead=static function()use($source):string{
+            $head=trim(releaseGit($source,'rev-parse','HEAD'));
+            if(trim(releaseGit($source,'symbolic-ref','HEAD'))!=='refs/heads/main'
+                ||trim(releaseGit($source,'rev-parse','refs/remotes/origin/main'))!==$head){
+                throw new DomainException('Se requiere main sincronizado con origin/main.');
+            }
+            return $head;
+        };
+        if($operation==='--deploy'){
+            if(releaseGit($source,'status','--porcelain','--untracked-files=normal')!=='')throw new DomainException('Staging contiene cambios locales.');
+            exit($queue->submit($authorizedHead()));
+        }
+        if($operation==='--check-executor'){
+            $authorizedHead();
+            (new ZynkoCpanelWriterContract($dir,$source,$live,$env['DB_DATABASE']))->verify($policy['drain_seconds']);
+            if($policy['drain_seconds']!==130||$policy['allow_additive']!==false||($policy['diagnose_only']??false))throw new DomainException('Revisa la política privada de WEB01.');
+            echo "OK contrato, política y clave del ejecutor\n";
+            exit(0);
+        }
+        if(!preg_match('~/zynko-release[.]service$~m',releaseRead('/proc/self/cgroup')))throw new DomainException('Se requiere la unidad dedicada de publicación.');
+        $check=releaseTarget($dir,'check-supervisor');
+        if(is_file($check)&&!is_file($dir.'/pending.json')&&!is_file($dir.'/claimed.json')&&!is_file($dir.'/request.json')){
+            $authorizedHead();
+            $deployment->verifySupervisor();
+            releaseRemove($check);
+            exit(0);
+        }
+        exit($queue->consume(function(string $sha)use($deployment,$live,$policy,$authorizedHead){
+            if(!hash_equals($sha,$authorizedHead()))throw new DomainException('El SHA solicitado ya no es el candidato autorizado.');
+            if(!is_file($live.'/storage/websocket.systemd'))throw new DomainException('Supervisor de ZYNKO no habilitado.');
+            $deployment->execute(false,$sha);
+            if($policy['diagnose_only']??false)throw new DomainException('Solo diagnóstico. No se publicó.');
+        },fn()=>$deployment->execute(true,null,false)));
     }
 }catch(Throwable $error){
     fwrite(STDERR,'ERROR '.(($error instanceof RuntimeException||$error instanceof DomainException)?$error->getMessage():'configuración o publicación no verificable').PHP_EOL);

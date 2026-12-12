@@ -13,6 +13,24 @@ PID_FILE="$STORAGE/websocket.pid"
 LOG_FILE="$STORAGE/logs/websocket.log"
 MARKER="$STORAGE/websocket.restart.marker"
 MANUAL_STOP="$STORAGE/websocket.manual-stop"
+# The first controlled stop transfers future launches to the dedicated unit.
+SYSTEMD=0
+UNIT=zynko-websocket.service
+TAKEOVER="$STORAGE/websocket.supervised"
+if [[ -f "$STORAGE/websocket.systemd" ]]; then
+    if [[ -f "$TAKEOVER" ]]; then
+        SYSTEMD=1
+    elif [[ "${2:-}" != --cpanel-deployment ]]; then
+        echo 'ERROR supervisor-transition'; exit 2
+    fi
+    if [[ "${2:-}" == --cpanel-deployment ]]; then
+        for attempt in {1..12}; do
+            /usr/bin/systemctl is-active --quiet "$UNIT" && break
+            sleep .35
+        done
+        /usr/bin/systemctl is-active --quiet "$UNIT" || { echo 'ERROR supervisor-inactive'; exit 2; }
+    fi
+fi
 ACTION="${1:-status}"
 case "$ACTION" in start|stop|restart|status) ;; *) echo 'ERROR Acción inválida'; exit 2;; esac
 
@@ -92,6 +110,12 @@ port_listens() {
     (exec 9<>"/dev/tcp/$host/$port") >/dev/null 2>&1
 }
 
+is_supervised() {
+    (( SYSTEMD == 0 )) && return 0
+    [[ "$1" == "$(/usr/bin/systemctl show -p MainPID --value "$UNIT")" &&
+       "/proc/$1/exe" -ef "$PHP_CLI" ]]
+}
+
 report() {
     local pid daemon_php daemon_version
     inspect
@@ -101,6 +125,7 @@ report() {
     fi
     if [ "${#pids[@]}" -eq 1 ]; then
         pid="${pids[0]}"
+        is_supervised "$pid" || { echo 'CONFLICT supervisor-mismatch'; return 5; }
         kill -0 "$pid" 2>/dev/null || { echo 'ERROR signal-denied'; return 2; }
         if [ "$probe" = authenticated ] && port_listens; then
             daemon_php="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
@@ -118,6 +143,7 @@ report() {
         echo "CONFLICT unidentified-listener host=$host port=$port probe=${probe:-unknown}"
         return 5
     fi
+    if (( SYSTEMD )) && [[ ! -f "$MANUAL_STOP" ]]; then echo 'BUSY supervisor-starting'; return 6; fi
     echo "STOPPED host=$host port=$port"
     return 3
 }
@@ -130,13 +156,20 @@ stop_owned() {
         echo 'CONFLICT El puerto pertenece a un proceso sin identidad comprobada'
         return 5
     fi
+    if (( SYSTEMD )); then
+        for pid in "${pids[@]}"; do is_supervised "$pid" || { echo 'CONFLICT supervisor-mismatch'; return 5; }; done
+        touch "$MANUAL_STOP" || return 4
+    fi
     for pid in "${pids[@]}"; do
-        owns_pid "$pid" && kill -TERM "$pid" || return 4
+        owns_pid "$pid" && is_supervised "$pid" && kill -TERM "$pid" || return 4
     done
     for attempt in 1 2 3 4 5 6 7 8 9 10; do
         local pending=0
         for pid in "${pids[@]}"; do if owns_pid "$pid"; then pending=1; fi; done
         if [ "$pending" -eq 0 ]; then
+            if (( SYSTEMD )); then
+                flock -w 3 "$STORAGE/websocket.lease.lock" /usr/bin/true || return 4
+            fi
             rm -f -- "$PID_FILE"
             return 0
         fi
@@ -148,6 +181,26 @@ stop_owned() {
 
 start_owned() {
     local status
+    if [[ -f "$STORAGE/websocket.systemd" ]] && (( ! SYSTEMD )); then
+        if report >/dev/null; then return 0; else [[ $? == 3 ]] || return 5; fi
+        touch "$TAKEOVER" || return 4
+        SYSTEMD=1
+    fi
+    if (( SYSTEMD )); then
+        if report >/dev/null; then rm -f -- "$MANUAL_STOP"; return $?; fi
+        rm -f -- "$MANUAL_STOP" || return 4
+        local deadline=$((SECONDS + 15))
+        while ((SECONDS < deadline)); do
+            if report >/dev/null; then
+                (umask 077; printf '%s\n' "${pids[0]}" > "$PID_FILE") || return 4
+                touch "$MARKER" || return 4
+                return 0
+            fi
+            sleep .35
+        done
+        touch "$MANUAL_STOP" || return 4
+        echo 'ERROR supervisor-start'; return 4
+    fi
     report
     status=$?
     [ "$status" -eq 0 ] && return 0
@@ -213,8 +266,12 @@ case "$ACTION" in
         rm -f -- "$MANUAL_STOP"
         report;;
     stop)
+        if [[ -f "$STORAGE/websocket.systemd" ]] && (( ! SYSTEMD )); then
+            touch "$MANUAL_STOP" || exit 4
+        fi
         stop_owned || exit $?
-        touch "$MANUAL_STOP"
+        touch "$MANUAL_STOP" || exit 4
+        if [[ -f "$STORAGE/websocket.systemd" ]]; then touch "$TAKEOVER" || exit 4; fi
         echo "STOPPED host=$host port=$port note=manual-stop";;
     restart)
         stop_owned || exit $?

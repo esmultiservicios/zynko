@@ -9,6 +9,9 @@ storage/websocket-autostart.lock
 storage/websocket.restart.marker
 storage/websocket.state.json
 storage/websocket.manual-stop
+storage/websocket.systemd
+storage/websocket.supervised
+storage/websocket.lease.lock
 storage/service-monitor.heartbeat
 storage/deployment.maintenance
 storage/deployment.orchestration.lock

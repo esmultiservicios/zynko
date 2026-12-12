@@ -2,6 +2,7 @@
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/local/cpanel/3rdparty/bin:/usr/local/bin
 operation="${1:---deploy}"
+if [[ "$operation" == --submit ]]; then operation=--deploy; fi
 if [[ "$operation" == --deploy ]]; then
     report_result() {
         local status=$?

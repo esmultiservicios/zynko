@@ -1,5 +1,39 @@
 # WEB01 · Publicación automática desde cPanel
 
+## 2.31.175 · Procedimiento vigente / Current procedure
+
+Solo para WEB01 con main limpio, origin/main idéntico, receive.hideRefs=refs/, contrato registrado y comprobante reciente. Mantener PHP 8.5.13, PHP-FPM 120 s con track_finished, drain_seconds 130, allow_additive false y diagnose_only ausente o falso. Usar AlmaLinux 9 con systemd, sudo, flock y PHP CLI con POSIX. Sin ventana ni solicitudes en curso. Reservar más de 27 min 30 s de espera en el runner. El límite efectivo de cPanel queda por comprobar.
+
+Tras incorporar el candidato a GitHub y pulsar Update from Remote, ejecutar una vez como root. El instalador verifica una copia privada de contenido fijo. Detenerse si falla el hash o cualquier comprobación. Solo la configuración de las unidades requiere root. Se rechazan archivos de unidad distintos. La comprobación inicial desde zynko-release.service exige visibilidad del proceso, conexión interna autenticada, HTTPS, WSS, base y contrato antes de habilitar el timer.
+
+```bash
+/bin/bash <<'ZYNKO'
+set -euo pipefail
+umask 077
+cd /root
+modo=install
+f=$(mktemp /root/zynko-175.XXXXXXXX)
+trap 'rm -f -- "$f"' EXIT
+sudo -u esmultiservicios -H -- /bin/cat /home/esmultiservicios/repositories/zynko/ops/zynko-systemd.sh | /usr/bin/sed 's/\r$//' > "$f"
+printf '%s  %s\n' bd6040cbd0521c83675726228869b9b2016e76a9da88527d6e9fab3dcc7c108c "$f" | /usr/bin/sha256sum -c -
+/bin/bash "$f" "$modo"
+ZYNKO
+```
+
+Esperar dos estados active y OK ZYNKO. El supervisor espera al primer stop controlado. Pulsar Deploy HEAD Commit. Para las siguientes versiones bastan Update from Remote y Deploy HEAD Commit. No ejecutar un segundo Update durante la espera. El timer comprueba trabajo cada 5 s. El Cron existente sigue acreditando los locks y el timer procesa los rescates bajo bloqueo. El controlador comprueba PID, propietario, ruta, capacidad de señalización y, tras la transición, MainPID y ejecutable. La unidad conserva el arranque del daemon incluso si se revierte el código. No usar el control manual de versiones anteriores durante la transición.
+
+Contrato privado en ~/credentials/zynko/releases con clave executor.key 0600, HMAC por aplicación y rutas, SHA, identificador aleatorio y vigencia de 60 s para aceptar. Conservar los recibos. No autentica personas distintas que comparten el mismo UID. Restringir la cuenta y proteger main. El consumidor solo admite la operación fija del proyecto. Cada aplicación futura requiere ámbito, clave, directorios y unidades propios. La protección del sistema limita escrituras a los árboles declarados y temporales privados. No otorga aislamiento de lectura entre aplicaciones del mismo usuario.
+
+La unidad tiene 25 min de ejecución. Al interrumpirse, el siguiente ciclo prioriza pending.json. No se reejecuta una solicitud reclamada. El recibo receipt-ID.json firmado vale 0 solo tras la comprobación final, 1 ante fallo o 75 ante interrupción o caducidad. Ante falta de recibo se informa error. Contrastar ID y SHA con launcher.jsonl, events.jsonl y journalctl -u zynko-release.service. Un fallo tras reapertura requiere comprobar el estado activo antes de reintentar. No restaurar datos sobre escrituras posteriores.
+
+Reversión del supervisor sin publicación en curso. Repetir el bloque con modo=rollback. Se deshabilitan solo las unidades de ZYNKO, se archiva la clave, se conservan contrato, recibos, base y código y se vuelve al arranque local si no había parada manual. Las publicaciones quedan suspendidas hasta reinstalar. El rollback de código en una ventana fallida sigue a cargo del orquestador.
+
+**English.** Install once from synchronized Staging using the pinned block above. Expect two active units and OK ZYNKO. The publisher checks its real execution context before enabling the timer. Use Update from Remote then Deploy HEAD Commit. Do not update while waiting. The account is the trust boundary. The worker submits a signed request and waits up to 1,650 seconds. Match SHA and receipt ID. Zero means verified, 1 means failure and 75 means interrupted or expired. Check the journal and private events before retrying. With no active work use modo=rollback to remove supervision and restore local control. Do not overwrite later data.
+
+**Indicador cPanel.** El log oficial y UAPI registraron fallo en v2.31.174. No prueban que siga ejecutándose. Correlacionar por hora y SHA con ~/.cpanel/logs/user_task_runner.log y ~/.cpanel/logs/vc_TIMESTAMP_git_deploy.log. Si retrieve ya indica fallo y solo la interfaz persiste, documentar el ID y la respuesta para soporte de cPanel. No editar la cola. [Registros oficiales](https://docs.cpanel.net/knowledge-base/web-services/guide-to-git-advanced-configuration-and-troubleshooting/).
+
+Las secciones anteriores a 2.31.175 se mantienen como historial.
+
 ## 2.31.174 · Diagnóstico del worker / Worker diagnostics
 
 El contrato de 2.31.173 ya habilitado continúa vigente. La vía habitual ejecuta las comprobaciones automáticamente. Para un ensayo excepcional desde el mismo worker, añade temporalmente `"diagnose_only": true` al objeto de `~/credentials/zynko/deploy.json`, conservando los otros valores y permisos. Pulsa **Deploy HEAD Commit**. Comprueba el evento `diagnosed` y retira esa propiedad antes de autorizar la publicación. El ensayo requiere vendor preparado. Genera un plan y archivos privados, prueba las operaciones de archivos temporales y los bloqueos, sin detener procesos, activar mantenimiento, aplicar SQL ni publicar. Una ventana pendiente queda a cargo del rescate.

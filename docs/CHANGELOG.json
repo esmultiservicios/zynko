@@ -1,5 +1,13 @@
 [
   {
+    "version": "2.31.175",
+    "date": "2026-12-12",
+    "title": "Publicación supervisada desde cPanel",
+    "title_en": "Supervised deployment from cPanel",
+    "changes": ["En servidores configurados, usa Update from Remote y Deploy HEAD Commit. Espera la verificación de la versión y del servicio en tiempo real antes de iniciar otra actualización."],
+    "changes_en": ["On configured servers, use Update from Remote and Deploy HEAD Commit. Wait for version and real-time service verification before starting another update."]
+  },
+  {
     "version": "2.31.174",
     "date": "2026-12-12",
     "title": "Diagnóstico de publicación y control de WebSocket",

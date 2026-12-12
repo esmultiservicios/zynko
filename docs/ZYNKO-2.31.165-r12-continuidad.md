@@ -1,5 +1,14 @@
 # ZYNKO v2.31.165-r12 · Continuidad y matriz
 
+## 12 de diciembre de 2026 · 2.31.175 · Ejecución dedicada
+
+- WEB01 informado por el operador. UAPI refleja cinco fallos. En .174 el worker restringido devolvió 5 con TCP abierto, autenticación correcta y propietario sin verificar. El lanzador y el log de cPanel devolvieron 1. La persistencia visual de En progreso queda pendiente de correlación con el runner de cPanel. Producción reportada en 2.31.169.
+- Cambios locales. Solicitud y recibo HMAC por SHA, ámbito y nonce. Se conserva el Cron de comprobación de locks. El timer de systemd procesa solicitudes y rescates con el mismo orquestador. La unidad WebSocket asume el arranque tras la primera parada controlada. El monitor conserva el diagnóstico. Instalador fijado por hash e instrucciones ES/EN en WEB01-ZYNKO-2.31.171.md. Sin migración nueva.
+- QA Laragon. PHP 8.5.13, tests/release-mailbox.php en procesos separados, concurrente rechazado, repetición y firma inválida rechazadas, interrupción con pendiente y recibos 0, 1, 75. Git Bash con sustituto de la tarea preservó esos tres códigos y launcher.jsonl. El controlador con /proc y MainPID simulados rechazó PID distinto y propietario desconocido sin terminar el proceso de prueba.
+- Orquestación local. Archivos Git de .169 → .171 → .172 en directorios privados temporales. Plan, freeze, publicación, rollback, handlers y archivo persistente reales. SQLite y dobles de servicios para el ensayo de fallos. Pasaron contrato con crontab denegado, rechazo de SHA cambiado, respaldo fallido antes y durante mantenimiento, pausa fallida, fallo de salud posterior, rescate interrumpido y repetición sin republicar. No se ejecutó un respaldo de WEB01.
+- Prueba de red independiente. Endpoint release-health.php real por HTTPS, validación de firma y hash de public/index.php 7f16f9675d2520b69b3e5c94ecfffba161e83de5cab0b670d86934b8a3378b96, versión 2.31.175, PHP 8.5.13 y SELECT 1 con MySQL aislado 8.0.30. Daemon real, WS y WSS con HTTP 101 autenticado por proxy TLS local. Se retiraron los laboratorios temporales incluidos los directorios residuales de los dos primeros ensayos. Sin escrituras en empresas ni usuarios operativos.
+- Pendiente WEB01. Verificar instalación y reversión bajo systemd real, política de ejecución, App/UID, compatibilidad del límite de espera de cPanel, MariaDB y respaldo, activación, recuperación y recibo coincidente con UAPI. No se probaron aplicaciones vecinas. Sin cambios de IZZY, CAMI, Cron ni configuración externa.
+
 ## 12 de diciembre de 2026 · v2.31.174, diagnóstico de WebSocket en el worker
 
 - WEB01 superó el alta y la confirmación del rescate. El intento de 2.31.173 terminó a los tres segundos con un error genérico de estado. La evidencia disponible confirma TCP y un proceso del usuario. Falta la respuesta del controlador dentro del worker para atribuir el rechazo exacto.

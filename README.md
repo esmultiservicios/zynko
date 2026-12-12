@@ -1,4 +1,10 @@
-# ZYNKO v2.31.174 · Publicación desde cPanel
+# ZYNKO v2.31.175 · Publicación supervisada
+
+Con la preparación inicial de WEB01, **ZYNKO – Staging → Update from Remote → Deploy HEAD Commit** solicita la publicación del HEAD de main y espera el recibo firmado. El ejecutor y WebSocket corren como esmultiservicios. La primera transición se realiza en mantenimiento. Sin DDL nuevo en esta versión. [Instalación, comprobaciones y reversión](docs/WEB01-ZYNKO-2.31.171.md).
+
+After one-time setup, use the same two cPanel buttons. Wait for the signed final result. A queued request does not confirm publication.
+
+## Antecedente v2.31.174
 
 En **ZYNKO – Staging**, usa **Update from Remote** y luego **Deploy HEAD Commit**. La versión 2.31.174 reutiliza el contrato de escritores de 2.31.173. Comprueba el controlador de WebSocket desde Staging sobre el proceso del sitio activo y registra el diagnóstico del worker antes del mantenimiento. La actualización desde 2.31.169 sigue sin requerir DDL. [Guía de WEB01](docs/WEB01-ZYNKO-2.31.171.md)
 

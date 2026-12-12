@@ -125,7 +125,7 @@ final class ZynkoServiceMonitor
         // hasta 10 segundos. Luego vuelve a sondear TODOS los servicios para dejar
         // persistido el estado final y registrar la transición DOWN -> UP.
         $manualStop = is_file($this->root . '/storage/websocket.manual-stop');
-        if ($allowRecovery && !$manualStop && ($settings['monitor_auto_recover_ws'] ?? '1') === '1') {
+        if ($allowRecovery && !$manualStop && !is_file($this->root . '/storage/websocket.systemd') && ($settings['monitor_auto_recover_ws'] ?? '1') === '1') {
             $wsDown = false;
             foreach ($services as $svc) {
                 if ($svc['key'] === 'websocket' && $svc['status'] === 'down') {
