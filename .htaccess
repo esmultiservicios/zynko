@@ -4,6 +4,12 @@
 </IfModule>
 <IfModule mod_rewrite.c>
 RewriteEngine On
+ErrorDocument 503 /public/maintenance.html
+RewriteCond %{ENV:REDIRECT_STATUS} =503
+RewriteRule ^public/maintenance\.html$ - [END]
+RewriteCond %{DOCUMENT_ROOT}/storage/administrative.maintenance -f [OR]
+RewriteCond %{DOCUMENT_ROOT}/storage/deployment.maintenance -f
+RewriteRule ^ - [R=503,END]
 RewriteRule ^(?:public/)?uploads/(?:chat|quick[-_]replies)(?:/|$) - [F,L,NC]
 </IfModule>
 

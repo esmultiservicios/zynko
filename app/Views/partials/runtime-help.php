@@ -7,6 +7,10 @@ $runtimeText=static fn(string $es,string $en):string=>htmlspecialchars(zynkoLang
     'Use a supported PHP 8.5 or later validated version for both the web server and the CLI that runs WebSocket and scheduled tasks. Check both versions and their extensions in Settings → System Health before migrating.'
 )?></p>
 <p><?=$runtimeText(
+    'Salud del sistema → Sondas funcionales permite comprobar una clave API dedicada con health:read y un sitio autorizado de NIVO. Las pruebas solo comprueban acceso y lectura. Durante el mantenimiento, ZYNKO devuelve HTTP 503 y ofrece Comprobar disponibilidad. El administrador retira el mantenimiento administrativo desde Terminal.',
+    'System Health → Functional probes checks a dedicated API key with health:read and an authorized NIVO site. The checks verify access and read capability. During maintenance, ZYNKO returns HTTP 503 and offers Check availability. The administrator ends administrative maintenance from Terminal.'
+)?></p>
+<p><?=$runtimeText(
     'Para actualizar desde cPanel, sincroniza el repositorio separado y ejecuta su preflight. El administrador autoriza la publicación después de verificar el respaldo y la migración. Conserva la configuración privada, las cargas y el PHP del dominio.',
     'To update from cPanel, synchronize the separate repository and run its preflight. The administrator authorizes publishing after verifying the backup and migration. Keep private configuration, uploads, and the domain’s PHP handler.'
 )?></p>

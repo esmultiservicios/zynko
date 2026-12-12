@@ -86,6 +86,20 @@ final class ZynkoEnvManager
         });
     }
 
+    public function saveFunctionalProbe(string $service,string $key,string $origin=''): array
+    {
+        return $this->locked(function()use($service,$key,$origin){
+            if($service==='api' && preg_match('/^zk_[a-f0-9]{10}\.[a-f0-9]{48}$/D',$key)){
+                $input=['ZYNKO_MONITOR_API_KEY'=>$key];
+            }elseif($service==='webchat' && preg_match('/^[a-f0-9]{40}$/Di',$key) && preg_match('~^https://[a-z0-9.-]+(?::[0-9]{1,5})?$~Di',$origin)){
+                $token=(string)($this->values()['ZYNKO_MONITOR_WEBCHAT_TOKEN']??'');
+                if(!preg_match('/^[a-f0-9]{64}$/Di',$token))$token=bin2hex(random_bytes(32));
+                $input=['ZYNKO_MONITOR_WEBCHAT_KEY'=>$key,'ZYNKO_MONITOR_WEBCHAT_ORIGIN'=>$origin,'ZYNKO_MONITOR_WEBCHAT_TOKEN'=>$token];
+            }else throw new RuntimeException('Configuración de sondeo no válida.');
+            return $this->saveUnlocked($input,false,true,true);
+        });
+    }
+
     private function locked(callable $operation): array
     {
         if(!$this->exists()||is_link($this->path))throw new RuntimeException('No se puede administrar este archivo .env.');
@@ -97,7 +111,7 @@ final class ZynkoEnvManager
         finally{flock($lock,LOCK_UN);fclose($lock);}
     }
 
-    private function saveUnlocked(array $input,bool $platformChannels=false,bool $singleKey=false): array
+    private function saveUnlocked(array $input,bool $platformChannels=false,bool $singleKey=false,bool $functionalProbe=false): array
     {
         if(!$this->exists())throw new RuntimeException('El archivo .env no existe en la carpeta privada de ZYNKO.');
         if(!is_readable($this->path)||!is_writable($this->path))throw new RuntimeException('El archivo .env no tiene permisos de lectura/escritura para PHP.');
@@ -108,7 +122,7 @@ final class ZynkoEnvManager
         foreach($keys as $key=>$meta){
             if(!array_key_exists($key,$input))continue;
             $value=$singleKey?(string)$input[$key]:trim((string)$input[$key]);
-            if(self::deploymentOnly($key)||preg_match('/[\r\n\x00]/',$value)||strlen($value)>32768)throw new RuntimeException('Variable protegida o valor no válido.');
+            if((self::deploymentOnly($key)&&!$functionalProbe)||preg_match('/[\r\n\x00]/',$value)||strlen($value)>32768)throw new RuntimeException('Variable protegida o valor no válido.');
             if(!$singleKey&&!empty($meta['secret'])&&$value==='')continue;
             if($platformChannels){
                 if($value===''&&!$singleKey)continue;

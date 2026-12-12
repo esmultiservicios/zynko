@@ -63,16 +63,25 @@ final class ZynkoRuntimeRequirements
             $loaded&&$missing===[],'Ejecuta composer install --no-dev --prefer-dist --no-interaction y composer check-platform-reqs --no-dev en staging.');
         $cli=self::cliBinary($env);
         $composerPaths=$cli?[dirname($cli).'/composer.phar']:[];
+        $homePaths=[];
+        $home=(string)getenv('HOME');
+        if(preg_match('~^(?:[A-Za-z]:[/\\\\]|/)~',$home) && $home!=='/')$homePaths[]=rtrim($home,'/\\').'/bin/composer';
+        if(function_exists('posix_getpwuid')&&($owner=fileowner($root))!==false){
+            $account=posix_getpwuid($owner);
+            if(is_array($account)&&str_starts_with($account['dir']??'','/'))$homePaths[]=rtrim($account['dir'],'/').'/bin/composer';
+        }
         $composer=self::findExecutable(PHP_OS_FAMILY==='Windows'?['composer.exe','composer.bat']:['composer'],
-            [...$composerPaths,'/usr/local/bin/composer',$root.'/composer.phar']);
+            [...$homePaths,...$composerPaths,'/usr/local/bin/composer',$root.'/composer.phar']);
         $cliVersion=$cli?self::probeCommand([$cli,'-r','echo PHP_SAPI," ",PHP_VERSION;']):'';
         $cliDetected=preg_match('/^cli (\d+\.\d+\.\d+)/D',$cliVersion,$versions)===1;
         $cliOk=$cliDetected&&version_compare($versions[1],self::MINIMUM_PHP,'>=');
         $composerVersion='';
         if($composer&&str_ends_with(strtolower($composer),'.bat')&&is_file(dirname($composer).'/composer.phar'))$composer=dirname($composer).'/composer.phar';
         if($composer&&$cli&&!str_ends_with(strtolower($composer),'.bat')){
-            $command=str_ends_with(strtolower($composer),'.phar')?[$cli,$composer]:[$composer];
-            $answer=self::probeCommand([...$command,'--version','--no-ansi']);
+            $head=(string)@file_get_contents($composer,false,null,0,100);
+            $isPhp=str_ends_with(strtolower($composer),'.phar')||preg_match('~^(?:<\?php|\#![^\r\n]*\bphp[0-9.]*\b)~i',$head);
+            $command=$isPhp?[$cli,$composer]:[$composer];
+            $answer=self::probeCommand([...$command,'--version','--no-ansi'],512,3000);
             if(preg_match('/Composer version [0-9.]+(?:[-a-z0-9.]*)?/i',$answer,$matches))$composerVersion=$matches[0];
         }
         $add('composer','Composer (instalación)',$composerVersion!==''?$composerVersion.' · '.$composer:($composer??'No localizado'),$composerVersion!==''?true:null,'Comprueba composer --version o instala composer.phar mediante el instalador verificado. En CLI puedes usar php -d allow_url_fopen=1 composer-setup.php.','optional');

@@ -126,7 +126,8 @@ start_owned() {
         exec "$@"
     ' zynko-daemon "$PHP_CLI" "$SERVER" </dev/null >>"$LOG_FILE" 2>&1 8>&- &
     local started=$!
-    for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    local deadline=$((SECONDS + 12))
+    while ((SECONDS < deadline)); do
         sleep .25
         if owns_pid "$started" && "$PHP_CLI" "$ROOT/bin/websocket-probe.php" >/dev/null; then
             (umask 077; printf '%s\n' "$started" > "$PID_FILE") || return 4
@@ -139,10 +140,19 @@ start_owned() {
     return 4
 }
 
-if [ "$ACTION" = status ]; then report; exit $?; fi
+if [ "$ACTION" = status ]; then
+    if command -v flock >/dev/null; then
+        exec 8<>"$STORAGE/websocket.control.lock" || exit 2
+        flock -ns 8 || { echo 'BUSY Hay otra operación de WebSocket en curso'; exit 6; }
+    fi
+    report
+    exit $?
+fi
 command -v flock >/dev/null || { echo 'ERROR flock no disponible para exclusión mutua'; exit 2; }
-exec 8>"$STORAGE/websocket.control.lock" || exit 2
+exec 8<>"$STORAGE/websocket.control.lock" || exit 2
 flock -n 8 || { echo 'BUSY Hay otra operación de WebSocket en curso'; exit 6; }
+(umask 077; printf '%s\n' "$ACTION" > "$STORAGE/websocket.operation") || exit 2
+trap 'rm -f -- "$STORAGE/websocket.operation"' EXIT
 case "$ACTION" in
     start)
         start_owned || exit $?

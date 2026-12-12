@@ -8,7 +8,8 @@ require_once __DIR__ . '/../app/Support/Environment.php';
 $root = dirname(__DIR__);
 $env = @parse_ini_file(zynkoEnvFile($root), false, INI_SCANNER_RAW) ?: [];
 if (!is_file($root . '/storage/installed.lock')) { fwrite(STDERR, "ZYNKO no está instalado.\n"); exit(2); }
-if (is_file($root.'/storage/deployment.maintenance') && !in_array('--functional-only', $argv, true)) {
+require_once $root.'/app/Support/MaintenanceMode.php';
+if (ZynkoMaintenanceMode::active($root) && !in_array('--functional-only', $argv, true)) {
     echo "Monitor pausado durante mantenimiento.\n";
     exit(0);
 }

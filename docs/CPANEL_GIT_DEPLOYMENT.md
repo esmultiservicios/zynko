@@ -19,4 +19,4 @@ Configuración recomendada:
 
 La tarea cPanel usa `bin/cpanel-preflight.sh` para validar el checkout candidato, la separación del DocumentRoot, cambios locales y dependencias. Rechaza configuraciones `skip-worktree` en las reglas de acceso. La tarea no copia ni elimina archivos de producción.
 
-La publicación autorizada se ejecuta por separado desde Terminal con `bin/cpanel-release.php`. Para preparar dependencias, migrar, verificar Apache, retirar el registro Git anterior y recuperar la versión, sigue la [guía vigente de WEB01](WEB01-ZYNKO-2.31.169.md).
+La publicación autorizada se ejecuta por separado desde Terminal con `bin/cpanel-release.php`. La [guía de WEB01](WEB01-ZYNKO-2.31.169.md) mantiene la secuencia de respaldo y recuperación. El [complemento 2.31.170](WEB01-ZYNKO-2.31.170.md) explica el mantenimiento estático, las verificaciones nuevas y cómo simplificar futuras publicaciones conservando la aprobación.

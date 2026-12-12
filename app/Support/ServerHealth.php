@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/Environment.php';
 require_once __DIR__.'/WebSocketProbe.php';
 require_once __DIR__.'/RuntimeRequirements.php';
+require_once __DIR__.'/WebSocketRuntime.php';
 
 
 final class ZynkoServerHealth
@@ -69,9 +70,12 @@ final class ZynkoServerHealth
         $checkHost=match($wsHost){'localhost'=>'127.0.0.1','::1'=>'[::1]',default=>$wsHost};
         $key=(string)($this->env['APP_KEY']??'');
         $loopback=in_array($checkHost,['127.0.0.1','[::1]'],true);
-        $internal=$loopback?ZynkoWebSocketProbe::check('ws://'.$checkHost.':'.$wsPort.'/',$key):['state'=>'invalid','http'=>0];
+        $operation=ZynkoWebSocketRuntime::operation($this->root);
+        $operationPending=$operation!==null;
+        $progress=match($operation){'restart'=>'Reiniciando…','start'=>'Iniciando…','stop'=>'Deteniendo…',default=>'Operación en curso'};
+        $internal=$loopback&&!$operationPending?ZynkoWebSocketProbe::check('ws://'.$checkHost.':'.$wsPort.'/',$key):['state'=>'invalid','http'=>0];
         $tcp=$internal['state']==='authenticated';
-        $add($items,'ws_internal','WebSocket interno',$tcp?'ok':'error',$wsHost.':'.$wsPort,ZynkoWebSocketProbe::detail($internal),'Tiempo real');
+        $add($items,'ws_internal','WebSocket interno',$operationPending?'pending':($tcp?'ok':'error'),$wsHost.':'.$wsPort,$operationPending?$progress:ZynkoWebSocketProbe::detail($internal),'Tiempo real');
 
         $pidFile=$this->root.'/storage/websocket.pid';
         $pid=is_readable($pidFile)?trim((string)file_get_contents($pidFile)):'';
@@ -88,7 +92,7 @@ final class ZynkoServerHealth
                 $executable=($path?:'Ejecutable sin verificar').' · '.($version!==''?'PHP '.$version:'versión sin verificar');
             }
         }
-        $add($items,'ws_pid','Proceso WebSocket',$pidConfirmed?'ok':'warning',$pidConfirmed?$pid.' · '.$executable:'Identidad no comprobada',
+        $add($items,'ws_pid','Proceso WebSocket',$operationPending?'pending':($pidConfirmed?'ok':'warning'),$operationPending?$progress:($pidConfirmed?$pid.' · '.$executable:'Identidad no comprobada'),
             $pidConfirmed?'Confirmado por PID, propietario y ruta de ejecución.':'Comprueba el proceso como usuario cPanel con bash bin/manage-websocket.sh status.','Tiempo real');
 
         $disabledFns=array_filter(array_map('trim',explode(',',strtolower((string)ini_get('disable_functions')))));
@@ -102,16 +106,17 @@ final class ZynkoServerHealth
         $add($items,'ws_last_restart','Último arranque WebSocket',$markerTime?'ok':'warning',
             $markerTime?gmdate('Y-m-d H:i:s',$markerTime).' UTC':'Sin registro',
             'El marcador se actualiza al confirmar un inicio nuevo. Para revisar errores operativos consulta storage/logs/websocket.log.','Tiempo real');
-        $watched = [$this->root.'/websocket/server.php',$this->root.'/app/Support/Realtime.php',$this->root.'/.htaccess',zynkoEnvFile($this->root)];
-        $latestChange = 0;
-        foreach ($watched as $watchedFile) { if (is_file($watchedFile)) $latestChange=max($latestChange,(int)@filemtime($watchedFile)); }
-        $restartRecommended = !$tcp || $markerTime===0 || $latestChange>$markerTime;
-        $restartDetail = $restartRecommended
-            ? ($tcp
-                ? 'El tiempo real está activo, pero ZYNKO detectó cambios posteriores al último arranque o no tiene constancia de un reinicio posterior. Usa el botón “Reiniciar WebSocket” de esta misma sección una sola vez; no hay otro servicio que reiniciar. La interrupción normal es de 1–3 segundos.'
-                : 'El servicio WebSocket no está respondiendo. Usa “Iniciar” si está detenido. Si logra quedar activo, vuelve a comprobar; si además existen cambios pendientes, ZYNKO indicará si conviene reiniciarlo una vez.')
-            : 'No necesitas reiniciar: el servicio está operativo y el último arranque es posterior a los cambios operativos detectados.';
-        $add($items,'ws_restart_recommended','Reinicio recomendado',$restartRecommended?'warning':'ok',$restartRecommended?'Sí':'No',$restartDetail,'Tiempo real');
+        $runtime=ZynkoWebSocketRuntime::read($this->root);
+        $recorded=$tcp&&$pidConfirmed&&(int)$pid===(int)($runtime['pid']??0)&&is_string($runtime['fingerprint']??null);
+        $restartRecommended=$recorded&&!$operationPending&&!hash_equals($runtime['fingerprint'],ZynkoWebSocketRuntime::fingerprint($this->root,$this->env));
+        $restartDetail=match(true){
+            $operationPending=>'Hay una operación de WebSocket en curso.',
+            !$tcp=>'Consulta primero el estado del handshake interno. Esta comprobación no recomienda un reinicio por cambios de archivos.',
+            !$recorded=>'El servicio responde. La huella y el origen quedarán disponibles después del siguiente arranque verificado.',
+            $restartRecommended=>'Cambió el código o la configuración que carga el daemon. Reinicia WebSocket para aplicar el cambio.',
+            default=>'El código y la configuración del daemon coinciden con su arranque. Origen: '.($runtime['source']??'sin registro').'.',
+        };
+        $add($items,'ws_restart_recommended','Reinicio recomendado',$operationPending?'pending':($restartRecommended?'warning':'ok'),$operationPending?$progress:($restartRecommended?'Sí':($recorded?'No':'Sin referencia')),$restartDetail,'Tiempo real');
 
         $publicUrl = trim((string)($this->env['WS_PUBLIC_URL'] ?? ''));
         if ($publicUrl === '') {
@@ -121,16 +126,16 @@ final class ZynkoServerHealth
             $port = (int)($this->env['WS_PUBLIC_PORT'] ?? $wsPort);
             $publicUrl = $scheme.'://'.$host.($scheme==='ws'?':'.$port:'').'/ws';
         }
-        $publicCheck=ZynkoWebSocketProbe::check($publicUrl,$key);
+        $publicCheck=$operationPending?['state'=>'pending','http'=>0]:ZynkoWebSocketProbe::check($publicUrl,$key);
         $publicStatus=$publicCheck['state']==='authenticated'?'ok':($publicCheck['state']==='auth_required'?'warning':'error');
         $publicValue=$publicCheck['http']?'HTTP '.$publicCheck['http']:$publicCheck['state'];
-        $publicDetail=ZynkoWebSocketProbe::detail($publicCheck);
-        $add($items,'ws_public','WebSocket público',$publicStatus,$publicValue,$publicDetail,'Tiempo real');
-        $add($items,'ws_state','Estado WebSocket',$tcp?$publicStatus:'error',
-            $tcp?($publicStatus==='ok'?'Operativo':'Proxy público sin confirmar'):'Handshake interno sin confirmar',
-            $tcp?$publicDetail:ZynkoWebSocketProbe::detail($internal),'Tiempo real');
+        $publicDetail=$operationPending?$progress:ZynkoWebSocketProbe::detail($publicCheck);
+        $add($items,'ws_public','WebSocket público',$operationPending?'pending':$publicStatus,$operationPending?$progress:$publicValue,$publicDetail,'Tiempo real');
+        $add($items,'ws_state','Estado WebSocket',$operationPending?'pending':($tcp?$publicStatus:'error'),
+            $operationPending?$progress:($tcp?($publicStatus==='ok'?'Operativo':'Proxy público sin confirmar'):'Handshake interno sin confirmar'),
+            $operationPending||$tcp?$publicDetail:ZynkoWebSocketProbe::detail($internal),'Tiempo real');
         $proxyStatus=$publicCheck['state']==='authenticated'?'ok':($publicCheck['state']==='auth_required'?'warning':'error');
-        $add($items,'ws_proxy_alignment','Ruta Apache / servicio',$proxyStatus,$publicValue,
+        $add($items,'ws_proxy_alignment','Ruta Apache / servicio',$operationPending?'pending':$proxyStatus,$operationPending?$progress:$publicValue,
             $publicDetail.' Se sondea la ruta efectiva, incluido un proxy de VirtualHost externo al repositorio.','Tiempo real');
 
         $storage = $this->root.'/storage';
@@ -179,8 +184,8 @@ final class ZynkoServerHealth
 
         $counts=['ok'=>0,'warning'=>0,'error'=>0];
         foreach($items as $item){$counts[$item['status']] = ($counts[$item['status']]??0)+1;}
-        $overall = $counts['error']>0?'error':($counts['warning']>0?'warning':'ok');
-        return ['overall'=>$overall,'counts'=>$counts,'items'=>$items,'checked_at'=>date('Y-m-d H:i:s')];
+        $overall = $counts['error']>0?'error':($counts['warning']>0?'warning':($operationPending?'pending':'ok'));
+        return ['overall'=>$overall,'counts'=>$counts,'items'=>$items,'ws_operation'=>$operation,'checked_at'=>date('Y-m-d H:i:s')];
     }
 
     private function tcp(string $host,int $port,float $timeout): bool

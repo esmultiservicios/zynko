@@ -8,6 +8,7 @@ if (PHP_SAPI !== 'cli') {
 require_once __DIR__ . '/../app/Support/Environment.php';
 require_once __DIR__.'/../app/Support/WebSocketProbe.php';
 require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
+require_once __DIR__.'/../app/Support/WebSocketRuntime.php';
 
 
 $root = dirname(__DIR__);
@@ -267,6 +268,7 @@ if (!$server) {
 }
 
 stream_set_blocking($server, false);
+try{ZynkoWebSocketRuntime::record($root,$env);}catch(Throwable $error){error_log('ZYNKO: no se pudo registrar la huella del daemon.');}
 echo "ZYNKO WebSocket activo en ws://{$host}:{$port}\n";
 
 $clients = [];

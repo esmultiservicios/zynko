@@ -197,13 +197,15 @@ final class ZynkoServiceMonitor
     private function probeServices(): array
     {
         $services = [];
+        $operationPending=ZynkoWebSocketRuntime::operationPending($this->root);
+        $before=ZynkoWebSocketRuntime::read($this->root);
         $health = (new ZynkoServerHealth($this->root, $this->pdo, $this->env, $this->platformTenantId))->report();
         $healthMap = [];
         foreach (($health['items'] ?? []) as $item) $healthMap[(string)($item['key'] ?? '')] = $item;
 
         $ws = $healthMap['ws_state'] ?? [];
         $localWs=$healthMap['ws_internal']??[];
-        $services[] = $this->service('websocket', 'WebSocket · Tiempo real',
+        if(!$operationPending&&!ZynkoWebSocketRuntime::operationPending($this->root)&&$before===ZynkoWebSocketRuntime::read($this->root))$services[] = $this->service('websocket', 'WebSocket · Tiempo real',
             ($ws['status']??'')==='ok'?'up':(($localWs['status']??'')==='ok'?'degraded':'down'),
             (string)($ws['detail']??'Sin diagnóstico WebSocket.'));
 
@@ -246,6 +248,13 @@ final class ZynkoServiceMonitor
             $base='';
         }
         return $this->httpFunctional($base,'api',$credential);
+    }
+
+    public function checkConfiguredProbe(string $service): array
+    {
+        if(!in_array($service,['api','webchat'],true))throw new InvalidArgumentException('Sondeo no admitido.');
+        try {$base=rtrim(ZynkoTransport::recoveryBase($this->env),'/');} catch(RuntimeException) {$base='';}
+        return $this->httpFunctional($base,$service);
     }
 
     public function checkNativeHelp(string $installation,string $secret,string $company): array
@@ -361,7 +370,7 @@ final class ZynkoServiceMonitor
     {
         $script = $this->root . '/bin/manage-websocket.sh';
         if (!is_file($script)) return ['attempted'=>false,'ok'=>false,'detail'=>'Script de servicio no disponible.'];
-        $cmd = '/bin/bash ' . escapeshellarg($script) . ' start 2>&1';
+        $cmd = 'ZYNKO_WS_SOURCE=monitor /bin/bash ' . escapeshellarg($script) . ' start 2>&1';
         $out = [];$code = 1;
         if (function_exists('exec')) {
             @exec($cmd, $out, $code);
@@ -372,7 +381,7 @@ final class ZynkoServiceMonitor
         } else {
             return ['attempted'=>false,'ok'=>false,'detail'=>'El hosting no permite ejecutar el script de recuperación desde PHP.'];
         }
-        return ['attempted'=>true,'ok'=>$code===0,'detail'=>trim(implode("\n",$out))];
+        return ['attempted'=>$code!==6,'ok'=>$code===0,'detail'=>trim(implode("\n",$out))];
     }
 
     private function sendSummary(array $services, array $changes, array $settings): void

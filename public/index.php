@@ -476,7 +476,7 @@ function zynkoVerifyPublicTurnstile(PDO $pdo,string $token,string $ip=''): void 
 }
 function userAvatarUrl(array $u): string { $v=trim((string)($u['avatar_path']??'')); return $v!==''?$v:''; }
 function ensureRuntimeSchema(): void { try{$pdo=appDb();ChannelSchema::ensure($pdo);zynkoEnsurePlanSchema($pdo);OpenAIProviderService::ensureSchema($pdo);$cols=$pdo->query("SHOW COLUMNS FROM users LIKE 'avatar_path'")->fetch();if(!$cols)$pdo->exec("ALTER TABLE users ADD avatar_path VARCHAR(500) NULL AFTER email");
-$releaseVersion='2.31.169';
+$releaseVersion='2.31.170';
 // Compatibilidad de instalaciones existentes: Empresas requiere estos metadatos.
 try{if(!$pdo->query("SHOW COLUMNS FROM tenants LIKE 'business_id'")->fetch())$pdo->exec("ALTER TABLE tenants ADD business_id VARCHAR(80) NULL AFTER name");}catch(Throwable $e){}
 try{if(!$pdo->query("SHOW COLUMNS FROM tenants LIKE 'contact_phone'")->fetch())$pdo->exec("ALTER TABLE tenants ADD contact_phone VARCHAR(50) NULL AFTER business_id");}catch(Throwable $e){}
@@ -1144,7 +1144,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
     }
    }
   }
-  $sensitiveActions=['api_key_create','api_key_rotate','api_key_revoke','channel_save','company_user_temp_password','company_user_role','user_reset_password','api_key_policy_save','channel_disconnect','user_update','user_revoke_sessions','user_session_revoke','env_save','env_full_save'];
+  $sensitiveActions=['api_key_create','api_key_rotate','api_key_revoke','channel_save','company_user_temp_password','company_user_role','user_reset_password','api_key_policy_save','channel_disconnect','user_update','user_revoke_sessions','user_session_revoke','env_save','env_full_save','functional_probe_save','administrative_maintenance_enable'];
   if(in_array($action,$sensitiveActions,true)){
    if(!zynkoHasRecentSecurityProof()){
     header('X-ZYNKO-Identity-Required: 1');
@@ -1423,8 +1423,10 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
    $op=$action==='websocket_restart'?'restart':strtolower(trim((string)($_POST['operation']??'status')));
    if(!in_array($op,['status','start','stop','restart'],true))throw new RuntimeException('Acción de servicio no permitida.');
    $script=$root.'/bin/manage-websocket.sh';if(!is_file($script))throw new RuntimeException('No se encontró bin/manage-websocket.sh.');
+   session_write_close();
+   if($op!=='status')ignore_user_abort(true);
    $started=microtime(true);
-   $result=zynkoRunServiceCommand('/bin/bash '.escapeshellarg($script).' '.escapeshellarg($op));
+   $result=zynkoRunServiceCommand('ZYNKO_WS_SOURCE=panel /bin/bash '.escapeshellarg($script).' '.escapeshellarg($op));
    if(!$result['available']){
       throw new RuntimeException($wsText('El hosting limita el control desde PHP web. Usa Terminal de cPanel con PHP CLI y consulta Salud del sistema.','The hosting provider restricts control from web PHP. Use cPanel Terminal with PHP CLI and review System Health.'));
    }
@@ -1437,6 +1439,14 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
    $stopped=str_starts_with($lastLine,'STOPPED ');
    $expected=($op==='stop')?$stopped:$running;
    $payload=['duration'=>$elapsed,'output'=>$text,'backend'=>$result['backend']];
+   if($running && preg_match('/\bpid=(\d+)\b/',$lastLine,$match)){
+    require_once $root.'/app/Support/WebSocketRuntime.php';
+    $payload['pid']=(int)$match[1];
+    $runtime=ZynkoWebSocketRuntime::read($root);
+    if((int)($runtime['pid']??0)===$payload['pid']&&in_array($runtime['source']??'', ['panel','monitor','terminal'],true))$payload['source']=$runtime['source'];
+   }
+   if($code===6)jsonOut(true,$wsText('Hay una operación en curso.','An operation is in progress.'),['state'=>'pending']+$payload);
+   if($op==='status' && $code===0 && $running)jsonOut(true,$wsText('WebSocket operativo.','WebSocket is running.'),['state'=>'running']+$payload);
    if($op==='status' && $code===3 && $stopped)jsonOut(true,$wsText('WebSocket detenido.','WebSocket is stopped.'),['state'=>'stopped']+$payload);
    if($op==='status' && in_array($code,[4,5],true))jsonOut(true,$lastLine,['state'=>'broken']+$payload);
    if($code!==0||!$expected){
@@ -1445,7 +1455,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
      throw new RuntimeException($wsText('No se pudo verificar la operación WebSocket.','The WebSocket operation could not be verified.').' '.$detail);
    }
    $state=$running?'running':'stopped';
-   try{$pdo->prepare('INSERT INTO platform_admin_audit(admin_user_id,tenant_id,action,details_json,ip_address) VALUES(?,?,?,?,?)')->execute([(int)$_SESSION['user']['id'],$tid,'websocket.'.$op,json_encode(['state'=>$state,'duration'=>$elapsed,'output'=>$text,'backend'=>$result['backend']],JSON_UNESCAPED_UNICODE),$_SERVER['REMOTE_ADDR']??null]);}catch(Throwable $ignore){}
+   zynkoPlatformAudit($pdo,'websocket.'.$op,$tid,null,['state'=>$state,'pid'=>$payload['pid']??null,'source'=>$payload['source']??null,'duration'=>$elapsed,'backend'=>$result['backend']]);
    $label=['start'=>'iniciado','stop'=>'detenido','restart'=>'reiniciado','status'=>'consultado'][$op];
    // Toda transición manual debe quedar registrada y notificada por correo igual
    // que una transición automática. No autorrecuperamos aquí para respetar un STOP
@@ -1456,7 +1466,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
          $monitor->run(true,false);
       }catch(Throwable $monitorError){}
    }
-   jsonOut(true,'WebSocket '.$label.'.',['state'=>$state,'duration'=>$elapsed,'output'=>$text,'backend'=>$result['backend']]);
+   jsonOut(true,'WebSocket '.$label.'.',['state'=>$state]+$payload);
   }
   if($action==='system_version_save' ){if(!isPlatformOwner())throw new RuntimeException('No autorizado.');$v=trim($_POST['version']??'');if(!preg_match('/^\d+\.\d+\.\d+$/',$v))throw new RuntimeException('Usa el formato 2.23.1.');$pdo->prepare("INSERT INTO system_settings(setting_key,setting_value,updated_by) VALUES('app_version',?,?) ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value),updated_by=VALUES(updated_by)")->execute([$v,(int)$_SESSION['user']['id']]);jsonOut(true,'Versión actualizada a '.$v.'.');}
   if($action==='meta_platform_save'){
@@ -1857,6 +1867,45 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    $pdo->prepare('UPDATE user_sessions SET revoked_at=NOW() WHERE id=?')->execute([$sid]);
    try{require_once $root.'/app/Services/NotificationService.php';$msg='Hola '.$sessionRow['name'].'. Se cerró una sesión de tu cuenta ZYNKO'.(!empty($sessionRow['ip_address'])?' asociada a la IP '.$sessionRow['ip_address']:'').'. Si no reconoces esta acción, contacta al administrador de tu empresa.';(new NotificationService($pdo,$root))->sendUserLifecycle(mainTenantId(),(string)$sessionRow['email'],'Una sesión de ZYNKO fue revocada',$msg,['tenant_id'=>$tid,'user_id'=>$uid,'session_id'=>$sid,'action'=>'revoke_session']);}catch(Throwable $mailError){}
    jsonOut(true,'Sesión cerrada correctamente. Consulte el historial de correo para confirmar la notificación.');
+  }
+  if(in_array($action,['functional_probe_save','functional_probe_test','administrative_maintenance_enable'],true)){
+   if(!isMainOwnerOnly()||zynkoIsImpersonating()||$tid!==mainTenantId(false))throw new RuntimeException('No autorizado.');
+   assertAuthCsrf();
+   if($action==='administrative_maintenance_enable'){
+    if(($_POST['confirm_maintenance']??'')!=='1')throw new RuntimeException('Confirma el mantenimiento del dominio.');
+    require_once $root.'/app/Support/MaintenanceMode.php';
+    ZynkoMaintenanceMode::setAdministrative($root,true);
+    zynkoPlatformAudit($pdo,'maintenance.administrative.enable',$tid);
+    jsonOut(true,'Mantenimiento administrativo activo.');
+   }
+   $service=(string)($_POST['probe']??'');
+   if(!in_array($service,['api','webchat'],true))throw new RuntimeException('Sondeo no válido.');
+   $manager=new ZynkoEnvManager($root);
+   $monitor=new ZynkoServiceMonitor($pdo,$root,$manager->values(),$tid);
+   if($action==='functional_probe_test'){
+    $result=$monitor->checkConfiguredProbe($service);
+    zynkoPlatformAudit($pdo,'monitor.probe.test',$tid,null,['probe'=>$service,'stage'=>$result['stage'],'http'=>$result['http_status']??0]);
+    jsonOut($result['status']==='up',$result['detail'],['stage'=>$result['stage'],'http'=>$result['http_status']??0]);
+   }
+   if($service==='api'){
+    $secret=trim((string)($_POST['monitor_key']??''));
+    if(!preg_match('/^zk_[a-f0-9]{10}\.[a-f0-9]{48}$/D',$secret))throw new RuntimeException('Introduce una clave API de salud válida.');
+    $q=$pdo->prepare("SELECT k.scopes_json FROM api_keys k JOIN channels c ON c.id=k.channel_id AND c.tenant_id=k.tenant_id AND c.status='connected'
+      WHERE k.tenant_id=? AND k.key_prefix=? AND k.key_hash=? AND k.revoked_at IS NULL AND k.expires_at>NOW()");
+    $q->execute([$tid,explode('.',$secret,2)[0],hash('sha256',$secret)]);
+    if(json_decode((string)$q->fetchColumn(),true)!==['health:read'])throw new RuntimeException('Selecciona una clave vigente de esta empresa con canal conectado y solo health:read.');
+    $result=$monitor->checkIntegrationApi($secret);
+    if($result['status']!=='up')throw new RuntimeException($result['detail']);
+    $manager->saveFunctionalProbe('api',$secret);
+   }else{
+    $q=$pdo->prepare('SELECT i.installation_key,i.domain FROM webchat_installations i JOIN webchat_widgets w ON w.id=i.widget_id AND w.tenant_id=i.tenant_id WHERE i.id=? AND i.tenant_id=? AND i.enabled=1 AND w.enabled=1');
+    $q->execute([(int)($_POST['installation_id']??0),$tid]);
+    $site=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$site||!zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tid,false),'webchat'))throw new RuntimeException('Selecciona un sitio habilitado de esta empresa.');
+    $manager->saveFunctionalProbe('webchat',(string)$site['installation_key'],'https://'.strtolower(trim((string)$site['domain'])));
+   }
+   zynkoPlatformAudit($pdo,'monitor.probe.save',$tid,null,['probe'=>$service]);
+   jsonOut(true,'Configuración de la sonda guardada.');
   }
   if($action==='service_monitor_save'){
    if(!isPlatformOwner())throw new RuntimeException('Solo el administrador principal puede configurar el monitoreo operativo.');

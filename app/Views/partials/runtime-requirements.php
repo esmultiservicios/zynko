@@ -27,8 +27,8 @@ if($attempt){
             'cron'=>['account','crontab -l'],
         ];
         $external=[
-            'api'=>[$rt('API de ZYNKO','ZYNKO API'),$rt('Prueba GET v1/health con una clave autorizada. Configura el destino si deseas validar el contrato con el Centro de monitoreo.','Test GET v1/health with an authorized key. Configure a target to check the endpoint contract in Monitoring Center.')],
-            'nivo'=>['NIVO Web Chat',$rt('Envía un mensaje de prueba desde un sitio autorizado y confirma que aparece en la Bandeja.','Send a test message from an approved site and confirm it appears in Inbox.')],
+            'api'=>[$rt('API de ZYNKO','ZYNKO API'),$rt('Usa Probar API en Sondas funcionales con una clave de salud autorizada.','Use Test API in Functional probes with an authorized health key.')],
+            'nivo'=>['NIVO Web Chat',$rt('Selecciona un sitio autorizado y usa Probar NIVO en Sondas funcionales.','Select an authorized site and use Test NIVO in Functional probes.')],
             'meta'=>[$rt('Webhooks de Meta','Meta webhooks'),$rt('Desde una cuenta de prueba de Meta, comprueba la aceptación del evento firmado y su almacenamiento único.','Use a Meta test account to verify that a signed event is accepted and stored once.')],
         ];
         foreach($external as $key=>[$label,$action]){

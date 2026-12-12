@@ -1,5 +1,23 @@
 [
   {
+    "version": "2.31.170",
+    "date": "2026-12-12",
+    "title": "Mantenimiento, diagnóstico y perfil del navbar",
+    "title_en": "Maintenance, diagnostics and navbar profile",
+    "changes": [
+      "Muestra una página bilingüe de mantenimiento HTTP 503 que funciona sin PHP ni MariaDB.",
+      "Permite configurar y probar sondas autorizadas de API y NIVO desde Salud del sistema.",
+      "Mantiene el estado Reiniciando hasta confirmar WebSocket y registra el origen de cada arranque.",
+      "Detecta Composer del usuario y permite abrir el perfil del navbar con puntero, toque o teclado."
+    ],
+    "changes_en": [
+      "Shows a bilingual HTTP 503 maintenance page that works without PHP or MariaDB.",
+      "Configures and tests authorized API and NIVO probes from System Health.",
+      "Keeps the Restarting state until WebSocket is verified and records the source of each start.",
+      "Detects user-installed Composer and supports pointer, touch and keyboard access to the navbar profile."
+    ]
+  },
+  {
     "version": "2.31.169",
     "date": "2026-12-12",
     "title": "Actualización controlada y monitor WebSocket",

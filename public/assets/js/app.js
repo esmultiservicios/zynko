@@ -453,12 +453,68 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  // deep links del menú lateral: Experiencia y otras secciones deben abrir y enfocarse realmente
  const focusHashSection=()=>{if(!location.hash)return;const target=document.querySelector(location.hash);if(!target)return;requestAnimationFrame(()=>{target.scrollIntoView({behavior:'smooth',block:'start'});target.classList.add('hash-focus');setTimeout(()=>target.classList.remove('hash-focus'),1400)});};
  window.addEventListener('hashchange',focusHashSection);setTimeout(focusHashSection,120);
+ bindAjax('#apiProbeForm',(j,form)=>form.reset());
+ bindAjax('#webchatProbeForm');
+ bindAjax('#testProbe-api,#testProbe-webchat');
+ bindAjax('#domainMaintenanceForm',()=>location.reload());
  // user dropdown/logout with confirmation
  const accountTrigger=$('#userMenuBtn'),accountMenu=$('#userDropdown');
- const closeAccount=(restore=false)=>{if(!accountMenu?.classList.contains('open'))return;accountMenu.classList.remove('open');accountTrigger.setAttribute('aria-expanded','false');if(restore)accountTrigger.focus()};
- accountTrigger?.addEventListener('click',e=>{e.stopPropagation();const open=accountMenu.classList.toggle('open');accountTrigger.setAttribute('aria-expanded',String(open));});
- document.addEventListener('click',e=>{if(!accountMenu?.contains(e.target))closeAccount();});
- document.addEventListener('keydown',e=>{if(e.key==='Escape'&&accountMenu?.classList.contains('open'))closeAccount(true);});
+ if(accountTrigger&&accountMenu){
+   const header=accountTrigger.closest('header');
+   const hoverPointer=matchMedia('(any-hover: hover) and (any-pointer: fine)');
+   const accountContains=node=>node instanceof Node&&(accountTrigger.contains(node)||accountMenu.contains(node));
+   let closeTimer=0,openedByHover=false;
+   const cancelClose=()=>clearTimeout(closeTimer);
+   const isOpen=()=>accountMenu.classList.contains('open');
+   const closeAccount=(restore=false)=>{
+     cancelClose();
+     if(!isOpen())return;
+     accountMenu.classList.remove('open');accountTrigger.setAttribute('aria-expanded','false');openedByHover=false;
+     if(restore)accountTrigger.focus();
+   };
+   const openAccount=(hover=false)=>{
+     cancelClose();
+     header?.querySelectorAll('.phone-header-menu[open],.header-language[open]').forEach(menu=>menu.open=false);
+     if(!isOpen())openedByHover=hover;
+     accountMenu.classList.add('open');accountTrigger.setAttribute('aria-expanded','true');
+   };
+   const deferClose=()=>{
+     cancelClose();
+     closeTimer=setTimeout(()=>{
+       if(accountMenu.contains(document.activeElement)&&document.activeElement.matches(':focus-visible'))return;
+       closeAccount();
+     },180);
+   };
+   for(const area of [accountTrigger,accountMenu]){
+     area.addEventListener('pointerenter',event=>{
+       if(event.pointerType!=='mouse'||!hoverPointer.matches)return;
+       if(area===accountTrigger)openAccount(true);else cancelClose();
+     });
+     area.addEventListener('pointerleave',event=>{
+       if(event.pointerType==='mouse'&&hoverPointer.matches&&!accountContains(event.relatedTarget))deferClose();
+     });
+     area.addEventListener('focusout',event=>{
+       if(!accountContains(event.relatedTarget)&&!accountTrigger.matches(':hover')&&!accountMenu.matches(':hover'))closeAccount();
+     });
+   }
+   accountTrigger.addEventListener('click',event=>{
+     if(!isOpen()){openAccount();return;}
+     if(openedByHover&&event.detail>0&&event.pointerType!=='touch'){openedByHover=false;return;}
+     closeAccount();
+   });
+   accountTrigger.addEventListener('keydown',event=>{
+     if(event.key==='ArrowDown'){event.preventDefault();openAccount();accountMenu.querySelector('a[href],button:not(:disabled)')?.focus();}
+   });
+   document.addEventListener('click',event=>{if(!accountContains(event.target))closeAccount();});
+   header?.addEventListener('toggle',event=>{
+     if(event.target.matches?.('.phone-header-menu[open],.header-language[open]'))closeAccount();
+   },true);
+   document.addEventListener('keydown',event=>{
+     if(event.key==='Escape'&&isOpen()){
+       if(accountContains(document.activeElement)){event.preventDefault();closeAccount(true);}else closeAccount();
+     }
+   });
+ }
  $('#logoutBtn')?.addEventListener('click',async()=>{const ok=await Swal.fire({title:zynkoUiLang("Cerrar sesión","Sign out"),text:zynkoUiLang("¿Deseas salir de ZYNKO?","Do you want to sign out of ZYNKO?"),icon:'question',showCancelButton:true,confirmButtonText:zynkoUiLang("Sí, cerrar sesión","Yes, sign out"),confirmButtonIcon:'fa-solid fa-right-from-bracket',cancelButtonText:zynkoUiLang("Cancelar","Cancel"),cancelButtonIcon:'fa-solid fa-xmark',allowOutsideClick:false});if(ok.isConfirmed){
    const form=document.createElement('form');
    form.method='post';form.action='?page=logout';
@@ -2029,83 +2085,106 @@ else syncSwitchVisualState();
   const labels={
     start:{title:zynkoUiLang("Iniciar WebSocket","Start WebSocket"),confirm:'Iniciar',busy:'Iniciando…',text:zynkoUiLang("Inicia el servicio que mantiene la mensajería en tiempo real entre Widget, Bandeja y NIVO.","Start real-time messaging for the widget, Inbox and NIVO."),impact:'No modifica la base de datos ni el .env. Si el hosting finaliza procesos iniciados desde PHP, ZYNKO lo detectará y no mostrará un falso éxito.'},
     stop:{title:zynkoUiLang("Detener WebSocket","Stop WebSocket"),confirm:'Detener',busy:'Deteniendo…',text:zynkoUiLang("Detendrá temporalmente el tiempo real.","Real-time messaging will stop temporarily."),impact:'Mientras esté detenido, ZYNKO conserva la base de datos y puede usar reconciliación HTTP como respaldo.'},
-    restart:{title:zynkoUiLang("Reiniciar WebSocket","Restart WebSocket"),confirm:'Reiniciar',busy:'Reiniciando…',text:zynkoUiLang("Detiene y vuelve a iniciar únicamente el servicio WebSocket.","Restart the WebSocket service."),impact:'No modifica BD ni .env. La interrupción normal es de aproximadamente 1–3 segundos.'}
+    restart:{title:zynkoUiLang("Reiniciar WebSocket","Restart WebSocket"),confirm:'Reiniciar',busy:zynkoUiLang('Reiniciando…','Restarting…'),text:zynkoUiLang("Detiene y vuelve a iniciar únicamente el servicio WebSocket.","Restart the WebSocket service."),impact:zynkoUiLang('El panel espera hasta confirmar el nuevo proceso.','The panel waits until the new process is verified.')}
   };
-  let currentState=document.querySelector('[data-ws-initial-state]')?.dataset.wsInitialState||'stopped';
+  const initial=document.querySelector('[data-ws-initial-state]')?.dataset||{};
+  let currentState=initial.wsInitialState||'stopped';
+  let operationPending=false;
   const syncControls=state=>{
     currentState=state;
     buttons.forEach(b=>{
       const op=b.dataset.operation;
       const limited=b.dataset.hostingLimited==='1';
-      if(limited){b.disabled=false;return;}
       if(state==='working'){b.disabled=true;return;}
+      if(limited){b.disabled=false;return;}
       if(state==='running')b.disabled=op==='start';
       else if(state==='stopped')b.disabled=op!=='start';
       else if(state==='broken')b.disabled=op==='stop';
       else b.disabled=false;
     });
   };
-  const setState=state=>{
-    const label=state==='running'?'Ejecutándose':state==='stopped'?'Detenido':state==='broken'?'Requiere atención':'Ejecutando acción…';
+  const setState=(state,progress='')=>{
+    const label=state==='running'?'Ejecutándose':state==='stopped'?'Detenido':state==='broken'?'Requiere atención':progress||zynkoUiLang('Sin confirmar','Unconfirmed');
     document.querySelectorAll('[data-service-state]').forEach(el=>{el.textContent=label;el.classList.remove('running','stopped','working','broken');el.classList.add(state==='running'?'running':state==='stopped'?'stopped':state==='broken'?'broken':'working')});
+    document.querySelectorAll('[data-health-ws-summary]').forEach(el=>el.textContent=label);
     document.querySelectorAll('.service-state-icon').forEach(el=>{el.classList.toggle('is-running',state==='running');el.classList.toggle('is-stopped',state==='stopped'||state==='broken')});
     syncControls(state);
-    // Una sola fuente visual de verdad: al confirmar el servicio, el indicador global
-    // Canales x/x cambia inmediatamente entre Tiempo real y Auto en cualquier módulo.
-    if(['running','stopped','broken'].includes(state)){
-      document.dispatchEvent(new CustomEvent('zynko:realtime-status',{detail:{connected:state==='running',source:'service-control'}}));
+    if(state==='stopped'){
+      document.dispatchEvent(new CustomEvent('zynko:realtime-status',{detail:{connected:false,source:'service-control'}}));
     }
   };
   const call=async(operation)=>{
     const fd=new FormData();fd.append('action','websocket_control');fd.append('operation',operation);
     fd.append('csrf',document.querySelector('[data-ws-csrf]')?.dataset.wsCsrf||'');
-    const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd,cache:'no-store'});
-    const j=await r.json();
-    if(!j.ok)throw new Error(j.message||'No se pudo ejecutar la acción.');
-    return j;
+    const cancel=new AbortController();
+    const timer=setTimeout(()=>cancel.abort(),operation==='status'?6500:25000);
+    try{
+      const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd,cache:'no-store',signal:cancel.signal});
+      const j=await r.json();
+      if(!j.ok)throw new Error(j.message||'No se pudo ejecutar la acción.');
+      return j;
+    }finally{clearTimeout(timer);}
   };
-  const verify=async(expected)=>{
-    // Algunos hostings tardan unos segundos en liberar/abrir el puerto después de
-    // crear el daemon. Una única comprobación a los 1.4 s producía falsos errores
-    // aunque el WebSocket terminara quedando operativo.
+  const verify=async(expected,previousPid)=>{
+    const deadline=performance.now()+65000;
     let last=null;
-    const attempts=expected==='running'?8:5;
-    for(let i=0;i<attempts;i++){
-      await new Promise(resolve=>setTimeout(resolve,i===0?1500:1300));
-      last=await call('status');
-      const actual=last.state||'stopped';
-      setState(actual);
-      if(actual===expected)return last;
+    while(performance.now()<deadline){
+      await new Promise(resolve=>setTimeout(resolve,1500));
+      try{last=await call('status');}catch(_){continue;}
+      if(last.state===expected&&(!previousPid||(last.pid&&last.pid!==previousPid)))return {confirmed:true,last};
     }
-    const actual=last?.state||'stopped';
-    if(expected==='running')throw new Error('El servicio no confirmó el puerto de tiempo real después de varios intentos. Revisa Salud del sistema y storage/logs/websocket.log.');
-    throw new Error('Se solicitó detener el servicio, pero varias comprobaciones posteriores indican que todavía está activo.');
+    return {confirmed:false,last};
   };
   const run=async(operation,button)=>{
-    const meta=labels[operation];if(!meta)return;
+    const meta=labels[operation];if(!meta||operationPending)return;
     if(button?.dataset?.hostingLimited==='1'){await Swal.fire({title:zynkoUiLang("Control limitado por el hosting","Hosting limits service controls"),html:'<p>Este servidor no permite administrar procesos persistentes desde PHP.</p><p>Usa Terminal de cPanel y ejecuta <code>bin/manage-websocket.sh status</code> desde la versión activa. Salud del sistema muestra el diagnóstico.</p>',icon:'info',confirmButtonText:zynkoUiLang("Entendido","Got it"),allowOutsideClick:false});return;}
+    operationPending=true;
     const ask=await Swal.fire({title:meta.title,html:`<p>${meta.text}</p><small>${meta.impact}</small>`,icon:operation==='stop'?'warning':'question',showCancelButton:true,confirmButtonText:meta.confirm,cancelButtonText:zynkoUiLang("Cancelar","Cancel"),allowOutsideClick:false,allowEscapeKey:true});
-    if(!ask.isConfirmed)return;
-    const originals=new Map(buttons.map(b=>[b,b.innerHTML]));buttons.forEach(b=>b.disabled=true);button.innerHTML=`<i class="fa-solid fa-spinner fa-spin"></i> ${meta.busy}`;setState('working');
+    if(!ask.isConfirmed){operationPending=false;return;}
+    const originals=new Map(buttons.map(b=>[b,b.innerHTML]));button.innerHTML=`<i class="fa-solid fa-spinner fa-spin"></i> ${meta.busy}`;setState('working',meta.busy);
     const started=performance.now();
     try{
-      const j=await call(operation);
+      const previous=operation==='restart'?await call('status'):null;
+      if(operation==='restart'&&previous?.state==='running'&&!previous.pid)throw new Error(zynkoUiLang('No se pudo identificar el proceso activo.','The active process could not be identified.'));
+      let requestError='';
+      if(previous?.state!=='pending'){
+        try{await call(operation);}catch(error){requestError=error.message;}
+      }
       const expected=operation==='stop'?'stopped':'running';
-      const verified=await verify(expected);
-      const duration=Number(j.duration||((performance.now()-started)/1000)).toFixed(2);
-      showNotify('success','WebSocket',`${j.message} Estado verificado: ${verified.state==='running'?'ejecutándose':'detenido'}. Duración: ${duration} s.`);
-      if(verified.state==='running')document.querySelector('.service-recommendation')?.remove();
-      document.querySelectorAll('[data-health-ws-summary]').forEach(el=>{el.textContent=verified.state==='running'?'Ejecutándose':'Detenido'});
-      // Dashboard y Configuración deben mostrar exactamente el mismo estado.
-      // Recargamos una sola vez después de la confirmación para recalcular Salud completa,
-      // reinicio recomendado, endpoint público, PID y el estado del canal en el encabezado.
+      const {confirmed,last}=await verify(expected,previous?.pid);
+      if(!confirmed){
+        setState(last?.state==='pending'?'unknown':last?.state||'unknown');
+        showNotify('warning','WebSocket',zynkoUiLang('Resultado sin confirmar. Revisa Salud del sistema antes de repetir la operación.','Result unconfirmed. Review System Health before retrying.')+(requestError?' '+requestError:''));
+        return;
+      }
+      setState(last.state);
+      const duration=((performance.now()-started)/1000).toFixed(1);
+      const result=last.state==='stopped'?zynkoUiLang('Servicio detenido.','Service stopped.'):
+        last.source==='monitor'?zynkoUiLang('Servicio recuperado por el monitor.','Service recovered by the monitor.'):
+        zynkoUiLang('Servicio operativo y verificado.','Service is running and verified.');
+      showNotify('success','WebSocket',`${result} ${duration} s`);
       setTimeout(()=>location.reload(),900);
     }catch(e){
-      setState('broken');
+      setState('unknown');
       showNotify('error','WebSocket',e.message||'No fue posible completar y verificar la acción.');
-    }finally{buttons.forEach(b=>{b.innerHTML=originals.get(b)||b.innerHTML});syncControls(currentState)}
+    }finally{operationPending=false;buttons.forEach(b=>{b.innerHTML=originals.get(b)||b.innerHTML});syncControls(currentState)}
   };
   syncControls(currentState);
+  if(initial.wsOperation){
+    operationPending=true;
+    setState('working',labels[initial.wsOperation]?.busy||zynkoUiLang('Operación en curso','Operation in progress'));
+    (async()=>{
+      const deadline=performance.now()+65000;
+      while(performance.now()<deadline){
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        try{
+          const state=await call('status');
+          if(state.state!=='pending'){location.reload();return;}
+        }catch(_){}
+      }
+      operationPending=false;setState('unknown');
+    })();
+  }
   buttons.forEach(b=>b.addEventListener('click',()=>{if(!b.disabled)run(b.dataset.operation,b)}));
 })();
 
@@ -2230,15 +2309,6 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  const closeSide=()=>{root.classList.remove('menu-open');};
  const restore=()=>{for(const [node,anchor] of moves){if(anchor.parentNode)anchor.replaceWith(node);}moves=[];menu?.remove();menu=null;document.body.classList.remove('zynko-phone');q('.inbox-layout')?.removeAttribute('data-phone-view');};
  function setupHeader(){if(menu)return;const actions=q('.header-actions',header), user=q('.user-menu-wrap',header);if(!actions||!user)return;menu=document.createElement('details');menu.className='phone-header-menu phone-only';menu.innerHTML=`<summary aria-label="${t('Más opciones','More options')}"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></summary><div class="phone-header-items"></div>`;actions.insertBefore(menu,user);
- // Mobile header disclosures are mutually exclusive; reuse existing menus and styling.
- const userToggle=q('#userMenuBtn',header),userDropdown=q('#userDropdown',header);
- menu.addEventListener('toggle',()=>{
-   if(menu.open)userDropdown?.classList.remove('open');
- });
- userToggle?.addEventListener('click',()=>{
-   if(menu)menu.open=false;
-   q('.header-language[open]',header)?.removeAttribute('open');
- },true);
  const fs=q('#fullscreenBtn',header);if(fs){const anchor=document.createComment('phone fullscreen position');fs.before(anchor);moves.push([fs,anchor]);actions.insertBefore(fs,menu);}const dest=q('.phone-header-items',menu);for(const sel of ['.header-public-site','#realtimePill','#theme','.header-language','#helpBtn']){const node=q(sel,header);if(!node)continue;const anchor=document.createComment('phone header position');node.before(anchor);moves.push([node,anchor]);dest.append(node);if(node.matches('button')&&!node.querySelector('.phone-option-label')){const label=document.createElement('span');label.className='phone-option-label phone-only';label.textContent=node.id==='theme'?t('Tema','Theme'):node.id==='helpBtn'?t('Ayuda','Help'):t('Pantalla completa','Full screen');node.append(label);}}}
  function setView(next,scroll=false){const layout=q('.inbox-layout');if(!layout)return;view=next;if(!q('.chat[data-current-conversation]',layout)&&view!=='list')view='list';layout.dataset.phoneView=view;document.body.classList.toggle('phone-chat-active',mq.matches&&view!=='list');if(scroll){requestAnimationFrame(()=>{const box=q('#messages');if(view==='chat'&&box)box.scrollTop=box.scrollHeight;});}}
  function setupInbox(){const layout=q('.inbox-layout');if(!layout)return;const toolbar=q('.inbox-premium-toolbar');if(toolbar)toolbar.classList.add('phone-filters-open');const chat=q('.chat-head',layout);if(chat&&!q('.phone-chat-nav',chat)){const nav=document.createElement('div');nav.className='phone-chat-nav phone-only';nav.append(button(t('Conversaciones','Conversations'),'fa-arrow-left',()=>setView('list')),button(t('Cliente','Contact'),'fa-address-card',()=>setView('info')));const a=button(t('Acciones','Actions'),'fa-ellipsis',event=>{event.preventDefault();event.stopPropagation();const dropdown=q('.chat-actions .inbox-more-menu',chat);if(!dropdown)return;dropdown.open=!dropdown.open;a.setAttribute('aria-expanded',String(dropdown.open));if(dropdown.open)dropdown.dispatchEvent(new Event('zynko:phone-menu-open'));});a.setAttribute('aria-expanded','false');const dropdown=q('.chat-actions .inbox-more-menu',chat);dropdown?.addEventListener('toggle',()=>a.setAttribute('aria-expanded',String(dropdown.open)));nav.append(a);chat.prepend(nav);}const info=q('.info',layout);if(info&&!q('.phone-info-back',info)){const b=button(t('Volver al chat','Back to chat'),'fa-arrow-left',()=>setView('chat'));b.classList.add('phone-info-back');info.prepend(b);}lastId=q('.chat',layout)?.dataset.currentConversation||'';setView(view);}

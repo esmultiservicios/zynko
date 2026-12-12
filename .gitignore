@@ -11,6 +11,10 @@ storage/websocket.state.json
 storage/websocket.manual-stop
 storage/service-monitor.heartbeat
 storage/deployment.maintenance
+storage/administrative.maintenance
+storage/websocket.runtime.json
+storage/websocket.operation
+public/.zynko-release-maintenance.html
 storage/logs/*
 !storage/logs/.gitkeep
 storage/cache/*

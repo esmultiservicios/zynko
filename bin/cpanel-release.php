@@ -88,10 +88,11 @@ function releaseHandler(string $candidate, string $original): string
     return rtrim($candidate)."\n".($blocks[0] ? "\n".implode("\n", $blocks[0]) : '');
 }
 
-function releaseGate(string $live): string
+function releaseGate(string $live,bool $public=false): string
 {
     if (strpbrk($live, "\r\n\"%\\") !== false) throw new RuntimeException('DocumentRoot no apto para la regla de mantenimiento.');
-    return "# ZYNKO RELEASE MAINTENANCE\nRewriteEngine On\nRewriteCond \"$live/storage/deployment.maintenance\" -f\nRewriteRule ^ - [R=503,L]\n# END ZYNKO RELEASE MAINTENANCE\n";
+    $prefix=$public?'':'public/';
+    return "# ZYNKO RELEASE MAINTENANCE\nRewriteEngine On\nRewriteCond %{ENV:REDIRECT_STATUS} =503\nRewriteRule ^$prefix\\.zynko-release-maintenance\\.html$ - [END]\nRewriteCond \"$live/storage/deployment.maintenance\" -f\nRewriteRule ^ - [R=503,END]\nRewriteRule ^(?:public/)?\\.zynko-release-maintenance\\.html$ - [F,END]\n# END ZYNKO RELEASE MAINTENANCE\n";
 }
 
 function releaseRemove(string $path): void
@@ -112,7 +113,7 @@ try {
     }
     if (preg_match('~(?:^|/)(?:public_html|wwwroot)(?:/|$)~i', $job)) throw new RuntimeException('El respaldo debe quedar fuera de directorios publicados.');
     if (PHP_OS_FAMILY !== 'Windows' && (fileperms($job) & 0077)) throw new RuntimeException('El directorio privado requiere permisos 0700.');
-    if (!is_dir(releaseTarget($live,'storage')) || !is_file(releaseTarget($live,'.htaccess'))) {
+    if (!is_dir(releaseTarget($live,'storage')) || !is_file(releaseTarget($live,'.htaccess')) || !is_file(releaseTarget($live,'public/.htaccess'))) {
         throw new RuntimeException('El DocumentRoot debe corresponder a una instalación existente.');
     }
     $lockPath = releaseTarget($live, 'storage/deployment.lock');
@@ -120,7 +121,10 @@ try {
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) throw new RuntimeException('Hay otra operación de publicación.');
     $statePath = releaseTarget($job, 'release.json');
     $maintenance = releaseTarget($live, 'storage/deployment.maintenance');
+    $maintenancePage = releaseTarget($live, 'public/.zynko-release-maintenance.html');
     $gate = releaseGate($live);
+    $gates=['.htaccess'=>$gate,'public/.htaccess'=>releaseGate($live,true)];
+    $errorDocument="\nErrorDocument 503 /public/.zynko-release-maintenance.html\n";
 
     if ($command === 'prepare') {
         if (is_file($statePath) || is_file($maintenance)) throw new RuntimeException('Usa un directorio de respaldo nuevo y un sitio sin ventana activa.');
@@ -132,7 +136,7 @@ try {
         $paths = array_filter(explode("\0", releaseGit($source,'ls-files','-z')), static fn(string $path): bool =>
             preg_match('~^(?:app/|bin/|database/|docs/|public/|routes/|websocket/|bridge/whatsapp-qr/|index\.php$|\.htaccess$|composer\.(?:json|lock)$|README\.md$|robots\.txt$|sitemap\.xml$)~D', $path)
             && !preg_match('~(?:^|/)(?:\.env[^/]*|\.user\.ini|php\.ini|uploads|logs|sessions|node_modules|storage|\.git)(?:/|$)~i', $path));
-        foreach (['.htaccess','public/.htaccess','composer.lock','database/upgrade-omnichannel.sql'] as $required) {
+        foreach (['.htaccess','public/.htaccess','public/maintenance.html','composer.lock','database/upgrade-omnichannel.sql'] as $required) {
             if (!in_array($required, $paths, true)) throw new RuntimeException('Falta un archivo requerido del candidato.');
         }
         releaseRead(releaseTarget($source,'vendor/autoload.php'));
@@ -146,7 +150,7 @@ try {
             $bytes = releaseRead(releaseTarget($source,$path));
             $original = is_file($before) ? releaseRead($before) : null;
             if (in_array($path,['.htaccess','public/.htaccess'],true)) $bytes = releaseHandler($bytes,$original??'');
-            if ($original === $bytes && $path !== '.htaccess') continue;
+            if ($original === $bytes && !isset($gates[$path]) && $path!=='public/maintenance.html') continue;
             $entries[$path] = ['old'=>$original===null?null:hash('sha256',$original), 'new'=>hash('sha256',$bytes),
                 'mode'=>$original===null?0644:(fileperms($before)&0777)];
             releaseWrite(releaseTarget($job,'candidate/'.$path),$bytes);
@@ -165,6 +169,7 @@ try {
         }
         if ($command === 'freeze') {
             if (!in_array($phase,['prepared','resumed'],true) || $hasMarker) throw new RuntimeException('Fase de mantenimiento inválida.');
+            if (is_file($maintenancePage)) throw new RuntimeException('Ya existe la página temporal de otra ventana.');
             $revision=$phase==='prepared'?'old':'new';
             $which=$phase==='prepared'?'before':'candidate';
             foreach ($entries as $path=>$entry) {
@@ -174,10 +179,16 @@ try {
             // Save the phase first so an interrupted freeze can be rolled back.
             $state['phase']=$phase==='prepared'?'frozen':'refrozen';
             releaseWrite($statePath,json_encode($state,JSON_THROW_ON_ERROR));
+            $page=releaseRead(releaseTarget($job,'candidate/public/maintenance.html'));
+            if (hash('sha256',$page)!==$entries['public/maintenance.html']['new']) throw new RuntimeException('La página de mantenimiento cambió desde la preparación.');
+            releaseWrite($maintenancePage,$page,0644);
+            foreach($gates as $path=>$prefix){
+                releaseWrite(releaseTarget($live,$path),$prefix.releaseRead(releaseTarget($job,$which.'/'.$path)).$errorDocument,$entries[$path]['mode']);
+            }
             releaseWrite($maintenance,$state['commit']);
-            releaseWrite($rootTarget,$gate.releaseRead(releaseTarget($job,$which.'/.htaccess')),$entries['.htaccess']['mode']);
         } elseif ($command === 'publish') {
-            if (!in_array($phase,['frozen','publishing'],true) || !$hasMarker || !str_starts_with(releaseRead($rootTarget),$gate)) {
+            if (!in_array($phase,['frozen','publishing'],true) || !$hasMarker || !str_starts_with(releaseRead($rootTarget),$gate)
+                || !str_starts_with(releaseRead(releaseTarget($live,'public/.htaccess')),$gates['public/.htaccess'])) {
                 throw new RuntimeException('La publicación requiere mantenimiento activo.');
             }
             foreach ($entries as $path=>$entry) {
@@ -188,10 +199,11 @@ try {
             }
             $state['phase']='publishing';
             releaseWrite($statePath,json_encode($state,JSON_THROW_ON_ERROR));
-            foreach ($entries as $path=>$entry) {
+            $publishEntries=array_diff_key($entries,$gates)+array_intersect_key($entries,$gates);
+            foreach ($publishEntries as $path=>$entry) {
                 $bytes=releaseRead(releaseTarget($job,'candidate/'.$path));
                 if (hash('sha256',$bytes)!==$entry['new']) throw new RuntimeException('Candidato alterado: '.$path);
-                releaseWrite(releaseTarget($live,$path),($path==='.htaccess'?$gate:'').$bytes,$entry['mode'],0755);
+                releaseWrite(releaseTarget($live,$path),isset($gates[$path])?$gates[$path].$bytes.$errorDocument:$bytes,$entry['mode'],0755);
             }
             $state['phase']='published';
         } elseif ($command === 'rollback') {
@@ -201,10 +213,15 @@ try {
             }
             $state['phase']='rolling-back';
             releaseWrite($statePath,json_encode($state,JSON_THROW_ON_ERROR));
+            $page=releaseRead(releaseTarget($job,'candidate/public/maintenance.html'));
+            if (hash('sha256',$page)!==$entries['public/maintenance.html']['new']) throw new RuntimeException('La página de mantenimiento cambió desde la preparación.');
+            releaseWrite($maintenancePage,$page,0644);
+            foreach($gates as $path=>$prefix){
+                releaseWrite(releaseTarget($live,$path),$prefix.releaseRead(releaseTarget($job,'before/'.$path)).$errorDocument,$entries[$path]['mode']);
+            }
             releaseWrite($maintenance,$state['commit']);
-            releaseWrite($rootTarget,$gate.releaseRead(releaseTarget($job,'before/.htaccess')),$entries['.htaccess']['mode']);
             foreach ($entries as $path=>$entry) {
-                if ($path==='.htaccess') continue;
+                if (isset($gates[$path])) continue;
                 $target=releaseTarget($live,$path);
                 if ($entry['old']===null) { releaseRemove($target); continue; }
                 $bytes=releaseRead(releaseTarget($job,'before/'.$path));
@@ -219,8 +236,8 @@ try {
             foreach ($entries as $path=>$entry) {
                 $target=releaseTarget($live,$path);
                 $current=is_file($target)?releaseRead($target):null;
-                if ($path==='.htaccess' && $current!==null && str_starts_with($current,$gate)) {
-                    $current=substr($current,strlen($gate));
+                if (isset($gates[$path]) && $current!==null && str_starts_with($current,$gates[$path]) && str_ends_with($current,$errorDocument)) {
+                    $current=substr($current,strlen($gates[$path]),-strlen($errorDocument));
                 }
                 if (($current===null?null:hash('sha256',$current))!==$entry[$revision]) {
                     throw new RuntimeException('Archivo publicado o restaurado no coincide: '.$path);
@@ -234,8 +251,14 @@ try {
             $bytes=releaseRead(releaseTarget($job,$which.'/.htaccess'));
             $expected=$entries['.htaccess'][$revision];
             if (hash('sha256',$bytes)!==$expected) throw new RuntimeException('Reglas del DocumentRoot alteradas.');
-            releaseWrite($rootTarget,$bytes,$entries['.htaccess']['mode']);
+            if (is_file(releaseTarget($live,'storage/administrative.maintenance')) && !str_contains($bytes,'administrative.maintenance')) {
+                throw new RuntimeException('La versión restaurada requiere cerrar el mantenimiento administrativo por Terminal antes de reabrir.');
+            }
+            foreach($gates as $path=>$prefix){
+                releaseWrite(releaseTarget($live,$path),releaseRead(releaseTarget($job,$which.'/'.$path)),$entries[$path]['mode']);
+            }
             releaseRemove($maintenance);
+            releaseRemove($maintenancePage);
             $state['phase']='resumed';
         }
     }

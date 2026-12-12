@@ -4,6 +4,20 @@
 </IfModule>
 <IfModule mod_rewrite.c>
 RewriteEngine On
+ErrorDocument 503 /public/maintenance.html
+<If "%{DOCUMENT_ROOT} =~ m#/public/?$#i">
+    ErrorDocument 503 /maintenance.html
+</If>
+RewriteCond %{ENV:REDIRECT_STATUS} =503
+RewriteRule ^maintenance\.html$ - [END]
+RewriteCond %{DOCUMENT_ROOT} /public/?$ [NC]
+RewriteCond %{DOCUMENT_ROOT}/../storage/administrative.maintenance -f [OR]
+RewriteCond %{DOCUMENT_ROOT}/../storage/deployment.maintenance -f
+RewriteRule ^ - [R=503,END]
+RewriteCond %{DOCUMENT_ROOT} !/public/?$ [NC]
+RewriteCond %{DOCUMENT_ROOT}/storage/administrative.maintenance -f [OR]
+RewriteCond %{DOCUMENT_ROOT}/storage/deployment.maintenance -f
+RewriteRule ^ - [R=503,END]
 RewriteRule ^uploads/(?:chat|quick[-_]replies)(?:/|$) - [F,L,NC]
 </IfModule>
 

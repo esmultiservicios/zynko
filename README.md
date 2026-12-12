@@ -1,4 +1,9 @@
-# ZYNKO v2.31.169 · Actualización controlada para WEB01
+# ZYNKO v2.31.170 · Mantenimiento y Salud del sistema
+
+- [Mantenimiento 503, sondas y diagnóstico de reinicios](docs/WEB01-ZYNKO-2.31.170.md).
+- El perfil del navbar se abre al pasar el puntero en escritorio y conserva el control por toque, clic y teclado.
+
+## ZYNKO v2.31.169 · Actualización controlada para WEB01
 
 - [Procedimiento de activación, SQL y recuperación en WEB01](docs/WEB01-ZYNKO-2.31.169.md).
 - WEB01 usa PHP 8.5.13 en Web, PHP-FPM, cron y WebSocket. El monitor requiere `flock -n -o` para impedir que WebSocket herede su bloqueo.
