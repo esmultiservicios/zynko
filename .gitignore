@@ -8,6 +8,9 @@ storage/websocket.pid
 storage/websocket-autostart.lock
 storage/websocket.restart.marker
 storage/websocket.state.json
+storage/websocket.manual-stop
+storage/service-monitor.heartbeat
+storage/deployment.maintenance
 storage/logs/*
 !storage/logs/.gitkeep
 storage/cache/*

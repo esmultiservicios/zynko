@@ -67,7 +67,7 @@ bash bin/manage-websocket.sh restart
 Configura una sola tarea cada minuto bajo la cuenta correspondiente. Sustituye las rutas por las verificadas en el host y conserva las tareas existentes de otras aplicaciones.
 
 ```cron
-* * * * * cd /RUTA/ZYNKO && /RUTA/PHP-CLI bin/service-monitor.php >> storage/logs/service-monitor.log 2>&1
+* * * * * /usr/bin/flock -n -o /RUTA/ZYNKO/storage/service-monitor.lock /RUTA/PHP-CLI /RUTA/ZYNKO/bin/service-monitor.php >> /RUTA/ZYNKO/storage/logs/service-monitor.log 2>&1
 ```
 
 Comprueba la salida, la antigüedad del heartbeat, las colas existentes y el historial del Centro de monitoreo. Revisa `timedatectl show -p NTPSynchronized --value` donde esté disponible. Si cPanel o VirtFS impiden verificar NTP, consulta al administrador del sistema. El resultado de PHP/MySQL solo mide la diferencia entre ambos relojes.

@@ -10,6 +10,8 @@ Antes de habilitar el modelo compartido se necesita evidencia de elegibilidad pa
 
 ## Alcance vigente
 
+La versión 2.31.169 conserva la suspensión de WhatsApp compartido. El [procedimiento de WEB01](WEB01-ZYNKO-2.31.169.md) cubre la activación autorizada y remite a la matriz de número propio para la ventana de validación externa.
+
 Se suspende el desarrollo exclusivo del número compartido. Se retiraron el prototipo de enrutamiento y su prueba sintética. El número oficial de ES MULTISERVICIOS queda reservado para sus operaciones autorizadas. Se conserva la documentación de elegibilidad como registro interno y la guía pública describe el número propio.
 
 El candidato v2.31.168 conserva este alcance. El siguiente hito operativo es ensayar el SQL oficial con la estructura desplegada y validar número propio con Meta y un teléfono autorizado. La [guía del candidato](ZYNKO-2.31.168-actualizacion.md) detalla respaldo, recuperación y los criterios de coexistencia, continuidad, adjuntos y tiempo real. Los pendientes de la modalidad compartida siguen condicionados a la aprobación expresa de Meta.

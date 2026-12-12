@@ -1,7 +1,7 @@
 
 -- ZYNKO: script unificado de actualización (v031; MySQL 8 / MariaDB).
 -- Seleccione la base de datos ZYNKO existente y realice un respaldo antes de ejecutar.
--- Las tablas nuevas se crean si no existen. La sección comercial reafirma los límites estándar de los planes.
+-- Las tablas nuevas se crean si no existen. Los límites comerciales históricos requieren autorización explícita.
 -- No utilizar schema.sql para actualizar una instalación existente.
 CREATE TABLE IF NOT EXISTS channel_event_receipts (
             channel_id BIGINT UNSIGNED NOT NULL, tenant_id BIGINT UNSIGNED NOT NULL,
@@ -128,7 +128,8 @@ PREPARE zynko_stmt FROM @zynko_ddl;
 EXECUTE zynko_stmt;
 DEALLOCATE PREPARE zynko_stmt;
 START TRANSACTION;
-INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES('commercial_plan_config_2_31_154','1');
+INSERT IGNORE INTO system_settings(setting_key,setting_value)
+SELECT 'commercial_plan_config_2_31_154','1' WHERE COALESCE(@zynko_apply_legacy_plan_defaults,0)=1;
 SET @zynko_apply_plan_config_154 := ROW_COUNT();
 UPDATE subscription_plans SET max_channels=CASE code WHEN 'free' THEN 1 WHEN 'starter' THEN 2 WHEN 'pro' THEN 3 WHEN 'business' THEN 5 ELSE max_channels END,distinct_external_types=1 WHERE @zynko_apply_plan_config_154=1 AND code IN ('free','starter','pro','business');
 UPDATE subscription_plans SET max_channels=1,allowed_channels_json=JSON_ARRAY('webchat') WHERE @zynko_apply_plan_config_154=1 AND code='free';
@@ -239,11 +240,21 @@ SELECT 'api_only','ZYNKO API',0,'USD',1,1,1,0,NULL,NULL,
 WHERE NOT EXISTS (SELECT 1 FROM subscription_plans WHERE code='api_only');
 
 -- v035: Plan gratuito independiente del plan predeterminado; conserva precios existentes.
-SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='subscription_plans' AND COLUMN_NAME='is_free_plan'), 'SELECT 1', 'ALTER TABLE `subscription_plans` ADD COLUMN `is_free_plan` TINYINT(1) NOT NULL DEFAULT 0 AFTER `is_default_free`');
+SET @zynko_add_is_free_plan = NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='subscription_plans' AND COLUMN_NAME='is_free_plan');
+SET @zynko_ddl = IF(@zynko_add_is_free_plan, 'ALTER TABLE `subscription_plans` ADD COLUMN `is_free_plan` TINYINT(1) NOT NULL DEFAULT 0 AFTER `is_default_free`', 'SELECT 1');
 PREPARE zynko_stmt FROM @zynko_ddl;
 EXECUTE zynko_stmt;
 DEALLOCATE PREPARE zynko_stmt;
-UPDATE subscription_plans SET is_free_plan=1 WHERE is_default_free=1 AND is_free_plan=0;
+
+UPDATE subscription_plans SET is_free_plan=1 WHERE @zynko_add_is_free_plan=1 AND is_default_free=1 AND is_free_plan=0;
+
+-- 2.31.169: alinear la tabla histórica sin copiar ni modificar planes vigentes.
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='plans')
+ AND NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='plans' AND COLUMN_NAME='distinct_external_types'),
+ 'ALTER TABLE plans ADD COLUMN distinct_external_types TINYINT(1) NOT NULL DEFAULT 0 AFTER max_channels', 'SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
 
 -- r10: persistent activity in absolute seconds. Existing unknown values remain NULL.
 SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='user_sessions' AND COLUMN_NAME='last_active_epoch'), 'SELECT 1', 'ALTER TABLE user_sessions ADD COLUMN last_active_epoch BIGINT UNSIGNED NULL');
@@ -1118,3 +1129,40 @@ SET @campaign_state_sql = IF(EXISTS(
 PREPARE campaign_state_stmt FROM @campaign_state_sql;
 EXECUTE campaign_state_stmt;
 DEALLOCATE PREPARE campaign_state_stmt;
+
+-- 2.31.169: índices no únicos ausentes en la estructura desplegada de WEB01.
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='agent_presence' AND INDEX_NAME='idx_agent_presence_status'),
+ 'ALTER TABLE agent_presence ADD INDEX idx_agent_presence_status(tenant_id,status,updated_at)','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversations' AND INDEX_NAME='idx_conv_archived'),
+ 'ALTER TABLE conversations ADD INDEX idx_conv_archived(tenant_id,archived_at)','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversations' AND INDEX_NAME='idx_conv_deleted'),
+ 'ALTER TABLE conversations ADD INDEX idx_conv_deleted(tenant_id,deleted_at)','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='quick_replies' AND INDEX_NAME='idx_qr_tenant'),
+ 'ALTER TABLE quick_replies ADD INDEX idx_qr_tenant(tenant_id,active)','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_security_events' AND INDEX_NAME='idx_wc_security_ip_created'),
+ 'ALTER TABLE webchat_security_events ADD INDEX idx_wc_security_ip_created(tenant_id,ip_hash,created_at)','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_security_events' AND INDEX_NAME='idx_wc_security_body_created'),
+ 'ALTER TABLE webchat_security_events ADD INDEX idx_wc_security_body_created(tenant_id,body_hash,created_at)','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;

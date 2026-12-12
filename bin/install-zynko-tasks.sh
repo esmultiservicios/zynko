@@ -28,11 +28,8 @@ declare -A PROGRAMS=(
   [nivo-knowledge-sync]='nivo-knowledge-sync.php'
   [nivo-rag-sync]='nivo-rag-sync.php'
 )
-PHP_BIN=''
-for p in /usr/local/bin/php /usr/bin/php /opt/cpanel/ea-php82/root/usr/bin/php; do
-    [[ -x "$p" ]] && { PHP_BIN="$p"; break; }
-done
-[[ -n "$PHP_BIN" ]] || { echo 'ERROR: PHP CLI no encontrado.' >&2; exit 1; }
+source "$ROOT/bin/zynko-php.sh"
+PHP_BIN="$(zynko_php_cli "$ROOT")" || { echo 'ERROR: PHP CLI no encontrado.' >&2; exit 1; }
 mkdir -p "$ROOT/storage/logs"
 if [[ "$(id -u)" == 0 ]]; then
     chown "$OWNER:$(stat -c '%G' "$ROOT")" "$ROOT/storage/logs"
@@ -57,11 +54,8 @@ while IFS='|' read -r key enabled schedule extra || [[ -n "${key:-}" ]]; do
         logfile="$ROOT/storage/logs/${key}.log"
         script="$ROOT/bin/${PROGRAMS[$key]}"
         lock="$ROOT/storage/${key}.lock"
-        if command -v flock >/dev/null; then
-          cmd="/bin/flock -n '$lock' '$PHP_BIN' '$script' >> '$logfile' 2>&1"
-        else
-          cmd="'$PHP_BIN' '$script' >> '$logfile' 2>&1"
-        fi
+        flock_bin="$(command -v flock)" || { echo 'ERROR: flock no disponible.' >&2; exit 1; }
+        cmd="'$flock_bin' -n -o '$lock' '$PHP_BIN' '$script' >> '$logfile' 2>&1"
         lines+=("$schedule $cmd")
         echo "HABILITADA: $key ($schedule)"
     else

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/Environment.php';
 require_once __DIR__.'/WebSocketProbe.php';
+require_once __DIR__.'/RuntimeRequirements.php';
 
 
 final class ZynkoServerHealth
@@ -81,7 +82,11 @@ final class ZynkoServerHealth
             $command=explode("\0",rtrim((string)file_get_contents($proc.'/cmdline'),"\0"));
             $pidConfirmed=count($command)===2&&realpath($command[1])===realpath($this->root.'/websocket/server.php')
                 && preg_match('/^(?:ea-php[0-9]+|php(?:-cgi)?[0-9.]*)$/D',basename($command[0]))===1;
-            if($pidConfirmed)$executable=basename($command[0]);
+            if($pidConfirmed){
+                $path=@readlink($proc.'/exe');
+                $version=$path?ZynkoRuntimeRequirements::probeCommand([$proc.'/exe','-n','-r','echo PHP_VERSION;']):'';
+                $executable=($path?:'Ejecutable sin verificar').' · '.($version!==''?'PHP '.$version:'versión sin verificar');
+            }
         }
         $add($items,'ws_pid','Proceso WebSocket',$pidConfirmed?'ok':'warning',$pidConfirmed?$pid.' · '.$executable:'Identidad no comprobada',
             $pidConfirmed?'Confirmado por PID, propietario y ruta de ejecución.':'Comprueba el proceso como usuario cPanel con bash bin/manage-websocket.sh status.','Tiempo real');

@@ -17,6 +17,7 @@ if git -C "$source_root" ls-files -v -- .htaccess public/.htaccess | grep -qi '^
     echo 'Se encontró skip-worktree en .htaccess. Conserva y revisa el archivo antes de continuar.'
     exit 2
 fi
-php_cli="${ZYNKO_PHP_CLI:-$(command -v php)}"
-"$php_cli" "$source_root/bin/security-preflight.php"
-echo 'Preflight aprobado. Activa la versión según la guía WEB01; esta tarea no cambia el sitio activo.'
+source "$source_root/bin/zynko-php.sh"
+php_cli="$(zynko_php_cli "$source_root")" || { echo 'ERROR PHP CLI no disponible para el preflight.'; exit 2; }
+"$php_cli" "$source_root/bin/security-preflight.php" --runtime-only
+echo 'Preflight del candidato aprobado. La activación requiere los comandos autorizados de la guía WEB01.'

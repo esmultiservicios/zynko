@@ -1,5 +1,7 @@
 # ZYNKO v2.31.168 · Guía de actualización
 
+Para activar en WEB01, usa el [procedimiento vigente de 2.31.169](WEB01-ZYNKO-2.31.169.md). Las consultas de prevalidación y la matriz de WhatsApp de esta guía siguen vigentes.
+
 Candidato local del 11 de diciembre de 2026. La activación queda sujeta al ensayo con el esquema del destino, al preflight de WEB01 y a la ventana autorizada. WhatsApp compartido sigue suspendido hasta contar con confirmación expresa de Meta. El número de ES MULTISERVICIOS conserva su uso autorizado.
 
 ## Inventario del candidato
@@ -37,6 +39,11 @@ SELECT TABLE_NAME, ENGINE, TABLE_COLLATION
 FROM information_schema.TABLES
 WHERE TABLE_SCHEMA = DATABASE()
 ORDER BY TABLE_NAME;
+
+SELECT TABLE_NAME, TABLE_ROWS, DATA_LENGTH, INDEX_LENGTH
+FROM information_schema.TABLES
+WHERE TABLE_SCHEMA = DATABASE()
+  AND TABLE_NAME IN ('plans', 'agent_presence', 'conversations', 'quick_replies', 'webchat_security_events');
 
 SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE,
        CHARACTER_SET_NAME, COLLATION_NAME, EXTRA
@@ -93,7 +100,7 @@ SELECT setting_key, setting_value FROM system_settings
 WHERE setting_key IN ('app_version', 'commercial_plan_config_2_31_154', 'crypto_credentials_v2');
 ```
 
-Si falta una columna, registrar el conteo como pendiente y revisar el DDL que la introduce. Verificar expresamente si el SQL histórico de planes se activaría por ausencia de `commercial_plan_config_2_31_154`. Cualquier duplicado, valor nulo incompatible con una conversión a `NOT NULL`, estado de campaña fuera del enum destino o índice con nombre correcto y definición distinta exige resolver el caso en la copia antes de activar. Verificar también los tokens candidatos a conversión y los identificadores de instalación ausentes con la estructura desplegada.
+Si falta una columna, registrar el conteo como pendiente y revisar el DDL que la introduce. Desde 2.31.169, los cambios históricos de límites comerciales solo se activan por autorización explícita con `@zynko_apply_legacy_plan_defaults=1`. Cualquier duplicado, valor nulo incompatible con una conversión a `NOT NULL`, estado de campaña fuera del enum destino o índice con nombre correcto y definición distinta exige resolver el caso en la copia antes de activar. Verificar también los tokens candidatos a conversión y los identificadores de instalación ausentes con la estructura desplegada.
 
 En MariaDB 10.11.20 aislada, deshabilitar el programador de eventos antes de importar el volcado de estructura. Sembrar datos ficticios con dos empresas, instalaciones y claves distintas, recibos por empresa, configuraciones de planes personalizadas, estados de campaña y flujos existentes. Tomar una referencia privada de recuentos e identificadores y de las huellas de los valores que deban permanecer idénticos. Ejecutar el SQL oficial dos veces sin `--force`. Comparar DDL, índices, restricciones, recuentos y huellas tras cada ejecución y documentar cualquier transformación prevista. Repetir el inventario y ejecutar el preflight sobre esa misma copia antes de autorizar una actualización.
 

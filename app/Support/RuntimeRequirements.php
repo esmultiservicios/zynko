@@ -114,6 +114,7 @@ final class ZynkoRuntimeRequirements
                     'api_rate_limits'=>['api_key_id','bucket_minute','request_count'],
                     'api_message_history'=>['tenant_id','api_key_id','channel_id','message_id'],
                     'api_idempotency'=>['tenant_id','idempotency_key','response_json','http_status'],
+                    'plans'=>['distinct_external_types'],
                     'conversations'=>['api_only'],
                     'webchat_visitors'=>['token_expires_at','token_rotated_at','token_generation','previous_token_digest','previous_token_until'],
                     'whatsapp_ai_call_profiles'=>['tenant_id','channel_id','voice_name','handoff_enabled'],
@@ -129,8 +130,22 @@ final class ZynkoRuntimeRequirements
                 $q=$db->query("SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='infrastructure_monitors' AND INDEX_NAME='idx_monitor_due'");
                 if(!(int)$q->fetchColumn())$missing[]='infrastructure_monitors.idx_monitor_due';
                 $q=$db->query("SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
-                    AND TABLE_NAME='api_idempotency' AND INDEX_NAME='uq_api_idem' AND NON_UNIQUE=0 ORDER BY SEQ_IN_INDEX");
+                    AND TABLE_NAME='api_idempotency' AND INDEX_NAME='uq_api_idem' AND NON_UNIQUE=0 AND SUB_PART IS NULL ORDER BY SEQ_IN_INDEX");
                 if($q->fetchAll(PDO::FETCH_COLUMN)!==['tenant_id','idempotency_key'])$missing[]='api_idempotency.uq_api_idem';
+                $q=$db->prepare('SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+                    AND TABLE_NAME=? AND INDEX_NAME=? AND SUB_PART IS NULL ORDER BY SEQ_IN_INDEX');
+                $indexes=[
+                    ['agent_presence','idx_agent_presence_status',['tenant_id','status','updated_at']],
+                    ['conversations','idx_conv_archived',['tenant_id','archived_at']],
+                    ['conversations','idx_conv_deleted',['tenant_id','deleted_at']],
+                    ['quick_replies','idx_qr_tenant',['tenant_id','active']],
+                    ['webchat_security_events','idx_wc_security_ip_created',['tenant_id','ip_hash','created_at']],
+                    ['webchat_security_events','idx_wc_security_body_created',['tenant_id','body_hash','created_at']],
+                ];
+                foreach($indexes as [$table,$index,$columns]){
+                    $q->execute([$table,$index]);
+                    if($q->fetchAll(PDO::FETCH_COLUMN)!==$columns)$missing[]=$table.'.'.$index;
+                }
                 $add('schema','Estructuras verificadas de la versión',$missing?implode(', ',$missing):'Tablas, columnas e índices presentes',!$missing,'Compara el esquema, respalda y ensaya database/upgrade-omnichannel.sql antes de activar el código.');
             }
         }else{
@@ -157,17 +172,26 @@ final class ZynkoRuntimeRequirements
 
     public static function cliBinary(array $env): ?string
     {
-        $candidate=trim((string)($env['ZYNKO_PHP_CLI']??''));
+        $override=getenv('ZYNKO_PHP_CLI',true);
+        $candidate=trim((string)(is_string($override)&&$override!==''?$override:($env['ZYNKO_PHP_CLI']??'')));
         $binary=PHP_OS_FAMILY==='Windows'?'php.exe':'php';
         $preferred=[];
-        if($candidate!=='')$preferred[]=$candidate;
+        $usable=static fn(string $path):bool=>is_file($path)&&self::probeCommand([$path,'-r',
+            'if(PHP_SAPI==="cli"&&PHP_VERSION_ID>=80100&&extension_loaded("pdo_mysql")&&extension_loaded("curl"))echo "ok";'],512,3000)==='ok';
+        if($candidate!==''){
+            return preg_match('~^(?:[A-Za-z]:[/\\\\]|/)~',$candidate)&&$usable($candidate)?$candidate:null;
+        }
+        if(PHP_OS_FAMILY!=='Windows')$preferred[]='/opt/cpanel/ea-php85/root/usr/bin/php';
         if(PHP_SAPI==='cli')$preferred[]=PHP_BINARY;
         $preferred[]=dirname(PHP_BINARY).'/'.$binary;
         if(PHP_OS_FAMILY!=='Windows'){
             $preferred[]='/opt/cpanel/ea-php'.PHP_MAJOR_VERSION.PHP_MINOR_VERSION.'/root/usr/bin/php';
             $preferred[]='/usr/local/bin/php';
         }
-        return self::findExecutable([$binary],$preferred);
+        $fallback=self::findExecutable([$binary],[]);
+        if($fallback)$preferred[]=$fallback;
+        foreach(array_unique($preferred) as $path)if($usable($path))return $path;
+        return null;
     }
 
     /** Fixed argument probes with bounded output and no shell. */

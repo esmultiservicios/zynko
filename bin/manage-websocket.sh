@@ -11,19 +11,8 @@ MANUAL_STOP="$STORAGE/websocket.manual-stop"
 ACTION="${1:-status}"
 case "$ACTION" in start|stop|restart|status) ;; *) echo 'ERROR Acción inválida'; exit 2;; esac
 
-select_cli() {
-    local exe
-    for exe in "${ZYNKO_PHP_CLI:-}" "$(command -v php || true)" /opt/cpanel/ea-php83/root/usr/bin/php /opt/cpanel/ea-php82/root/usr/bin/php /usr/local/bin/php /usr/bin/php; do
-        [ -n "$exe" ] && [ -x "$exe" ] || continue
-        if "$exe" -r 'exit(PHP_SAPI==="cli"&&PHP_VERSION_ID>=80100&&extension_loaded("pdo_mysql")&&extension_loaded("curl")?0:1);' >/dev/null 2>&1; then
-            printf '%s\n' "$exe"
-            return 0
-        fi
-    done
-    return 1
-}
-
-PHP_CLI="$(select_cli)" || { echo 'ERROR PHP CLI 8.1+ con pdo_mysql y cURL no disponible'; exit 2; }
+source "$ROOT/bin/zynko-php.sh"
+PHP_CLI="$(zynko_php_cli "$ROOT")" || { echo 'ERROR PHP CLI 8.1+ con pdo_mysql y cURL no disponible'; exit 2; }
 ENV_FILE="$("$PHP_CLI" -r 'require $argv[1]."/app/Support/Environment.php"; echo zynkoEnvFile($argv[1]);' "$ROOT")" || exit 2
 [ -r "$ENV_FILE" ] || { echo 'ERROR Configuración externa no legible'; exit 2; }
 bind="$("$PHP_CLI" -r '$e=parse_ini_file($argv[1],false,INI_SCANNER_RAW);if(!$e)exit(1);$h=$e["WS_HOST"]??"127.0.0.1";$p=filter_var($e["WS_PORT"]??8080,FILTER_VALIDATE_INT,["options"=>["min_range"=>1,"max_range"=>65535]]);if(!in_array($h,["127.0.0.1","localhost","::1"],true)||$p===false)exit(1);echo ($h==="localhost"?"127.0.0.1":$h)," ",$p;' "$ENV_FILE")" || { echo 'ERROR WS_HOST debe ser loopback y WS_PORT debe ser válido'; exit 2; }
@@ -70,7 +59,7 @@ port_listens() {
 }
 
 report() {
-    local pid
+    local pid daemon_php daemon_version
     inspect
     if [ "${#pids[@]}" -gt 1 ]; then
         echo "CONFLICT multiple-owned-processes host=$host port=$port"
@@ -79,7 +68,12 @@ report() {
     if [ "${#pids[@]}" -eq 1 ]; then
         pid="${pids[0]}"
         if [ "$probe" = authenticated ]; then
-            echo "RUNNING pid=$pid owner=$(id -un) host=$host port=$port php=$PHP_CLI uptime=$(ps -p "$pid" -o etime= | tr -d '[:space:]')"
+            daemon_php="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
+            daemon_version=''
+            if [[ -n "$daemon_php" ]]; then
+                daemon_version="$("/proc/$pid/exe" -n -r 'echo PHP_VERSION;' 2>/dev/null || true)"
+            fi
+            echo "RUNNING pid=$pid owner=$(id -un) host=$host port=$port php=${daemon_php:-unknown} php_version=${daemon_version:-unknown} uptime=$(ps -p "$pid" -o etime= | tr -d '[:space:]')"
             return 0
         fi
         echo "BROKEN pid=$pid host=$host port=$port reason=${probe:-unknown}"
@@ -123,7 +117,14 @@ start_owned() {
     [ "$status" -eq 0 ] && return 0
     [ "$status" -eq 3 ] || return "$status"
     if ! command -v nohup >/dev/null; then echo 'ERROR nohup no disponible'; return 2; fi
-    nohup "$PHP_CLI" "$SERVER" </dev/null >>"$LOG_FILE" 2>&1 8>&- &
+    # A supervisor or an older cron entry may still pass an open lock descriptor.
+    nohup /bin/bash -c '
+        for entry in /proc/self/fd/*; do
+            fd=${entry##*/}
+            if [[ "$fd" =~ ^[0-9]+$ ]] && (( fd > 2 )); then exec {fd}>&-; fi
+        done
+        exec "$@"
+    ' zynko-daemon "$PHP_CLI" "$SERVER" </dev/null >>"$LOG_FILE" 2>&1 8>&- &
     local started=$!
     for attempt in 1 2 3 4 5 6 7 8 9 10; do
         sleep .25

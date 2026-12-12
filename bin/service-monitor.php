@@ -8,6 +8,10 @@ require_once __DIR__ . '/../app/Support/Environment.php';
 $root = dirname(__DIR__);
 $env = @parse_ini_file(zynkoEnvFile($root), false, INI_SCANNER_RAW) ?: [];
 if (!is_file($root . '/storage/installed.lock')) { fwrite(STDERR, "ZYNKO no está instalado.\n"); exit(2); }
+if (is_file($root.'/storage/deployment.maintenance') && !in_array('--functional-only', $argv, true)) {
+    echo "Monitor pausado durante mantenimiento.\n";
+    exit(0);
+}
 $dsn = 'mysql:host=' . ($env['DB_HOST'] ?? '127.0.0.1') . ';port=' . ($env['DB_PORT'] ?? 3306) . ';dbname=' . ($env['DB_DATABASE'] ?? 'zynko') . ';charset=utf8mb4';
 try {
     $pdo = new PDO($dsn, $env['DB_USERNAME'] ?? 'root', $env['DB_PASSWORD'] ?? '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);

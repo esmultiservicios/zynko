@@ -1,5 +1,21 @@
 [
   {
+    "version": "2.31.169",
+    "date": "2026-12-12",
+    "title": "Actualización controlada y monitor WebSocket",
+    "title_en": "Controlled updates and WebSocket monitoring",
+    "changes": [
+      "Separa sincronización, preflight y publicación autorizada en cPanel, con respaldo y recuperación.",
+      "Evita que WebSocket herede el bloqueo de cron y muestra el PHP real del daemon en Salud del sistema.",
+      "Completa los índices y la columna que faltaban en la estructura de WEB01 y conserva la configuración comercial."
+    ],
+    "changes_en": [
+      "Separates synchronization, preflight and authorized publishing in cPanel, with backup and recovery.",
+      "Prevents WebSocket from inheriting the cron lock and shows the daemon’s actual PHP in System Health.",
+      "Adds the indexes and column missing from the WEB01 schema while preserving commercial settings."
+    ]
+  },
+  {
     "version": "2.31.168",
     "date": "2026-12-11",
     "title": "WhatsApp con número propio, Bandeja, NIVO y seguridad",

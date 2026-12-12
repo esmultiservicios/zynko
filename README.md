@@ -1,4 +1,9 @@
-# ZYNKO v2.31.168 · Candidato acumulado
+# ZYNKO v2.31.169 · Actualización controlada para WEB01
+
+- [Procedimiento de activación, SQL y recuperación en WEB01](docs/WEB01-ZYNKO-2.31.169.md).
+- WEB01 usa PHP 8.5.13 en Web, PHP-FPM, cron y WebSocket. El monitor requiere `flock -n -o` para impedir que WebSocket herede su bloqueo.
+
+## ZYNKO v2.31.168 · Candidato acumulado
 
 Incluye WhatsApp con número propio, continuidad en Bandeja, Integraciones por empresa, NIVO y las correcciones de seguridad acumuladas. La validación de coexistencia y entrega real con Meta queda pendiente. WhatsApp compartido sigue suspendido.
 
