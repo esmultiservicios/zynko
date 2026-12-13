@@ -72,3 +72,41 @@ $value = ['metadata'=>['phone_number_id'=>$phone], 'message_echoes'=>[['id'=>'wa
 $payload = ['object'=>'whatsapp_business_account','entry'=>[['id'=>$waba,'changes'=>[['field'=>'smb_message_echoes','value'=>$value]]]]];
 $batches = ChannelWebhookEvents::meta($payload);
 check(($batches[0]['asset']??'') === $phone && ($batches[0]['account']??'') === $waba && !empty($batches[0]['events'][0]['echo']), 'El webhook existente reconoce un mensaje enviado desde la app móvil');
+
+$payload['entry'][0]['changes'] = [
+    ['field'=>'history','value'=>[
+        'metadata'=>['phone_number_id'=>$phone],
+        'history'=>[['errors'=>[['code'=>2593109]]]],
+    ]],
+    ['field'=>'messages','value'=>[
+        'metadata'=>['phone_number_id'=>$phone],
+        'messages'=>[['type'=>'unsupported','errors'=>[['code'=>131060]]]],
+    ]],
+];
+$batches = ChannelWebhookEvents::meta($payload);
+check(array_column(array_column($batches, 'events')[0], 'kind') === ['coexistence_history_declined']
+    && array_column(array_column($batches, 'events')[1], 'kind') === ['coexistence_unsupported'],
+    'Se distinguen el historial no compartido y el mensaje no disponible sin crear mensajes');
+
+$payload['entry'][0]['time']=time()-2;
+$payload['entry'][0]['id']='77777';
+$payload['entry'][0]['changes']=[['field'=>'account_update','value'=>[
+    'event'=>'PARTNER_REMOVED','waba_info'=>['waba_id'=>$waba,'owner_business_id'=>'88888'],
+    'disconnection_info'=>['reason'=>'PRIMARY_INACTIVITY','initiated_by'=>'SYSTEM'],
+]]];
+$lifecycle=ChannelWebhookEvents::coexistenceLifecycle($payload);
+check($lifecycle[0]['account']===$waba&&$lifecycle[0]['events'][0]['reason']==='PRIMARY_INACTIVITY',
+    'El ciclo de vida se enruta por la cuenta de mensajería y conserva el motivo');
+
+$payload['entry'][0]['id']=$waba;
+$payload['entry'][0]['changes']=[['field'=>'history','value'=>[
+    'metadata'=>['phone_number_id'=>$phone,'display_phone_number'=>'15555550100'],
+    'history'=>[['metadata'=>['phase'=>2,'chunk_order'=>3,'progress'=>100],'threads'=>[[
+        'context'=>['user_id'=>'BSUID.test','username'=>'contacto'],
+        'messages'=>[['from'=>'15555550100','type'=>'text','text'=>['body'=>'Histórico'],'id'=>'wamid.history']],
+    ]]]],
+]]];
+$events=ChannelWebhookEvents::meta($payload)[0]['events'];
+check($events[0]['from']==='bsuid:BSUID.test'&&$events[0]['name']==='contacto'&&$events[0]['echo']
+    &&$events[0]['historical']&&$events[1]['progress']===100&&$events[1]['chunk']===3,
+    'Historial saliente con BSUID sin teléfono y progreso real');

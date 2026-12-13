@@ -4,7 +4,8 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/../app/Support/DeploymentWriterGate.php';
-ZynkoDeploymentWriterGate::enter(dirname(__DIR__),!in_array('--functional-only',$argv,true));
+$coexistenceOnly=in_array('--coexistence-only',$argv,true);
+ZynkoDeploymentWriterGate::enter(dirname(__DIR__),!$coexistenceOnly&&!in_array('--functional-only',$argv,true));
 require_once __DIR__ . '/../app/Support/Environment.php';
 
 
@@ -20,6 +21,30 @@ $dsn = 'mysql:host=' . ($env['DB_HOST'] ?? '127.0.0.1') . ';port=' . ($env['DB_P
 try {
     $pdo = new PDO($dsn, $env['DB_USERNAME'] ?? 'root', $env['DB_PASSWORD'] ?? '', [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
     $pdo->exec('SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci');
+    if($coexistenceOnly){
+        require_once $root.'/app/Services/MetaCoexistenceInbox.php';
+        foreach($argv as $argument){
+            if(!str_starts_with($argument,'--resume-batch='))continue;
+            $id=substr($argument,strlen('--resume-batch='));
+            if(!preg_match('/^[1-9][0-9]{0,18}$/D',$id))exit(2);
+            $resume=$pdo->prepare("UPDATE meta_coexistence_inbox q JOIN channels ch
+                ON ch.id=q.channel_id AND ch.tenant_id=q.tenant_id
+                AND ch.external_account_id=q.account_id AND ch.external_phone_id=q.phone_id
+                JOIN tenants t ON t.id=ch.tenant_id
+                SET q.state='queued',q.attempts=0,q.available_at=UTC_TIMESTAMP()
+                WHERE q.id=? AND q.state='blocked' AND q.payload_ciphertext IS NOT NULL
+                AND ch.type='whatsapp' AND t.status NOT IN ('closed','suspended')
+                AND JSON_UNQUOTE(JSON_EXTRACT(ch.settings_json,'$.provider_mode'))='meta_coexistence'");
+            $resume->execute([$id]);
+            if($resume->rowCount()!==1){
+                fwrite(STDERR,"Lote bloqueado no disponible para reanudar.\n");
+                exit(2);
+            }
+        }
+        $result=(new MetaCoexistenceInbox($pdo,$root,$env))->run();
+        echo json_encode($result?:['busy'=>true],JSON_THROW_ON_ERROR).PHP_EOL;
+        exit(!$result||$result['retried']||$result['blocked']?1:0);
+    }
     require_once $root.'/app/Support/Plan.php';
     $tenantId = zynkoPlatformTenantId($pdo);
     if ($tenantId <= 0) throw new RuntimeException('No existe empresa principal para monitoreo.');
@@ -30,6 +55,12 @@ try {
         echo json_encode($checks,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR).PHP_EOL;
         foreach($checks as $check)if(!in_array($check['status'],['up','inactive'],true))exit(1);
         exit(0);
+    }
+    try {
+        require_once $root.'/app/Services/MetaCoexistenceInbox.php';
+        (new MetaCoexistenceInbox($pdo,$root,$env))->run();
+    } catch (Throwable $error) {
+        error_log('ZYNKO coexistence inbox worker: '.get_class($error));
     }
     $result = $monitor->run(true, true);
     $infrastructureOk=true;

@@ -75,6 +75,16 @@ final class ChannelIngress
             $details[$stage][$key]=($details[$stage][$key]??0)+1;
         };
         foreach($events as $ev){$kind=(string)($ev['kind']??'');
+            if(in_array($kind,['coexistence_history_declined','coexistence_unsupported'],true)){
+                if($type==='whatsapp'&&ChannelSecurity::mode($ch)==='meta_coexistence'){
+                    if($kind==='coexistence_history_declined'){
+                        $this->pdo->prepare("UPDATE channels SET settings_json=JSON_SET(settings_json,'$.coexistence_history_sharing','declined') WHERE id=? AND tenant_id=?")->execute([$id,$tid]);
+                    }
+                    $record('received',$kind);
+                    $record('ignored',$kind);
+                }
+                continue;
+            }
             $eventType=$kind==='message'
                 ?(!empty($ev['historical'])?'history':(!empty($ev['echo'])?'echo':(!empty($ev['passive'])?'standby':'incoming')))
                 :(in_array($kind,['handover','watermark','status','contact','comment'],true)?$kind:'unsupported');
@@ -108,7 +118,21 @@ final class ChannelIngress
                     $q=$this->pdo->prepare('SELECT m.id FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id WHERE c.channel_id=? AND c.tenant_id=? AND m.external_message_id IN (?,?) LIMIT 1');$q->execute([$id,$tid,$external,ChannelSecurity::externalKey($ch,$external,$from)]);if($q->fetchColumn()||($echo&&$this->gateway->isOwnEcho($ch,$external,$from))){$this->pdo->commit();$record('ignored',$echo?'echo_already_saved':'duplicate');continue;}
                 }
                 if($kind==='comment'){$this->pdo->commit();if($type==='instagram'&&!$historical&&!$echo)$this->comment($ch,$from,$text,$external);$count++;$record('processed',$eventType);continue;}
-                $contact=$this->contact($ch,$from,$name);if($kind==='contact'){$this->pdo->commit();$count++;$record('processed',$eventType);continue;}
+                $coexistence=ChannelSecurity::mode($ch)==='meta_coexistence';
+                $removeContact=$coexistence&&$kind==='contact'&&($ev['contact_action']??'')==='remove';
+                $contact=$removeContact?0:$this->contact($ch,$from,$name,$coexistence?(string)($ev['bsuid']??''):'');
+                if($kind==='contact'){
+                    if($coexistence&&!empty($ev['contact_action'])){
+                        $stamp=(int)($ev['timestamp']??0);
+                        $this->pdo->prepare("UPDATE contact_identities SET profile_json=JSON_SET(COALESCE(profile_json,JSON_OBJECT()),
+                            '$.coexistence_address_book',JSON_OBJECT('action',?,'timestamp',CAST(? AS UNSIGNED),'name',?,'username',?))
+                            WHERE tenant_id=? AND channel_id=? AND (external_id=? OR contact_id=?)
+                            AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(profile_json,'$.coexistence_address_book.timestamp')) AS UNSIGNED),0)<=?")
+                            ->execute([$ev['contact_action'],$stamp,$removeContact?'':$name,mb_substr((string)($ev['username']??''),0,120),
+                                $tid,$id,$from,$contact,$stamp]);
+                    }
+                    $this->pdo->commit();$count++;$record('processed',$eventType);continue;
+                }
                 if($text===''){$this->pdo->commit();$record('ignored','empty_content');continue;}
                 $apiOnlyTenant=($plan['plan_code']??'')==='api_only';
                 $whatsappIncoming=$type==='whatsapp'&&!$echo;
@@ -193,12 +217,28 @@ final class ChannelIngress
         return $independent->fetch(PDO::FETCH_ASSOC)?:null;
     }
 
-    private function contact(array $ch,string $from,string $name): int
+    private function contact(array $ch,string $from,string $name,string $bsuid=''): int
     {
-        $tid=(int)$ch['tenant_id'];$id=(int)$ch['id'];$q=$this->pdo->prepare('SELECT contact_id FROM contact_identities WHERE tenant_id=? AND channel_id=? AND external_id=? LIMIT 1');$q->execute([$tid,$id,$from]);$contact=(int)$q->fetchColumn();if($contact)return $contact;
-        $phone=$ch['type']==='whatsapp'?$from:null;if($phone!==null){$q=$this->pdo->prepare('SELECT id FROM contacts WHERE tenant_id=? AND phone=? ORDER BY id LIMIT 1');$q->execute([$tid,$phone]);$contact=(int)$q->fetchColumn();}
+        $tid=(int)$ch['tenant_id'];$id=(int)$ch['id'];$q=$this->pdo->prepare('SELECT contact_id FROM contact_identities WHERE tenant_id=? AND channel_id=? AND external_id=? LIMIT 1');$q->execute([$tid,$id,$from]);$contact=(int)$q->fetchColumn();
+        if($bsuid!==''&&$bsuid!==$from){
+            $q->execute([$tid,$id,$bsuid]);$alias=(int)$q->fetchColumn();
+            if($contact&&$alias&&$contact!==$alias)throw new RuntimeException('Conflicto entre las identidades del contacto.');
+            if($alias&&!$contact){
+                $this->pdo->prepare('INSERT INTO contact_identities(tenant_id,contact_id,channel_id,external_id,profile_json) VALUES(?,?,?,?,JSON_OBJECT())')->execute([$tid,$alias,$id,$from]);
+                $this->pdo->prepare('UPDATE contacts SET phone=COALESCE(NULLIF(phone,\'\'),?) WHERE id=? AND tenant_id=?')->execute([$from,$alias,$tid]);
+                return $alias;
+            }
+        }
+        if($contact){
+            if($bsuid!==''&&$bsuid!==$from&&!$alias)$this->pdo->prepare('INSERT INTO contact_identities(tenant_id,contact_id,channel_id,external_id) VALUES(?,?,?,?)')->execute([$tid,$contact,$id,$bsuid]);
+            return $contact;
+        }
+        $phone=$ch['type']==='whatsapp'&&!str_starts_with($from,'bsuid:')?$from:null;if($phone!==null){$q=$this->pdo->prepare('SELECT id FROM contacts WHERE tenant_id=? AND phone=? ORDER BY id LIMIT 1');$q->execute([$tid,$phone]);$contact=(int)$q->fetchColumn();}
         if(!$contact){$this->pdo->prepare('INSERT INTO contacts(tenant_id,uuid,name,phone) VALUES(?,?,?,?)')->execute([$tid,self::uuid(),$name,$phone]);$contact=(int)$this->pdo->lastInsertId();}
-        $this->pdo->prepare('INSERT INTO contact_identities(tenant_id,contact_id,channel_id,external_id,profile_json) VALUES(?,?,?,?,JSON_OBJECT())')->execute([$tid,$contact,$id,$from]);return $contact;
+        $insert=$this->pdo->prepare('INSERT INTO contact_identities(tenant_id,contact_id,channel_id,external_id,profile_json) VALUES(?,?,?,?,JSON_OBJECT())');
+        $insert->execute([$tid,$contact,$id,$from]);
+        if($bsuid!==''&&$bsuid!==$from)$insert->execute([$tid,$contact,$id,$bsuid]);
+        return $contact;
     }
     private function automate(array $ch,int $cid,int $mid,string $text,string $name): void
     {

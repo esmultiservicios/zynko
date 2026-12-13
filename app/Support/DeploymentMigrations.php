@@ -5,6 +5,8 @@ final class ZynkoDeploymentMigrations
 {
     public const BASELINE='2.31.169';
     private const KEY='deploy.migration.';
+    private const COEXISTENCE_SECTION="\n-- WhatsApp Coexistence import queue. Payloads are sealed before acknowledgement.\n";
+    private const COEXISTENCE_END="-- End WhatsApp Coexistence import queue.\n";
 
     public static function normalized(string $contents): string
     {
@@ -44,6 +46,19 @@ final class ZynkoDeploymentMigrations
                 $pending[]=$step;
             }
         }
+        if(isset($manifest['manual_coexistence_sha256'])){
+            $start=strpos($newSql,self::COEXISTENCE_SECTION);
+            $end=$start===false?false:strpos($newSql,self::COEXISTENCE_END,$start);
+            if($end===false)throw new DomainException('Falta el delta manual de Coexistence.');
+            $manual=substr($newSql,$start,$end-$start+strlen(self::COEXISTENCE_END));
+            if(hash('sha256',$manual)!==$manifest['manual_coexistence_sha256']){
+                throw new DomainException('El delta manual de Coexistence cambió.');
+            }
+            self::verifyManualCoexistence($db);
+            $expectedTail=$manual.$expectedTail;
+            if(str_contains($oldSql,$manual))$historicalTail=$manual.$historicalTail;
+            else ++$newSteps;
+        }
         $baseLength=strlen($newSql)-strlen($expectedTail);
         $base=$baseLength>0?substr($newSql,0,$baseLength):'';
         if($base===''||hash('sha256',$base)!==($manifest['baseline_sha256']??null)
@@ -59,6 +74,51 @@ final class ZynkoDeploymentMigrations
             }
         }
         return $pending;
+    }
+
+    public static function verifyManualCoexistence(PDO $db): void
+    {
+        $query=$db->query("SELECT TABLE_NAME,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT
+            FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
+            AND (TABLE_NAME='meta_coexistence_inbox' OR (TABLE_NAME='messages'
+                 AND COLUMN_NAME IN ('meta_coexistence_changed_at','meta_coexistence_revoked')))");
+        $cols=[];
+        foreach($query->fetchAll(PDO::FETCH_NUM) as [$table,$name,$type,$nullable,$default]){
+            $cols[$table][$name]=[preg_replace('/^(bigint|tinyint|int)\([0-9]+\)/','$1',$type),$nullable,(string)$default];
+        }
+        $needed=[
+            'id'=>'bigint unsigned','tenant_id'=>'bigint unsigned','channel_id'=>'bigint unsigned',
+            'account_id'=>'varchar(30)','phone_id'=>'varchar(30)','topic'=>'varchar(32)','event_key'=>'char(64)',
+            'payload_ciphertext'=>'mediumtext','state'=>"enum('queued','done','blocked')",
+            'attempts'=>'tinyint unsigned','event_offset'=>'int unsigned','available_at'=>'datetime',
+        ];
+        foreach($needed as $name=>$type){
+            $column=$cols['meta_coexistence_inbox'][$name]??[];
+            if(($column[0]??null)!==$type||($column[1]??null)!==($name==='payload_ciphertext'?'YES':'NO')){
+                throw new DomainException('Aplica y verifica primero el delta manual de Coexistence.');
+            }
+        }
+        if(($cols['messages']['meta_coexistence_changed_at']??[])!==['bigint unsigned','NO','0']
+            ||($cols['messages']['meta_coexistence_revoked']??[])!==['tinyint','NO','0']){
+            throw new DomainException('Las columnas de revisión de mensajes no coinciden con el SQL oficial.');
+        }
+        $indexes=$db->query("SELECT INDEX_NAME,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX),MAX(NON_UNIQUE)
+            FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='meta_coexistence_inbox'
+            GROUP BY INDEX_NAME")->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_NUM);
+        if(($indexes['uq_coexistence_event'][0]??'')!=='tenant_id,channel_id,event_key'
+            ||(int)($indexes['uq_coexistence_event'][1]??1)!==0
+            ||($indexes['idx_coexistence_ready'][0]??'')!=='state,available_at,id'
+            ||($indexes['PRIMARY'][0]??'')!=='id'){
+            throw new DomainException('Los índices de la cola de Coexistence no coinciden con el SQL oficial.');
+        }
+        $relation=$db->query("SELECT r.DELETE_RULE,k.REFERENCED_TABLE_NAME,k.REFERENCED_COLUMN_NAME
+            FROM information_schema.REFERENTIAL_CONSTRAINTS r JOIN information_schema.KEY_COLUMN_USAGE k
+              ON k.CONSTRAINT_SCHEMA=r.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME=r.CONSTRAINT_NAME AND k.TABLE_NAME=r.TABLE_NAME
+            WHERE r.CONSTRAINT_SCHEMA=DATABASE() AND r.TABLE_NAME='meta_coexistence_inbox'
+            AND r.CONSTRAINT_NAME='fk_coexistence_inbox_channel' AND k.COLUMN_NAME='channel_id'")->fetch(PDO::FETCH_NUM);
+        if($relation!==['CASCADE','channels','id']){
+            throw new DomainException('La relación entre la cola y el canal no coincide con el SQL oficial.');
+        }
     }
 
     public static function definition(array $entry): array

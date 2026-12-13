@@ -2275,7 +2275,13 @@ document.addEventListener('DOMContentLoaded',()=>{document.getElementById('runSe
      const a=await api('meta_signup_verify',f.assets,f);
      if(a.connected){
        flow=null;
-       const message=tr('Meta verificó el 6844 y la suscripción al webhook. Envía un mensaje desde otro teléfono y responde desde Bandeja para confirmar la entrega en ambos sentidos.','Meta verified the number ending in 6844 and the webhook subscription. Send a message from another phone and reply from Inbox to verify delivery both ways.');
+       const sync=Object.values(a.sync||{});
+       const accepted=sync.length===2&&sync.every(state=>state==='accepted');
+       const message=tr('Meta verificó el 6844 y la suscripción al webhook.','Meta verified the number ending in 6844 and the webhook subscription.')+' '+(a.reconnected
+         ?tr('Se conservó el canal existente.','The existing channel was preserved.')
+         :accepted
+         ?tr('Meta aceptó ambas solicitudes de sincronización. Mantén abierta la app móvil mientras llegan los datos.','Meta accepted both sync requests. Keep the mobile app open while data arrives.')
+         :tr('La sincronización inicial requiere revisión. No repitas el alta ni las solicitudes sin confirmar su estado.','Initial synchronization needs review. Confirm its status before repeating onboarding or sync requests.'));
        status(message,'success');
        await Swal.fire({title:tr('WhatsApp Business · 6844','WhatsApp Business · 6844'),text:message,icon:'success',confirmButtonText:tr('Ver canales','View channels')});
        location.reload();
@@ -2285,7 +2291,15 @@ document.addEventListener('DOMContentLoaded',()=>{document.getElementById('runSe
      end(f,'success',tr('Autorización verificada: ','Authorization verified: ')+a.display_phone_number+' · WABA '+a.waba_id+' · Phone Number ID '+a.phone_number_id+' · '+(a.channel_id?tr('Canal creado; valide la conexión.','Channel created; validate connection.'):tr('Canal actual intacto.','Existing channel unchanged.')));
    }catch(e){end(f,'error',e.message);}
  };
- window.addEventListener('message',e=>{if(!flow||!['https://www.facebook.com','https://web.facebook.com'].includes(e.origin))return;let d;try{d=typeof e.data==='string'?JSON.parse(e.data):e.data;}catch(_){return;}if(d?.type!=='WA_EMBEDDED_SIGNUP')return;const f=flow;if(['FINISH','FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING'].includes(d.event)){if(f.mode==='coexistence'&&d.event!=='FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING'){end(f,'warning',tr('Meta no confirmó Coexistence. No se activó ningún canal.','Meta did not confirm Coexistence. No channel was activated.'));return;}f.assets={waba_id:String(d.data?.waba_id||''),phone_number_id:String(d.data?.phone_number_id||''),signup_event:d.event};complete(f);}else if(d.event==='CANCEL'){end(f,'warning',tr('Autorización cancelada en Meta.','Authorization canceled in Meta.'));}else if(d.event==='ERROR'){const id=String(d.data?.error_id||'');end(f,'error',tr('Meta informó un error durante la autorización.','Meta reported an authorization error.')+(/^[a-zA-Z0-9_-]{1,80}$/.test(id)?' ID: '+id:''));}});
+ window.addEventListener('message',e=>{if(!flow||!['https://www.facebook.com','https://web.facebook.com'].includes(e.origin))return;let d;try{d=typeof e.data==='string'?JSON.parse(e.data):e.data;}catch(_){return;}if(d?.type!=='WA_EMBEDDED_SIGNUP')return;const f=flow;if(['FINISH','FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING'].includes(d.event)){if(f.mode==='coexistence'&&d.event!=='FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING'){end(f,'warning',tr('Meta no confirmó Coexistence. No se activó ningún canal.','Meta did not confirm Coexistence. No channel was activated.'));return;}const info=d.data||{};
+ const accounts=info.messaging_account_ids;
+ const waba=accounts===undefined?info.waba_id:(Array.isArray(accounts)&&accounts.length===1?accounts[0]:'');
+ if(typeof waba!=='string'||!/^\d{5,30}$/.test(waba)||(info.waba_id&&info.waba_id!==waba)){
+   end(f,'error',tr('Meta no devolvió una única cuenta de mensajería válida.','Meta did not return a single valid messaging account.'));
+   return;
+ }
+ f.assets={waba_id:waba,phone_number_id:String(info.phone_number_id||''),signup_event:d.event};
+ complete(f);}else if(d.event==='CANCEL'){end(f,'warning',tr('Autorización cancelada en Meta.','Authorization canceled in Meta.'));}else if(d.event==='ERROR'){const id=String(d.data?.error_id||'');end(f,'error',tr('Meta informó un error durante la autorización.','Meta reported an authorization error.')+(/^[a-zA-Z0-9_-]{1,80}$/.test(id)?' ID: '+id:''));}});
  document.addEventListener('click',e=>{
  const b=e.target.closest('[data-meta-pilot]');
  if(!b||b.disabled)return;
@@ -2306,7 +2320,9 @@ document.addEventListener('DOMContentLoaded',()=>{document.getElementById('runSe
  if(intent)window.ZynkoModal.close('#channelCatalogModal');
  const f={csrf:b.dataset.csrf,mode:b.dataset.metaPilot,production:b.dataset.production==='1',intent};
  const configId=b.dataset.metaConfigId||document.getElementById('metaSignupPilot')?.dataset.configId||'1658678272382670';
- const extras=intent?{featureType:'whatsapp_business_app_onboarding'}:f.mode==='coexistence'?{setup:{},featureType:'whatsapp_business_app_onboarding'}:{setup:{}};
+ const extras=intent&&b.dataset.metaSignupVersion==='v5'
+   ?{version:'v5'}
+   :f.mode==='coexistence'?{featureType:'whatsapp_business_app_onboarding'}:{setup:{}};
  flow=f;status(tr('Complete la autorización en la ventana de Meta.','Complete authorization in the Meta window.'));f.timer=setTimeout(()=>end(f,'warning',tr('La autorización venció. Puede iniciarla nuevamente.','The authorization expired. You can start again.')),300000);
  // Invoke synchronously within the click event to preserve browser user activation.
  try{window.FB.login(response=>{if(flow!==f)return;const code=response?.authResponse?.code;if(!code){end(f,'warning',tr('Meta no devolvió un código. Complete el flujo con Finish y permita las ventanas emergentes.','Meta did not return a code. Complete the flow with Finish and allow pop-ups.'));return;}(async()=>{try{status(tr('Verificando autorización con Meta…','Verifying authorization with Meta…'));await api('meta_signup_exchange',{code},f);if(flow!==f)return;f.exchanged=true;complete(f);}catch(err){end(f,'error',err.message);}})();},{config_id:configId,response_type:'code',override_default_response_type:true,extras});if(flow===f)notify('info',tr('Complete la autorización en la ventana de Meta.','Complete authorization in the Meta window.'));}catch(err){end(f,'error',tr('No se pudo abrir la ventana de Meta. ','Could not open the Meta window. ')+diagnostic(err));}});

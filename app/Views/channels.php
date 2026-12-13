@@ -46,6 +46,7 @@ $statusLabels=['pending'=>'Pendiente de autorización','connected'=>'Conectado',
 <article data-channel-type="<?=htmlspecialchars($type,ENT_QUOTES)?>" class="panel channel-card channel-tile <?=!$row?'is-available':''?> <?=$planAllowed?'':'plan-disabled'?>">
  <div class="channel-tile-top"><span class="channel-icon <?=$c[2]?>"><i class="<?=$c[1]?>"></i></span><span data-channel-status="<?=htmlspecialchars(!$planAllowed?'locked':($status??($c[4]?'available':'upcoming')),ENT_QUOTES)?>" class="channel-state <?=$planAllowed?($status==='connected'?'connected':($status==='warning'?'warning':'')):'plan-channel-state'?>"><i class="fa-solid <?=$planAllowed?'fa-circle':'fa-lock'?>"></i> <?=$planAllowed?(($type==='email'&&$emailReady)?zynkoUiText('Configurado · ').htmlspecialchars($emailMethod):($row?htmlspecialchars(zynkoUiText($statusLabels[$status]??ucfirst($status))):zynkoUiText($c[4]?'Disponible':'Próximamente'))):zynkoUiText('Plan requerido')?></span></div>
  <div class="channel-tile-copy"><h3><?=htmlspecialchars($row && (count($allChannels[$type]??[])>1||($rowSettings['provider_mode']??'')==='qr_bridge')?$row['name']:zynkoUiText($c[0]))?></h3><?php if($type==='whatsapp'&&$row):?><small class="channel-provider-label"><?=htmlspecialchars(match($rowSettings['provider_mode']??'meta_cloud'){'qr_bridge'=>'WhatsApp QR · dispositivo vinculado','meta_coexistence'=>'WhatsApp Coexistence',default=>'WhatsApp Cloud API'})?></small><?php endif?><p><?=htmlspecialchars(zynkoUiText($c[3]))?></p><?php if($type==='email'&&$emailReady):?><small class="channel-provider-label"><?=htmlspecialchars(zynkoUiText($emailInboundReady?'Envío y recepción validados':'Envío configurado · recepción pendiente'),ENT_QUOTES,"UTF-8")?></small><?php endif?><?php if($row && !empty($row['display_address'])):?><small class="channel-account"><i class="fa-solid fa-link"></i> <?=htmlspecialchars($row['display_address'])?></small><?php endif?></div>
+<?php if($row&&($rowSettings['provider_mode']??'')==='meta_coexistence'&&$canManageChannels&&!zynkoIsImpersonating())require __DIR__.'/partials/channel-coexistence-progress.php';?>
  <div class="channel-tile-actions"><?php if(!$planAllowed):?><button class="soft channel-plan-lock" type="button" disabled><i class="fa-solid fa-lock"></i> <?=zynkoUiText('Disponible en otro plan')?></button><?php elseif($type==='webchat'):?><a class="soft" href="?page=webchat"><i class="fa-solid fa-sliders"></i> <?=zynkoUiText('Administrar chat')?></a><?php elseif(!$row&&!$canAdd($type)):?><button class="secondary-action" disabled type="button"><i class="fa-solid fa-clock"></i> <?=zynkoUiText($c[4]?'Sin cupo':'Próximamente')?></button><?php elseif($type==='email' && $emailReady):?><a class="soft" href="?page=email"><i class="fa-solid fa-envelope-circle-check"></i> <?=zynkoUiText('Administrar correo')?></a><?php elseif($type==='email'):?><a class="soft" href="?page=email"><i class="fa-solid fa-gear"></i> <?=zynkoUiText('Configurar correo')?></a><?php elseif(!$canManageChannels):?><button class="soft" disabled type="button"><i class="fa-solid fa-lock"></i> <?=zynkoUiText('Administrar')?></button><?php elseif($row):?>
  <div class="company-action-wrap channel-action-wrap">
   <button type="button" class="soft company-action-toggle" aria-expanded="false"><i class="fa-solid fa-list-check"></i><span><?=zynkoUiText('Acciones')?></span><i class="fa-solid fa-chevron-down action-chevron"></i></button>
@@ -72,15 +73,20 @@ $statusLabels=['pending'=>'Pendiente de autorización','connected'=>'Conectado',
 
 <?php
 $canOfferExistingWhatsApp=zynkoCanLinkExistingWhatsApp(appDb(),$_SESSION['user']);
-$existingWhatsAppReady=$canOfferExistingWhatsApp&&MetaCoexistence::ready($metaPlatformEnv)&&$canAdd('whatsapp')&&zynkoPlanAllowsModule($zynkoPlanContext,'inbox');
+$existingWhatsAppReady=$canOfferExistingWhatsApp&&MetaCoexistence::ready($metaPlatformEnv)&&zynkoPlanAllowsModule($zynkoPlanContext,'inbox');
+$existingWhatsAppReconnect=false;
 if($existingWhatsAppReady){
     foreach($allChannels['whatsapp']??[] as $whatsAppChannel){
         if(ChannelIdentity::phone((string)($whatsAppChannel['display_address']??''))===MetaCoexistence::PHONE){
-            $existingWhatsAppReady=false;
-            $existingWhatsAppHelp='El número terminado en 6844 ya figura en tus canales.';
+            $existingWhatsAppReconnect=ChannelSecurity::mode($whatsAppChannel)==='meta_coexistence'
+                && in_array($whatsAppChannel['status'],['warning','disconnected'],true);
+            $existingWhatsAppHelp=$existingWhatsAppReconnect
+                ?'Autoriza otra vez el canal existente · 6844':'El número terminado en 6844 ya figura en tus canales.';
             break;
         }
     }
+    $existingWhatsAppReady=($existingWhatsAppReconnect||(!isset($existingWhatsAppHelp)&&$canAdd('whatsapp')))
+        &&zynkoPlanAllowsChannel($zynkoPlanContext,'whatsapp');
 }
 $existingWhatsAppHelp??=$existingWhatsAppReady?'Sigue usando WhatsApp Business en el celular · 6844':(!MetaCoexistence::ready($metaPlatformEnv)?'Falta completar la configuración de Meta.':'Requiere Bandeja y disponibilidad para otro canal WhatsApp.');
 ?>
@@ -88,7 +94,7 @@ $existingWhatsAppHelp??=$existingWhatsAppReady?'Sigue usando WhatsApp Business e
 <?php foreach($catalog as $type=>$c): $row=$channelRows[$type]??null;$planAllowed=zynkoPlanAllowsChannel($zynkoPlanContext,$type); $c[4]=$canAdd($type); ?><button type="button" class="channel-catalog-item <?=($c[4]&&$planAllowed)?'':'coming-soon'?>" <?=($c[4]&&$planAllowed)?'data-channel="'.$type.'"':''?>><span class="channel-icon <?=$c[2]?>"><i class="<?=$c[1]?>"></i></span><span><b><?=htmlspecialchars(zynkoUiText($c[0]))?></b><small><?=$planAllowed?($type==='email'?($emailInboundReady?'Administrar correo entrante y saliente':($emailReady?'Configurar recepción entrante':'Configurar correo')):($c[4]?($row?'Vincular otra cuenta':'Disponible para vincular'):'Próximamente o sin cupo')):'No incluido en tu plan'?></small></span><i class="fa-solid <?=($c[4]&&$planAllowed)?'fa-chevron-right':($planAllowed?'fa-clock':'fa-lock')?>"></i></button><?php endforeach?><?php if(isset($catalog['whatsapp'])&&$canAdd('whatsapp')):?><button type="button" class="channel-catalog-item" data-channel="whatsapp_qr"><span class="channel-icon whatsapp"><i class="fa-solid fa-qrcode"></i></span><span><b>WhatsApp QR</b><small><?=htmlspecialchars(zynkoUiText('Vincular dispositivo con QR'),ENT_QUOTES,'UTF-8')?></small></span><i class="fa-solid fa-chevron-right"></i></button><?php endif?>
 <?php if($canOfferExistingWhatsApp):?>
 <button type="button" class="channel-catalog-item <?=$existingWhatsAppReady?'':'coming-soon'?>"
-    <?php if($existingWhatsAppReady):?>data-meta-pilot="coexistence" data-production="1" data-meta-intent="<?=MetaCoexistence::INTENT?>"
+    <?php if($existingWhatsAppReady):?>data-meta-pilot="coexistence" data-production="1" data-meta-intent="<?=MetaCoexistence::INTENT?>" data-meta-signup-version="<?=($metaPlatformEnv['META_COEXISTENCE_SIGNUP_VERSION']??'v4')==='v5'?'v5':'v4'?>"
     data-meta-config-id="<?=htmlspecialchars(MetaCoexistence::configId($metaPlatformEnv),ENT_QUOTES,'UTF-8')?>"
     data-csrf="<?=htmlspecialchars($_SESSION['meta_signup_csrf'],ENT_QUOTES,'UTF-8')?>"<?php else:?>disabled<?php endif?>>
     <span class="channel-icon whatsapp"><i class="fa-brands fa-whatsapp" aria-hidden="true"></i></span>

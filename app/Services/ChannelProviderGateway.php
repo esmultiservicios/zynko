@@ -119,7 +119,7 @@ final class ChannelProviderGateway
         if($kind==='template')return $this->sendApprovedTemplate($ch,$p['template_id'],$to,$p['values']);
         if($ch['type']==='telegram'){$r=$this->http('POST','https://api.telegram.org/bot'.$token.'/sendLocation',['chat_id'=>$to,'latitude'=>$p['latitude'],'longitude'=>$p['longitude']]);$this->check($ch,$r);if(empty($r['json']['ok']))throw new ChannelDispatchException('Telegram no confirmó el envío.');return $r['json'];}
         $wa=['messaging_product'=>'whatsapp','to'=>$to];if($kind==='location'){$wa['type']='location';$wa['location']=['latitude'=>$p['latitude'],'longitude'=>$p['longitude']];}else{$buttons=[];foreach($p['buttons'] as $i=>$label)$buttons[]=['type'=>'reply','reply'=>['id'=>'z_'.$messageId.'_'.($i+1),'title'=>$label]];$wa['type']='interactive';$wa['interactive']=['type'=>'button','body'=>['text'=>$p['body']],'action'=>['buttons'=>$buttons]];}
-        $r=$this->http('POST',$this->graph().'/'.rawurlencode(ChannelSecurity::asset($ch)).'/messages',$wa,$this->auth($token));$this->check($ch,$r);return $r['json'];
+        $r=$this->sendWhatsApp($ch,$wa,$token);$this->check($ch,$r);return $r['json'];
     }
     private function sendParts(array $ch,string $to,string $body,array $media,?callable $accepted=null): array
     {
@@ -156,11 +156,43 @@ final class ChannelProviderGateway
         $mime=AttachmentMime::file($path);if($mime==='application/octet-stream'&&!class_exists('finfo'))throw new ChannelDispatchException('Habilite la extensión PHP Fileinfo para verificar este adjunto.');$type=str_starts_with($mime,'image/')?'image':(str_starts_with($mime,'audio/')?'audio':(str_starts_with($mime,'video/')?'video':'document'));
         return ['path'=>$path,'mime'=>$mime,'name'=>basename((string)($f['name']??basename($path))),'type'=>$type,'url'=>$url];
     }
+    private function sendWhatsApp(array $channel, array $payload, string $token): array
+    {
+        $phone = ChannelSecurity::asset($channel);
+        $url = $this->graph().'/'.rawurlencode($phone).'/messages';
+        if (ChannelSecurity::mode($channel) !== 'meta_coexistence') {
+            return $this->http('POST',$url,$payload,$this->auth($token));
+        }
+        if (str_starts_with((string)($payload['to']??''),'bsuid:')) {
+            $payload['recipient']=substr($payload['to'],6);
+            $payload['recipient_type']='individual';
+            unset($payload['to']);
+        }
+        return $this->withCoexistenceSendLock($phone,fn()=>$this->http('POST',$url,$payload,$this->auth($token)));
+    }
+
+    private function withCoexistenceSendLock(string $phone,callable $send): array
+    {
+        $key = 'zynko_coex_'.substr(hash('sha256',$phone),0,40);
+        $lock = $this->pdo->prepare('SELECT GET_LOCK(?,2)');
+        $lock->execute([$key]);
+        if ((int)$lock->fetchColumn() !== 1) {
+            throw new ChannelDispatchException('La línea de Coexistence alcanzó su ritmo de envío.','retrying',1);
+        }
+        try {
+            return $send();
+        } finally {
+            // Pace requests from every local sender of this number, including retries and templates.
+            usleep(50000);
+            $this->pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$key]);
+        }
+    }
+
     private function sendPart(array $ch,array $s,string $mode,string $to,string $text,?array $f): array
     {
         $type=(string)$ch['type'];$token=$this->token($ch);if($token==='')throw new ChannelDispatchException('Falta autorización del proveedor.');
         if($type==='whatsapp'&&$mode==='qr_bridge'){$base=$this->bridgeBase($ch);$payload=['to'=>$to,'text'=>$text];if($f)$payload['attachment']=['name'=>$f['name'],'mime'=>$f['mime'],'type'=>$f['type'],'data'=>base64_encode(file_get_contents($f['path']))];$r=$this->http('POST',$base.'/api/sessions/'.rawurlencode((string)$s['session_id']).'/send',$payload,$this->bridgeHeaders($ch));$this->check($ch,$r);if(empty($r['json']['ok']))throw new ChannelDispatchException('El bridge no confirmó el envío.','uncertain');return $r['json'];}
-        if($type==='whatsapp'){$phone=ChannelSecurity::asset($ch);if($phone==='')throw new ChannelDispatchException('Falta Phone Number ID.');$p=['messaging_product'=>'whatsapp','to'=>$to,'type'=>'text','text'=>['body'=>$text]];if($f){if(!empty($f['remote'])){$reference=['link'=>$f['url']];}else{$up=$this->http('POST',$this->graph().'/'.rawurlencode($phone).'/media',['messaging_product'=>'whatsapp','file'=>new CURLFile($f['path'],$f['mime'],$f['name'])],$this->auth($token),true);$this->check($ch,$up,false);$id=$up['json']['id']??'';if($id==='')throw new ChannelDispatchException('Meta no devolvió el ID del adjunto.');$reference=['id'=>$id];}$p=['messaging_product'=>'whatsapp','to'=>$to,'type'=>$f['type'],$f['type']=>$reference];if($f['type']==='document')$p['document']['filename']=$f['name'];}$r=$this->http('POST',$this->graph().'/'.rawurlencode($phone).'/messages',$p,$this->auth($token));$this->check($ch,$r);return $r['json'];}
+        if($type==='whatsapp'){$phone=ChannelSecurity::asset($ch);if($phone==='')throw new ChannelDispatchException('Falta Phone Number ID.');$p=['messaging_product'=>'whatsapp','to'=>$to,'type'=>'text','text'=>['body'=>$text]];if($f){if(!empty($f['remote'])){$reference=['link'=>$f['url']];}else{$up=$this->http('POST',$this->graph().'/'.rawurlencode($phone).'/media',['messaging_product'=>'whatsapp','file'=>new CURLFile($f['path'],$f['mime'],$f['name'])],$this->auth($token),true);$this->check($ch,$up,false);$id=$up['json']['id']??'';if($id==='')throw new ChannelDispatchException('Meta no devolvió el ID del adjunto.');$reference=['id'=>$id];}$p=['messaging_product'=>'whatsapp','to'=>$to,'type'=>$f['type'],$f['type']=>$reference];if($f['type']==='document')$p['document']['filename']=$f['name'];}$r=$this->sendWhatsApp($ch,$p,$token);$this->check($ch,$r);return $r['json'];}
         if(in_array($type,['messenger','instagram'],true)){$page=ChannelSecurity::asset($ch);if($page==='')throw new ChannelDispatchException('Falta ID de página/cuenta.');$msg=['text'=>$text];if($f){$app=rtrim((string)($this->env['APP_URL']??''),'/');if(!str_starts_with($app,'https://'))throw new ChannelDispatchException('Se necesita APP_URL HTTPS para adjuntos de Meta.');$msg=['attachment'=>['type'=>$f['type']==='document'?'file':$f['type'],'payload'=>['url'=>$app.'/'.$f['url']]]];} // URLs of existing uploaded attachments, no user arbitrary remote URLs
             $p=['recipient'=>['id'=>$to],'message'=>$msg];if($type==='messenger')$p['messaging_type']='RESPONSE';$r=$this->http('POST',$this->graph().'/'.rawurlencode($page).'/messages',$p,$this->auth($token));$this->check($ch,$r);return $r['json'];}
         if($type==='telegram'){$method='sendMessage';$p=['chat_id'=>$to,'text'=>$text];if($f){$field=['image'=>'photo','audio'=>'audio','video'=>'video','document'=>'document'][$f['type']];$method='send'.ucfirst($field);$p=['chat_id'=>$to,$field=>new CURLFile($f['path'],$f['mime'],$f['name'])];}$r=$this->http('POST','https://api.telegram.org/bot'.$token.'/'.$method,$p,[],(bool)$f);$this->check($ch,$r);if(empty($r['json']['ok']))throw new ChannelDispatchException('Telegram no confirmó el envío.');return $r['json'];}
@@ -187,7 +219,7 @@ final class ChannelProviderGateway
     }
     public function dispatchWhatsAppCampaign(array $ch,string $to,string $body,?string $templateName=null,string $language='es'): array
     {
-        try{$this->requireConnected($ch);if(ChannelSecurity::mode($ch)==='qr_bridge'||!$templateName)return $this->dispatch($ch,$to,$body);$r=$this->http('POST',$this->graph().'/'.ChannelSecurity::asset($ch).'/messages',['messaging_product'=>'whatsapp','to'=>$to,'type'=>'template','template'=>['name'=>trim($templateName),'language'=>['code'=>$language]]],$this->auth($this->token($ch)));$this->check($ch,$r);return [true,'Plantilla aceptada por Meta.',$r['json']];}catch(Throwable $e){return [false,$e instanceof ChannelDispatchException?$e->getMessage():'No se pudo verificar el envío.',['delivery_state'=>$e instanceof ChannelDispatchException?$e->deliveryState:'uncertain']];}
+        try{$this->requireConnected($ch);if(ChannelSecurity::mode($ch)==='qr_bridge'||!$templateName)return $this->dispatch($ch,$to,$body);$r=$this->sendWhatsApp($ch,['messaging_product'=>'whatsapp','to'=>$to,'type'=>'template','template'=>['name'=>trim($templateName),'language'=>['code'=>$language]]],$this->token($ch));$this->check($ch,$r);return [true,'Plantilla aceptada por Meta.',$r['json']];}catch(Throwable $e){return [false,$e instanceof ChannelDispatchException?$e->getMessage():'No se pudo verificar el envío.',['delivery_state'=>$e instanceof ChannelDispatchException?$e->deliveryState:'uncertain']];}
     }
     public function validate(array $ch): array
     {
@@ -195,6 +227,23 @@ final class ChannelProviderGateway
             if($mode==='qr_bridge'){$r=$this->qrStart($ch);return [$r[0]&&!empty($r[2]['connected']),$r[0]?'Estado real consultado.':$r[1],$r[2]];}
             if($type==='telegram'){$r=$this->http('GET','https://api.telegram.org/bot'.$token.'/getMe');$this->check($ch,$r,false);if(empty($r['json']['ok']))return [false,'Telegram no validó el bot.'];return [true,'Telegram validado.',$r['json']['result']??[]];}
             if($type==='x'){$r=$this->http('GET','https://api.x.com/2/users/me',null,$this->auth($token));$this->check($ch,$r,false);return [!empty($r['json']['data']['id'])&&ChannelSecurity::asset($ch)===(string)($r['json']['data']['id']??''),'Identidad X consultada.',$r['json']['data']??[]];}
+            if($mode==='meta_coexistence'&&($s['verified_phone']??'')==='50489136844'){
+                require_once __DIR__.'/../Support/MetaCoexistence.php';
+                $app=(string)($this->env['META_APP_ID']??'');
+                $secret=ChannelSecurity::metaSecret($ch,$this->env);
+                if($app===''||$secret==='')return [false,'Falta la configuración oficial de Meta.'];
+                $proof=['appsecret_proof'=>hash_hmac('sha256',$token,$secret)];
+                $graph=function(string $path,array $args,string $bearer)use($ch):array{
+                    $response=$this->http('GET',$this->graph().'/'.$path.'?'.http_build_query($args,'','&',PHP_QUERY_RFC3986),null,$this->auth($bearer));
+                    $this->check($ch,$response,false);
+                    return $response['json'];
+                };
+                $phone=ChannelSecurity::asset($ch);$waba=$this->waba($ch);
+                $asset=MetaCoexistence::findAuthorizedPhone($graph,$waba,$phone,$token,$proof);
+                MetaCoexistence::validateAssets($graph,$app,$secret,$token,$phone,$waba,$proof);
+                if(!MetaCoexistence::webhookSubscribed($graph,$app,$waba,$token,$proof))return [false,'La app no está suscrita al webhook de la cuenta.'];
+                return [true,'Coexistence y suscripción verificadas.',$asset];
+            }
             if(in_array($type,['whatsapp','messenger','instagram'],true)){$asset=ChannelSecurity::asset($ch);if($asset==='')return [false,'Falta el identificador del activo.'];$fields=$type==='whatsapp'?'id,display_phone_number,verified_name':'id';$r=$this->http('GET',$this->graph().'/'.rawurlencode($asset).'?fields='.$fields,null,$this->auth($token));$this->check($ch,$r,false);return [(string)($r['json']['id']??'')===$asset,'Identidad de Meta validada.',$r['json']];}
             return [false,'No hay validación remota para este canal.'];
         }catch(Throwable $e){return [false,$e instanceof ChannelDispatchException?$e->getMessage():'No se pudo validar la autorización.'];}
@@ -234,7 +283,7 @@ final class ChannelProviderGateway
         $this->requireConnected($ch);$t=$this->ownedTemplate($ch,$id);if(($t['status']??'')!=='APPROVED')throw new ChannelDispatchException('Meta todavía no ha aprobado la plantilla.');
         if(!preg_match('/^\+?[1-9][0-9]{6,14}$/D',$to))throw new ChannelDispatchException('Número de destino inválido.');
         $p=['name'=>$t['name'],'language'=>['code'=>$t['language']]];$components=ChannelTemplateComponents::forSend($t,$values);if($components)$p['components']=$components;
-        $r=$this->http('POST',$this->graph().'/'.rawurlencode(ChannelSecurity::asset($ch)).'/messages',['messaging_product'=>'whatsapp','to'=>ltrim($to,'+'),'type'=>'template','template'=>$p],$this->auth($this->token($ch)));$this->check($ch,$r);return $r['json'];
+        $r=$this->sendWhatsApp($ch,['messaging_product'=>'whatsapp','to'=>ltrim($to,'+'),'type'=>'template','template'=>$p],$this->token($ch));$this->check($ch,$r);return $r['json'];
     }
     public function registerCloud(array $ch,string $pin): array
     {

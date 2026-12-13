@@ -52,6 +52,20 @@ try{
     if($hint&&!$hintSigned)webhookOut(403,['ok'=>false]);
     $authenticated=$globalSigned||$hintSigned;
     $schemaReady=false;$matched=0;$ambiguous=0;
+    require_once $root.'/app/Services/MetaCoexistenceInbox.php';
+    $coexistenceInbox=new MetaCoexistenceInbox($pdo,$root,$env);
+    foreach(ChannelWebhookEvents::coexistenceLifecycle($payload) as $batch){
+        $q=$pdo->prepare("SELECT ch.* FROM channels ch JOIN tenants t ON t.id=ch.tenant_id
+            WHERE ch.type='whatsapp' AND ch.external_account_id=? AND t.status NOT IN ('suspended','closed')");
+        $q->execute([$batch['account']]);
+        $channels=$q->fetchAll();
+        if(count($channels)!==1)continue;
+        $channel=$channels[0];
+        if(($hint&&(int)$hint['id']!==(int)$channel['id'])||ChannelSecurity::mode($channel)!=='meta_coexistence'
+            ||!ChannelSecurity::verifiesMeta($raw,$signature,ChannelSecurity::metaSecret($channel,$env)))continue;
+        $authenticated=true;$matched++;
+        $coexistenceInbox->enqueue($channel,$batch);
+    }
     foreach(ChannelWebhookEvents::meta($payload) as $batch){
         if($batch['type']==='whatsapp_template'){
             $q=$pdo->prepare("SELECT ch.* FROM channels ch JOIN tenants t ON t.id=ch.tenant_id WHERE ch.type='whatsapp' AND (ch.external_account_id=? OR JSON_UNQUOTE(JSON_EXTRACT(ch.settings_json,'$.business_id'))=?) AND ch.status<>'disconnected' AND t.status NOT IN ('suspended','closed')");$q->execute([$batch['account'],$batch['account']]);$matches=[];foreach($q->fetchAll() as $ch){if(($hint&&(int)$hint['id']!==(int)$ch['id'])||ChannelSecurity::mode($ch)==='qr_bridge'||!ChannelSecurity::verifiesMeta($raw,$signature,ChannelSecurity::metaSecret($ch,$env)))continue;$authenticated=true;$matches[(int)$ch['tenant_id']][]=$ch;}
@@ -79,6 +93,18 @@ try{
         $matched++;$ch=$authorized[0];
         $events=$batch['events'];$details=[];
         try{
+            if(ChannelSecurity::mode($ch)==='meta_coexistence'&&in_array($batch['topic']??'',['history','smb_app_state_sync','smb_message_echoes'],true)){
+                $coexistenceInbox->enqueue($ch,$batch);
+                $ingress->recordWebhook($ch,200,'queued',count($events),0);
+                continue;
+            }
+            if(ChannelSecurity::mode($ch)==='meta_coexistence'&&($batch['topic']??'')==='messages'){
+                $mutations=array_values(array_filter($events,static fn(array $event):bool=>$event['kind']==='coexistence_mutation'));
+                if($mutations){
+                    $coexistenceInbox->enqueue($ch,array_replace($batch,['topic'=>'mutations','events'=>$mutations]));
+                    $events=array_values(array_filter($events,static fn(array $event):bool=>$event['kind']!=='coexistence_mutation'));
+                }
+            }
             $count=$ingress->handle($ch,$events,$details);
             $processed+=$count;
             $reason=$count>0?'processed':($events?'ignored':'empty_batch');

@@ -556,7 +556,50 @@ a.soft:hover,a.soft:focus,a.primary:hover,a.primary:focus,a.secondary-action:hov
 .check-grid label{cursor:pointer!important;transition:border-color .18s ease,background .18s ease,transform .18s ease!important}.check-grid label:hover{border-color:rgba(13,155,131,.4)!important;background:#f4fbf9!important;transform:translateY(-1px)}
 .check-grid input[type="checkbox"]{appearance:none!important;-webkit-appearance:none!important;width:20px!important;height:20px!important;min-width:20px!important;border:1.5px solid #aab8c8!important;border-radius:6px!important;background:#fff!important;display:grid!important;place-content:center!important;cursor:pointer!important;transition:.16s ease!important}.check-grid input[type="checkbox"]:before{content:"";width:10px;height:6px;border-left:2px solid #fff;border-bottom:2px solid #fff;transform:rotate(-45deg) scale(0);margin-top:-2px;transition:transform .12s ease}.check-grid input[type="checkbox"]:checked{background:var(--accent)!important;border-color:var(--accent)!important}.check-grid input[type="checkbox"]:checked:before{transform:rotate(-45deg) scale(1)}
 /* Version is visible but discreet in the sidebar company block. */
-.aside-company .app-version{margin-top:7px;padding-top:7px;border-top:1px solid rgba(255,255,255,.08);display:flex;align-items:center;gap:6px;color:#8fa1b5!important;font-size:10px!important;letter-spacing:.02em}.aside-company .app-version i{font-size:9px}
+.aside-company { flex: 0 0 auto; min-width: 0; padding-top: 8px; color: #e3edf4; }
+.aside-company-card { padding: 10px; border: 1px solid #294553; border-radius: 11px; background: #132b39; }
+.aside-company-heading, .aside-company-plan, .aside-company-status, .aside-company-subscription {
+    display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.aside-company-symbol {
+    display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 8px;
+    color: #6be4d3; background: #1c414a; font-size: 13px;
+}
+.aside-company-identity { min-width: 0; }
+.aside-company-identity small { display: block; color: #a8bdcd; font-size: 10px; text-transform: uppercase; }
+.aside-company-identity b, .aside-company-plan b {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    overflow: hidden; overflow-wrap: anywhere; font-size: 12px; line-height: 1.35;
+}
+.aside-company-subscription {
+    justify-content: space-between; margin-top: 10px; padding-top: 10px; border-top: 1px solid #294553;
+}
+.aside-company-plan > i { flex-shrink: 0; color: #75cfe3; font-size: 11px; }
+.aside-company-status {
+    flex: 0 1 auto; gap: 4px; padding: 3px 6px; border-radius: 999px; font-size: 10px; line-height: 1.2;
+    background: #293b49; color: #d5e0eb;
+}
+.aside-company-status span { overflow-wrap: anywhere; }
+.aside-company-status.is-active { background: #17483e; color: #91f2cc; }
+.aside-company-status.is-warning { background: #503a19; color: #ffda8a; }
+.aside-company-status.is-danger { background: #522933; color: #ffc1c6; }
+.aside-company .app-version {
+    display: flex; align-items: center; justify-content: center; gap: 5px;
+    padding-top: 10px; color: #a8bdcd; font-size: 10px; letter-spacing: .02em; text-align: center;
+}
+.aside-company .app-version i { font-size: 9px; }
+@media (width > 980px) {
+    body.sidebar-collapsed .aside-company-card { padding-inline: 4px; }
+    body.sidebar-collapsed .aside-company-heading, body.sidebar-collapsed .aside-company-subscription {
+        justify-content: center;
+    }
+    body.sidebar-collapsed .aside-company-plan { display: none; }
+    body.sidebar-collapsed .aside-company-identity, body.sidebar-collapsed .aside-company-status span {
+        position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+    }
+    body.sidebar-collapsed .aside-company .app-version { font-size: 9px; }
+    body.sidebar-collapsed .aside-company .app-version i { display: none; }
+}
 @media(max-width:760px){#knowledge .knowledge-import-meta{grid-template-columns:1fr}.nivo-grid{gap:14px!important}.panel:hover,.solution-card:hover,.plan-card:hover,.integration-card:hover,.record-card:hover,.channel-card:hover,.channel-tile:hover,.premium-kpis>article:hover{transform:none}}
 
 /* ZYNKO V2.19 — premium consistency */

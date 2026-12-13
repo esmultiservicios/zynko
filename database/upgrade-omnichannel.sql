@@ -1166,3 +1166,35 @@ SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE
 PREPARE zynko_stmt FROM @zynko_ddl;
 EXECUTE zynko_stmt;
 DEALLOCATE PREPARE zynko_stmt;
+
+-- WhatsApp Coexistence import queue. Payloads are sealed before acknowledgement.
+CREATE TABLE IF NOT EXISTS meta_coexistence_inbox (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    channel_id BIGINT UNSIGNED NOT NULL,
+    account_id VARCHAR(30) NOT NULL,
+    phone_id VARCHAR(30) NOT NULL,
+    topic VARCHAR(32) NOT NULL,
+    event_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    payload_ciphertext MEDIUMTEXT NULL,
+    state ENUM('queued','done','blocked') NOT NULL DEFAULT 'queued',
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    event_offset INT UNSIGNED NOT NULL DEFAULT 0,
+    available_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_coexistence_event(tenant_id,channel_id,event_key),
+    KEY idx_coexistence_ready(state,available_at,id),
+    CONSTRAINT fk_coexistence_inbox_channel FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='messages' AND COLUMN_NAME='meta_coexistence_changed_at'),
+ 'ALTER TABLE messages ADD COLUMN meta_coexistence_changed_at BIGINT UNSIGNED NOT NULL DEFAULT 0','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+
+SET @zynko_ddl = IF(NOT EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='messages' AND COLUMN_NAME='meta_coexistence_revoked'),
+ 'ALTER TABLE messages ADD COLUMN meta_coexistence_revoked TINYINT(1) NOT NULL DEFAULT 0','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl;
+EXECUTE zynko_stmt;
+DEALLOCATE PREPARE zynko_stmt;
+-- End WhatsApp Coexistence import queue.

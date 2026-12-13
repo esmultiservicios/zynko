@@ -1,4 +1,12 @@
-# ZYNKO v2.31.180 · Centro de monitoreo Premium
+# ZYNKO v2.31.184 · Recuperación autorizada de WhatsApp Coexistence
+
+La recuperación del canal institucional admite una credencial ya autorizada para la misma app y los mismos activos de Meta. El operador la entrega por entrada estándar y ZYNKO la guarda cifrada. La recuperación no inicia el historial. cPanel comprueba el delta manual antes de publicar y conserva `allow_additive=false`. Sigue el [procedimiento ordenado de WEB01](docs/WHATSAPP-COEXISTENCIA-6844.md#v231184--procedimiento-operativo-en-web01).
+
+Los webhooks de sincronización se guardan cifrados y se procesan por lotes desde el monitor existente. El canal muestra el progreso informado por Meta y los lotes pendientes o con incidencias. La activación requiere aplicar el delta oficial, validar la autorización y comprobar la recepción y el procesamiento del webhook antes de solicitar el historial.
+
+La vinculación reconoce la cuenta de mensajería de Embedded Signup v4 y v5. La solicitud inicial de contactos e historial permanece deshabilitada hasta validar el procesamiento de ambos webhooks. El estado de la activación del número corporativo y los pasos de recuperación están en la [guía de Coexistence](docs/WHATSAPP-COEXISTENCIA-6844.md).
+
+El pie del menú lateral muestra la empresa actual, el plan contratado y el estado registrado de la suscripción en ES/EN. El período de gracia tiene un badge ámbar. La versión aparece centrada debajo de la tarjeta. El menú contraído conserva los indicadores de empresa y estado.
 
 WEB01 confirmó v2.31.179 publicada con siete servicios internos operativos y cero degradados. La aceptación visual fue rechazada. v2.31.180 ajusta el Centro Premium con un contenedor que crece con la página, indicadores uniformes, tarjetas de servicios y navegación diferenciada. Historial presenta las comprobaciones registradas con paginación y enlace al detalle del monitor.
 

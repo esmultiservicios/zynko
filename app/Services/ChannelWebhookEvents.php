@@ -35,30 +35,118 @@ final class ChannelWebhookEvents
             if($object!=='whatsapp_business_account')continue;
             foreach($e['changes']??[] as $c){if(!is_array($c))continue;$v=$c['value']??[];$field=(string)($c['field']??'');$phone=(string)($v['metadata']['phone_number_id']??'');if($field==='message_template_status_update'){if($account!==''&&!empty($v['message_template_id']))$out[]=['type'=>'whatsapp_template','asset'=>'','account'=>$account,'events'=>[['kind'=>'template_status','external'=>(string)$v['message_template_id'],'name'=>(string)($v['message_template_name']??''),'language'=>(string)($v['message_template_language']??''),'status'=>(string)($v['event']??'')]]];continue;}if($phone==='')continue;$events=[];
                 if($field==='messages'||$field==='smb_message_echoes'){
-                    $echo=$field==='smb_message_echoes';$names=[];foreach($v['contacts']??[] as $p){$names[(string)($p['wa_id']??'')]=(string)($p['profile']['name']??'');}
-                    foreach(($echo?($v['message_echoes']??$v['messages']??[]):($v['messages']??[])) as $m){if(!is_array($m))continue;$from=(string)($m[$echo?'to':'from']??'');$ev=self::whatsapp($m,$from,$names[$from]??'',$echo);$events[]=$ev?:['kind'=>'unsupported'];}
+                    $echo=$field==='smb_message_echoes';$names=[];foreach($v['contacts']??[] as $p){
+                        $key=self::peer((string)($p['wa_id']??''),(string)($p['user_id']??''));
+                        if($key!=='')$names[$key]=(string)($p['profile']['name']??$p['profile']['username']??$p['username']??'');
+                    }
+                    foreach(($echo?($v['message_echoes']??$v['messages']??[]):($v['messages']??[])) as $m){
+                        if(!is_array($m))continue;
+                        $peer=(string)($m[$echo?'to':'from']??'');
+                        $from=self::peer($peer,(string)($m[$echo?'to_user_id':'from_user_id']??''));
+                        $ev=self::whatsapp($m,$from,$names[$from]??(string)($m['username']??''),$echo);
+                        if($ev)$ev['bsuid']=self::peer('',(string)($m[$echo?'to_user_id':'from_user_id']??''));
+                        $events[]=$ev?:['kind'=>(int)($m['errors'][0]['code']??0)===131060?'coexistence_unsupported':'unsupported'];
+                    }
                     if(!$echo)foreach($v['statuses']??[] as $st){$state=(string)($st['status']??'');if(in_array($state,['sent','delivered','read','failed'],true))$events[]=['kind'=>'status','external'=>(string)($st['id']??''),'status'=>$state,'from'=>(string)($st['recipient_id']??''),'error_code'=>(int)($st['errors'][0]['code']??0)];}
                 }elseif($field==='history'){
-                    foreach($v['history']??[] as $h){foreach($h['threads']??[] as $thread){$contact=(string)($thread['id']??'');foreach($thread['messages']??[] as $m){$echo=isset($m['to'])&&!empty($m['to']);$ev=self::whatsapp($m,$contact,'',$echo);if($ev){$ev['historical']=true;$events[]=$ev;}}}}
+                    foreach($v['history']??[] as $h){
+                        foreach($h['errors']??[] as $error){
+                            if((int)($error['code']??0)===2593109)$events[]=['kind'=>'coexistence_history_declined'];
+                        }
+                        foreach($h['threads']??[] as $thread){
+                            $context=$thread['context']??[];
+                            $business=preg_replace('/\D/','',(string)($v['metadata']['display_phone_number']??''));
+                            foreach($thread['messages']??[] as $m){
+                                $sender=preg_replace('/\D/','',(string)($m['from']??''));
+                                $echo=$business!==''&&$sender===$business;
+                                $contact=self::peer((string)($thread['id']??$context['wa_id']??''),
+                                    (string)($context['user_id']??$m[$echo?'to_user_id':'from_user_id']??''));
+                                $ev=self::whatsapp($m,$contact,(string)($context['username']??''),$echo);
+                                if($ev){$ev['historical']=true;$ev['bsuid']=self::peer('',(string)($context['user_id']??$m[$echo?'to_user_id':'from_user_id']??''));$events[]=$ev;}
+                            }
+                        }
+                        $metadata=$h['metadata']??[];
+                        if(is_int($metadata['progress']??null)&&$metadata['progress']>=0&&$metadata['progress']<=100
+                            && in_array($metadata['phase']??null,[0,1,2],true)&&is_int($metadata['chunk_order']??null)){
+                            $events[]=['kind'=>'coexistence_progress','phase'=>$metadata['phase'],
+                                'chunk'=>$metadata['chunk_order'],'progress'=>$metadata['progress']];
+                        }
+                    }
                 }elseif($field==='smb_app_state_sync'){
                     // Only explicitly shared contacts; unknown event shapes are deliberately ignored.
-                    foreach($v['state_sync']??[] as $st){if(($st['type']??'')==='contact'&&($st['action']??'')!=='remove'){$p=$st['contact']??[];$id=(string)($p['phone_number']??$p['wa_id']??'');if(preg_match('/^\+?[0-9]{5,20}$/D',$id))$events[]=['kind'=>'contact','from'=>ltrim($id,'+'),'name'=>(string)($p['full_name']??$p['first_name']??'')];}}
+                    foreach($v['state_sync']??[] as $st){
+                        $action=$st['action']??'';
+                        if(($st['type']??'')!=='contact'||!in_array($action,['add','remove'],true))continue;
+                        $p=$st['contact']??[];
+                        $id=self::peer((string)($p['phone_number']??$p['wa_id']??''),(string)($p['user_id']??''));
+                        if($id!=='')$events[]=['kind'=>'contact','from'=>$id,'bsuid'=>self::peer('',(string)($p['user_id']??'')),
+                            'name'=>(string)($p['full_name']??$p['first_name']??$p['username']??''),
+                            'username'=>(string)($p['username']??''),'contact_action'=>$action,
+                            'timestamp'=>(int)($st['metadata']['timestamp']??0)];
+                    }
                 }
                 if(!$events&&!in_array($field,['messages','smb_message_echoes','history','smb_app_state_sync'],true))$events[]=['kind'=>'unsupported'];
-                $out[]=['type'=>'whatsapp','asset'=>$phone,'account'=>$account,'events'=>$events];
+                $out[]=['type'=>'whatsapp','asset'=>$phone,'account'=>$account,'topic'=>$field,'events'=>$events];
             }
         }
         return $out;
     }
+    /** Account-level events may arrive without metadata.phone_number_id. */
+    public static function coexistenceLifecycle(array $payload): array
+    {
+        if (($payload['object'] ?? '') !== 'whatsapp_business_account') return [];
+        $out = [];
+        foreach ($payload['entry'] ?? [] as $entry) {
+            $account = (string)($entry['id'] ?? '');
+            $time = (int)($entry['time'] ?? 0);
+            if ($time <= 0 || $time > time()+300 || !preg_match('/^[0-9]{5,30}$/D', $account)) continue;
+            foreach ($entry['changes'] ?? [] as $change) {
+                if (($change['field'] ?? '') !== 'account_update') continue;
+                $value = $change['value'] ?? [];
+                $event = (string)($value['event'] ?? '');
+                if (!in_array($event, ['PARTNER_REMOVED','ACCOUNT_OFFBOARDED','ACCOUNT_RECONNECTED'], true)) continue;
+                $info = $value['disconnection_info'] ?? [];
+                $reason = (string)($info['reason'] ?? '');
+                $initiator = (string)($info['initiated_by'] ?? '');
+                $waba=(string)($value['waba_info']['waba_id']??$account);
+                if(!preg_match('/^[0-9]{5,30}$/D',$waba))continue;
+                $out[] = ['account'=>$waba,'topic'=>'account_update','events'=>[[
+                    'event'=>$event,'time'=>$time,
+                    'reason'=>preg_match('/^[A-Z0-9_]{1,100}$/D',$reason)?$reason:'',
+                    'initiated_by'=>in_array($initiator,['SYSTEM','USER'],true)?$initiator:'',
+                ]]];
+            }
+        }
+        return $out;
+    }
+    private static function peer(string $phone, string $bsuid): string
+    {
+        if (preg_match('/^\+?[0-9]{5,20}$/D',$phone)) return ltrim($phone,'+');
+        return preg_match('/^[A-Za-z0-9._:-]{1,180}$/D',$bsuid) ? 'bsuid:'.$bsuid : '';
+    }
     public static function whatsapp(array $m,string $from,string $name,bool $echo=false): ?array
     {
         $type=(string)($m['type']??'text');$text='';$media=[];
+        if(in_array($type,['edit','revoke'],true)){
+            $target=(string)($m[$type]['original_message_id']??'');
+            $stamp=(int)($m['timestamp']??0);
+            if(!str_starts_with($target,'wamid.')||strlen($target)>190||$from===''||$stamp<=0||$stamp>time()+300)return null;
+            $content=$m['edit']['message']??[];
+            if($type==='edit'){
+                $value=$content[$content['type']??'']??[];
+                $text=$value['body']??$value['caption']??null;
+                if(!is_string($text))return null;
+            }
+            return ['kind'=>'coexistence_mutation','target'=>$target,'from'=>$from,'echo'=>$echo,
+                'change'=>$type,'text'=>$text,'timestamp'=>$stamp];
+        }
         if($type==='text')$text=(string)($m['text']['body']??'');
         elseif($type==='button')$text=(string)($m['button']['text']??$m['button']['payload']??'');
         elseif($type==='interactive'){$i=$m['interactive']??[];$text=(string)($i['button_reply']['title']??$i['list_reply']['title']??$i['button_reply']['id']??$i['list_reply']['id']??'[Respuesta interactiva]');}
         elseif(in_array($type,['image','audio','video','document','sticker'],true)){$p=$m[$type]??[];$text=(string)($p['caption']??'');$media[]=['provider_type'=>$type,'provider_id'=>(string)($p['id']??''),'name'=>(string)($p['filename']??$type),'mime'=>(string)($p['mime_type']??'')];if($text==='')$text='['.$type.']';}
         elseif($type==='location'){$l=$m['location']??[];$text='[Ubicación] '.($l['name']??'').' '.($l['latitude']??'').', '.($l['longitude']??'');}
         elseif($type==='contacts')$text='[Contacto compartido]';
+        elseif($type==='media_placeholder')$text='[Adjunto histórico no disponible]';
         elseif($type==='reaction')$text='[Reacción] '.($m['reaction']['emoji']??'');
         elseif($type==='unsupported'||$type==='system'||$type==='unknown')return null;
         else $text='['.$type.']';

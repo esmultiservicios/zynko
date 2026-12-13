@@ -1,5 +1,41 @@
 [
 {
+  "version": "2.31.184",
+  "date": "2026-12-13",
+  "title": "Recuperación autorizada de WhatsApp Coexistence",
+  "title_en": "Authorized WhatsApp Coexistence recovery",
+  "changes": ["Recuperación del canal institucional con credencial validada y comprobación del delta manual antes de publicar."],
+  "changes_en": ["Institutional channel recovery with a verified credential and manual schema verification before deployment."]
+},
+{
+  "version": "2.31.183",
+  "date": "2026-12-13",
+  "title": "Procesamiento de WhatsApp Coexistence",
+  "title_en": "WhatsApp Coexistence processing",
+  "changes": ["Cola de sincronización cifrada, gestión de eventos de Coexistence y control local del ritmo de envío."],
+  "changes_en": ["Encrypted synchronization queue, Coexistence event handling and local send pacing."]
+},
+{
+  "version": "2.31.182",
+  "date": "2026-12-13",
+  "title": "Preparación de WhatsApp Coexistence",
+  "title_en": "WhatsApp Coexistence preparation",
+  "changes": ["Compatibilidad del callback de Embedded Signup v4 y v5 y preparación del registro de solicitudes iniciales de sincronización."],
+  "changes_en": ["Embedded Signup v4 and v5 callback support and initial synchronization request tracking."]
+},
+{
+  "version": "2.31.181",
+  "date": "2026-12-13",
+  "title": "Tarjeta Premium de empresa y suscripción",
+  "title_en": "Premium company and subscription card",
+  "changes": [
+    "El pie del menú lateral muestra la empresa actual, el plan contratado y el estado registrado de suscripción."
+  ],
+  "changes_en": [
+    "The sidebar footer shows the current company, its plan and its recorded subscription status."
+  ]
+},
+{
   "version": "2.31.180",
   "date": "2026-12-13",
   "title": "Corrección visual del Centro Premium",

@@ -1,3 +1,33 @@
+## v2.31.184 · Recuperación autorizada de WhatsApp Coexistence
+
+- WEB01 reportó v2.31.180, cero canales para el Phone Number ID real, ningún marcador de intercambio en cinco sesiones PHP-FPM de la cuenta y ninguna coincidencia en los registros revisados. Meta confirmó la conexión, pero no hay credencial candidata identificada. Se conserva el número conectado y no se solicitaron importaciones.
+- El operador puede recuperar el canal ausente con un token previamente autorizado para la misma app y activos. El comando valida contra Graph y guarda la credencial cifrada sin iniciar sincronización. Para un cliente de Tech Provider, Meta documenta el intercambio de un nuevo código del asistente cuando no existe un token recuperable.
+- cPanel verifica el delta manual y sigue con `allow_additive=false`. En MySQL aislado el plan rechazó el esquema anterior, aceptó el delta aplicado dos veces y aceptó una publicación consecutiva. La prueba de seis procesos ejecutó 72 solicitudes de prueba sin Graph, con un pico de 18 en una ventana móvil de un segundo. Se comprobó la recuperación tras el fallo de una mutación y la conservación del canal de pruebas.
+- Se ejercitó el callback HTTP real de Laragon con una firma de QA. La firma incorrecta fue rechazada, el reenvío válido se procesó una vez y una cuenta ajena no pudo agregar lotes. El consumidor registró el avance numérico informado en el evento. El CLI del monitor reanudó un lote bloqueado sin ejecutar las otras tareas. En Edge se verificó la página autenticada de Canales a 1440, 820 y 390 px. Pasaron la recepción de Messenger en modo pasivo y la prueba de regresión de flujos NIVO. Se retiraron la base y la configuración aisladas. Windows mantuvo bloqueado un archivo temporal del perfil de Edge.
+- [Procedimiento de WEB01](WHATSAPP-COEXISTENCIA-6844.md#v231184--procedimiento-operativo-en-web01). Pendientes la ejecución del delta en MariaDB 10.11.20, la publicación real, la credencial, el monitor en WEB01 y la aceptación bidireccional con Meta. Laragon solo tiene MySQL y la descarga oficial de MariaDB no resolvió por DNS.
+
+## v2.31.183 · Cola de WhatsApp Coexistence
+
+- Los webhooks firmados se separan por canal y se guardan cifrados. El monitor existente procesa lotes con checkpoint y deduplicación. La tarjeta distingue el progreso de Meta de los lotes pendientes o bloqueados.
+- Se añadieron recepción por BSUID, asociación de identidades cuando Meta entrega teléfono e identificador juntos, hidratación de adjuntos históricos, cambios sobre el mensaje original y eventos de desconexión y revisión del canal. El gateway comparte un límite local de 20 envíos por segundo por número de Coexistence.
+- Se probó el esquema completo y la reejecución del delta en MySQL aislado con PHP 8.5.13. Se comprobaron deduplicación, avance por lotes, adjunto histórico, edición, revocación y desconexión seguida de estado de revisión. Las pruebas no ejercitaron Graph ni el frontend autenticado de WEB01.
+- La activación del 6844 requiere evidencia de una autorización recuperable, los campos de webhook habilitados, el monitor procesando la cola y la ventana de Meta vigente. Se mantiene el opt-in externo para no consumir solicitudes de un solo uso durante un diagnóstico. El comando para un canal ya verificado y las condiciones de uso constan en la [guía operativa](WHATSAPP-COEXISTENCIA-6844.md).
+
+## v2.31.182 · Preparación de WhatsApp Coexistence
+
+- Callback compatible con v4 y v5. Se acepta una sola cuenta de mensajería, se comprueban el activo y el token en Graph, y se conserva el canal de pruebas. Para el 6844 se admite reautorización solo sobre el canal verificado de la misma empresa, modalidad y activos de Meta.
+- El alta nueva puede registrar una sola solicitud por tipo de sincronización tras confirmar el canal. Se guardan los identificadores devueltos por Meta y los intentos inciertos quedan listos para conciliación. El disparador permanece deshabilitado hasta validar la ingestión de los datos. No hay cambio SQL.
+- Pruebas locales con PHP 8.5.13, Node y MySQL aislado. Pasaron el callback v4/v5, los rechazos por origen, evento y cuenta ambigua, el estado de solicitud incierta, la persistencia del identificador, el rechazo de otra empresa y la reejecución sin nuevas solicitudes. El smoke de Coexistence también pasó.
+- La activación real requiere confirmar si la autorización del 6844 es recuperable y si la ventana de 24 horas sigue vigente. No se ejecutaron llamadas Graph reales ni cambios en WEB01. La [guía operativa](WHATSAPP-COEXISTENCIA-6844.md) documenta la recuperación y el procesamiento pendiente.
+
+## v2.31.181 · Tarjeta Premium de empresa y suscripción
+
+- El pie del menú lateral presenta la empresa de la sesión y el plan de su suscripción registrada. La versión se muestra centrada debajo de la tarjeta. Se conservan el origen de esos datos y las reglas de acceso y facturación.
+- Los estados registrados se traducen a ES/EN. Activo y En prueba se muestran en verde, Período de gracia en ámbar, Suspendido en rojo y Cancelado y Sin plan en gris. El estado no disponible se distingue de una empresa sin plan. La lógica de `tenant_subscriptions` no define un umbral de próximo vencimiento ni usa un estado vencido para este recorrido, por lo que la tarjeta no los deduce de fechas.
+- PHP 8.5.13 central de Laragon validó la sintaxis de los archivos PHP modificados. No se requieren migraciones.
+- Edge validó el panel autenticado con una empresa y un usuario de QA en una base aislada. Se comprobó el menú abierto a 1440, 820 y 390 px, el menú contraído a 1440 px, nombres largos, tema claro en ES y tema oscuro en EN. Se probaron activo, gracia, suspendido, prueba, cancelado y ausencia de plan. Capturas locales `zynko-231181-tarjeta-es.png`, `zynko-231181-tarjeta-contraida.png` y `zynko-231181-tarjeta-movil-en.png`.
+- La página de Documentación utilizada para la prueba registró un aviso de PHP preexistente por `$waDocPublic` sin definir en `whatsapp_own_number_help.php:30`. Se conserva ese componente fuera del alcance de la tarjeta.
+
 ## v2.31.180 · Corrección visual de monitoreo
 
 ### Centro de documentación Premium

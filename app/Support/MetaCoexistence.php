@@ -9,6 +9,98 @@ final class MetaCoexistence
     public const INTENT = 'existing_business_app';
     public const FINISH_EVENT = 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING';
 
+    public static function requireSyncSchema(PDO $pdo): void
+    {
+        $pdo->query('SELECT event_offset FROM meta_coexistence_inbox WHERE 1=0');
+        $pdo->query('SELECT meta_coexistence_changed_at,meta_coexistence_revoked FROM messages WHERE 1=0');
+    }
+
+    /** Restore a missing institutional channel only after the caller verifies the authorized Meta assets. */
+    public static function recoverInstitutionalChannel(PDO $pdo,int $tenant,string $account,string $phone,string $appId,string $cipher,?int $expiry,callable $subscribe): int
+    {
+        if($tenant<=0||$tenant!==zynkoNamedPlatformTenantId($pdo)||$cipher==='')throw new RuntimeException('Invalid recovery scope.');
+        $assetLock=false;
+        $numberLock=false;
+        $pdo->beginTransaction();
+        try {
+            $q=$pdo->prepare("SELECT id FROM tenants WHERE id=? AND status NOT IN ('closed','suspended') FOR UPDATE");
+            $q->execute([$tenant]);
+            if(!$q->fetchColumn())throw new RuntimeException('Company is unavailable.');
+            $assetLock=(int)$pdo->query("SELECT GET_LOCK('zynko_channel_assets',10)")->fetchColumn()===1;
+            if(!$assetLock)throw new RuntimeException('Asset lock unavailable.');
+            $numberLock=(int)$pdo->query("SELECT GET_LOCK('zynko_verified_wa_numbers',5)")->fetchColumn()===1;
+            if(!$numberLock)throw new RuntimeException('Number lock unavailable.');
+            self::requireUnclaimedNumber($pdo);
+            $conflict=$pdo->prepare("SELECT 1 FROM channels WHERE type='whatsapp' AND
+                (external_phone_id=? OR (tenant_id<>? AND (external_account_id=?
+                 OR JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.business_id'))=?))) LIMIT 1");
+            $conflict->execute([$phone,$tenant,$account,$account]);
+            if($conflict->fetchColumn())throw new RuntimeException('The Meta asset is already assigned.');
+            $plan=zynkoPlanContext($pdo,$tenant,true);
+            zynkoPlanRequireConnection($pdo,$tenant,$plan,'whatsapp');
+            $subscribe();
+            $settings=json_encode([
+                'provider_mode'=>'meta_coexistence','meta_app_id'=>$appId,'business_id'=>$account,
+                'embedded_signup'=>true,'webhook_subscribed'=>true,'webhook_scope'=>'app',
+                'verified_phone'=>self::PHONE,'attention_mode'=>'human','campaign_default'=>false,
+                'coexistence_sync'=>(object)[],
+            ],JSON_THROW_ON_ERROR);
+            $q=$pdo->prepare("INSERT INTO channels(tenant_id,uuid,type,name,external_account_id,
+                external_phone_id,display_address,token_ciphertext,token_expires_at,settings_json,status)
+                VALUES(?,UUID(),'whatsapp','WhatsApp Business · 6844',?,?,?,?,?,?,'connected')");
+            $q->execute([$tenant,$account,$phone,'+'.self::PHONE,$cipher,$expiry===null?null:date('Y-m-d H:i:s',$expiry),$settings]);
+            $id=(int)$pdo->lastInsertId();
+            $pdo->prepare('INSERT INTO channel_verified_phones(phone,channel_id,tenant_id) VALUES(?,?,?)')
+                ->execute([self::PHONE,$id,$tenant]);
+            $pdo->commit();
+            return $id;
+        } finally {
+            if($pdo->inTransaction())$pdo->rollBack();
+            if($numberLock)$pdo->query("SELECT RELEASE_LOCK('zynko_verified_wa_numbers')");
+            if($assetLock)$pdo->query("SELECT RELEASE_LOCK('zynko_channel_assets')");
+        }
+    }
+
+    /** Start both one-shot requests only after the new channel can receive callbacks. */
+    public static function requestInitialSync(PDO $pdo, callable $graph, int $tenant, int $channel, string $phone, string $token, array $proof): array
+    {
+        if ($pdo->inTransaction()) {
+            throw new LogicException('Coexistence requires a committed channel before synchronization.');
+        }
+        self::requireSyncSchema($pdo);
+        $statuses = [];
+        foreach (['smb_app_state_sync', 'history'] as $type) {
+            $path = '$.coexistence_sync.'.$type;
+            $identity = [$channel, $tenant, $phone];
+            // Claim before the network call. A crash or ambiguous response must never cause a second POST.
+            $claim = $pdo->prepare("UPDATE channels SET settings_json=JSON_SET(settings_json, ?, JSON_OBJECT('state','requested','requested_at',UNIX_TIMESTAMP()))
+                WHERE id=? AND tenant_id=? AND external_phone_id=? AND type='whatsapp' AND status='connected'
+                AND JSON_UNQUOTE(JSON_EXTRACT(settings_json, '$.provider_mode'))='meta_coexistence'
+                AND JSON_TYPE(JSON_EXTRACT(settings_json, '$.coexistence_sync'))='OBJECT'
+                AND JSON_EXTRACT(settings_json, ?) IS NULL");
+            $claim->execute([$path, ...$identity, $path]);
+            if ($claim->rowCount() !== 1) {
+                $statuses[$type] = 'already_attempted';
+                continue;
+            }
+            $requestId = '';
+            try {
+                $result = $graph($phone.'/smb_app_data', $proof, $token, 'POST', [
+                    'messaging_product' => 'whatsapp',
+                    'sync_type' => $type,
+                ]);
+                $requestId = (string)($result['request_id'] ?? '');
+            } catch (RuntimeException) {
+                // Keep the attempt for reconciliation. Meta may have accepted it before the response was lost.
+            }
+            $state = preg_match('/^[A-Za-z0-9._:-]{1,180}$/D', $requestId) ? 'accepted' : 'unconfirmed';
+            $save = $pdo->prepare("UPDATE channels SET settings_json=JSON_SET(settings_json, ?, ?, ?, ?) WHERE id=? AND tenant_id=? AND external_phone_id=?");
+            $save->execute([$path.'.state', $state, $path.'.request_id', $state === 'accepted' ? $requestId : null, ...$identity]);
+            $statuses[$type] = $state;
+        }
+        return $statuses;
+    }
+
     public static function configId(array $env): string
     {
         $id = trim((string)($env['META_COEXISTENCE_CONFIG_ID'] ?? ''));
@@ -102,7 +194,16 @@ final class MetaCoexistence
     public static function ensureWebhook(callable $graph, string $appId, string $waba, string $token, array $proof): void
     {
         $edge = $waba.'/subscribed_apps';
-        $hasApp = static function () use ($graph, $edge, $appId, $token, $proof): bool {
+        if (self::webhookSubscribed($graph,$appId,$waba,$token,$proof)) return;
+        if (($graph($edge, $proof, $token, 'POST')['success'] ?? false) !== true
+            || !self::webhookSubscribed($graph,$appId,$waba,$token,$proof)) {
+            throw new RuntimeException('Meta no confirmó la suscripción de la app de ZYNKO al webhook de la WABA.');
+        }
+    }
+
+    public static function webhookSubscribed(callable $graph,string $appId,string $waba,string $token,array $proof): bool
+    {
+            $edge=$waba.'/subscribed_apps';
             $after = '';
             for ($page = 0; $page < 20; $page++) {
                 $result = $graph($edge, $proof + ($after !== '' ? ['after' => $after] : []), $token);
@@ -118,26 +219,22 @@ final class MetaCoexistence
                 $after = $next;
             }
             throw new RuntimeException('No se pudo comprobar la lista completa de apps suscritas a la WABA.');
-        };
-
-        if ($hasApp()) {
-            return;
-        }
-        if (($graph($edge, $proof, $token, 'POST')['success'] ?? false) !== true || !$hasApp()) {
-            throw new RuntimeException('Meta no confirmó la suscripción de la app de ZYNKO al webhook de la WABA.');
-        }
     }
 
     /** Run under the asset and verified-number locks, before creating a channel. */
-    public static function requireUnclaimedNumber(PDO $pdo): void
+    public static function requireUnclaimedNumber(PDO $pdo, int $existingChannel = 0): void
     {
         $q = $pdo->prepare('SELECT channel_id FROM channel_verified_phones WHERE phone=?');
         $q->execute([self::PHONE]);
-        if ($q->fetchColumn()) {
+        $registered = (int)$q->fetchColumn();
+        if ($registered !== $existingChannel) {
             throw new RuntimeException('El número ya pertenece a un canal de ZYNKO. No se reemplazó ninguna conexión.');
         }
-        $rows = $pdo->query("SELECT display_address,settings_json FROM channels WHERE type='whatsapp' AND status<>'disconnected'");
+        $rows = $pdo->query("SELECT id,display_address,settings_json FROM channels WHERE type='whatsapp' AND status<>'disconnected'");
         foreach ($rows as $row) {
+            if ((int)$row['id'] === $existingChannel) {
+                continue;
+            }
             $settings = ChannelSecurity::settings($row);
             if (ChannelIdentity::phone((string)($settings['verified_phone'] ?? '')) === self::PHONE
                 || ChannelIdentity::phone((string)($row['display_address'] ?? '')) === self::PHONE) {

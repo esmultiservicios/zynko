@@ -1,0 +1,179 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/ChannelIngress.php';
+
+/** Store only events already authenticated and assigned to a single channel. */
+final class MetaCoexistenceInbox
+{
+    public function __construct(private PDO $pdo, private string $root, private array $env) {}
+
+    public function enqueue(array $channel, array $batch): void
+    {
+        if (ChannelSecurity::mode($channel)!=='meta_coexistence'
+            || $batch['account']==='' || $batch['account']!==(string)$channel['external_account_id']
+            || (isset($batch['asset'])&&$batch['asset']!==(string)$channel['external_phone_id'])) {
+            throw new LogicException('Coexistence callback does not match the authorized channel.');
+        }
+        if (!$batch['events']) return;
+        $q = $this->pdo->prepare("INSERT INTO meta_coexistence_inbox
+            (tenant_id,channel_id,account_id,phone_id,topic,event_key,payload_ciphertext,available_at)
+            VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE id=id");
+        $this->pdo->beginTransaction();
+        try {
+            foreach (array_chunk($batch['events'],100) as $events) {
+                $payload = json_encode($events, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                $q->execute([
+                    $channel['tenant_id'], $channel['id'], $batch['account'], $channel['external_phone_id'], $batch['topic'],
+                    hash('sha256', $batch['topic']."\0".$payload), ChannelSecurity::encrypt($payload, $this->env),
+                ]);
+            }
+            $this->pdo->commit();
+        } catch (Throwable $error) {
+            $this->pdo->rollBack();
+            throw $error;
+        }
+    }
+
+    public function run(int $budget = 100): array
+    {
+        if ((int)$this->pdo->query("SELECT GET_LOCK('zynko_meta_coexistence_inbox',0)")->fetchColumn() !== 1) {
+            return [];
+        }
+        $totals = ['processed'=>0,'retried'=>0,'blocked'=>0];
+        try {
+            $ingress = new ChannelIngress($this->pdo, $this->root);
+            $jobs = $this->pdo->query("SELECT * FROM meta_coexistence_inbox WHERE state='queued'
+                AND available_at<=UTC_TIMESTAMP() ORDER BY (topic='account_update') DESC,available_at,id LIMIT 20")->fetchAll();
+            foreach ($jobs as $job) {
+                if ($budget <= 0) break;
+                try {
+                    $channel = $this->channel($job);
+                    if (!$channel) {
+                        $this->finish((int)$job['id'], 'blocked');
+                        $totals['blocked']++;
+                        continue;
+                    }
+                    $events = json_decode(ChannelSecurity::secret($job['payload_ciphertext'], $this->env), true, 512, JSON_THROW_ON_ERROR);
+                    $offset = (int)$job['event_offset'];
+                    $slice = array_slice($events, $offset, min($budget, 50));
+                    foreach ($slice as $event) {
+                        if ($job['topic'] === 'account_update') {
+                            $this->applyLifecycle($job, $event);
+                        } elseif ($event['kind'] === 'coexistence_progress') {
+                            $this->progress($job, $event);
+                        } elseif ($event['kind'] === 'coexistence_mutation') {
+                            $this->mutate($job, $event);
+                        } elseif (!empty($event['historical']) && !empty($event['media'][0]['provider_id'])
+                            && $this->completeHistoricalMedia($job, $event)) {
+                            // The original placeholder already owns this provider message ID.
+                        } else {
+                            $details = [];
+                            $ingress->handle($channel, [$event], $details);
+                            if (array_sum($details['rejected'] ?? []) > 0) {
+                                throw new RuntimeException('Coexistence event rejected by channel policy.');
+                            }
+                        }
+                        $this->pdo->prepare('UPDATE meta_coexistence_inbox SET event_offset=?,attempts=0 WHERE id=?')
+                            ->execute([++$offset,$job['id']]);
+                        $totals['processed']++;
+                        $budget--;
+                    }
+                    if ($offset >= count($events)) $this->finish((int)$job['id'], 'done');
+                } catch (Throwable $error) {
+                    if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+                    $this->pdo->prepare("UPDATE meta_coexistence_inbox
+                        SET state=IF(attempts>=7,'blocked','queued'),attempts=attempts+1,
+                            available_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 60 SECOND) WHERE id=?")
+                        ->execute([$job['id']]);
+                    $totals['retried']++;
+                    error_log('ZYNKO coexistence inbox: '.get_class($error));
+                }
+            }
+            return $totals;
+        } finally {
+            $this->pdo->query("SELECT RELEASE_LOCK('zynko_meta_coexistence_inbox')");
+        }
+    }
+
+    private function channel(array $job): array|false
+    {
+        $q = $this->pdo->prepare("SELECT ch.* FROM channels ch JOIN tenants t ON t.id=ch.tenant_id
+            WHERE ch.id=? AND ch.tenant_id=? AND ch.external_account_id=? AND ch.external_phone_id=?
+            AND ch.type='whatsapp' AND t.status NOT IN ('closed','suspended')
+            AND JSON_UNQUOTE(JSON_EXTRACT(ch.settings_json,'$.provider_mode'))='meta_coexistence'");
+        $q->execute([$job['channel_id'],$job['tenant_id'],$job['account_id'],$job['phone_id']]);
+        return $q->fetch(PDO::FETCH_ASSOC);
+    }
+
+    private function finish(int $id, string $state): void
+    {
+        $this->pdo->prepare("UPDATE meta_coexistence_inbox SET state=?,
+            payload_ciphertext=IF(?='done',NULL,payload_ciphertext) WHERE id=?")->execute([$state,$state,$id]);
+    }
+
+    private function applyLifecycle(array $job, array $event): void
+    {
+        // A reconnection notification does not validate the stored token.
+        $status = $event['event'] === 'ACCOUNT_RECONNECTED' ? 'warning' : 'disconnected';
+        $this->pdo->prepare("UPDATE channels SET status=?,settings_json=JSON_SET(settings_json,
+            '$.coexistence_lifecycle',JSON_OBJECT('event',?,'time',CAST(? AS UNSIGNED),'reason',?,'initiated_by',?))
+            WHERE id=? AND tenant_id=? AND external_account_id=? AND external_phone_id=?
+            AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.coexistence_lifecycle.time')) AS UNSIGNED),0)<?")
+            ->execute([$status,$event['event'],$event['time'],$event['reason'],$event['initiated_by'],
+                $job['channel_id'],$job['tenant_id'],$job['account_id'],$job['phone_id'],$event['time']]);
+    }
+
+    private function progress(array $job, array $event): void
+    {
+        $this->pdo->prepare("UPDATE channels SET settings_json=JSON_SET(settings_json,
+            '$.coexistence_history_progress',CAST(? AS UNSIGNED),
+            '$.coexistence_history_phase',CAST(? AS UNSIGNED),
+            '$.coexistence_history_chunk',CAST(? AS UNSIGNED))
+            WHERE id=? AND tenant_id=? AND external_account_id=? AND external_phone_id=?
+            AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.coexistence_history_progress')) AS UNSIGNED),0)<=?")
+            ->execute([$event['progress'],$event['phase'],$event['chunk'],$job['channel_id'],$job['tenant_id'],
+                $job['account_id'],$job['phone_id'],$event['progress']]);
+    }
+
+    private function mutate(array $job, array $event): void
+    {
+        $q=$this->pdo->prepare("SELECT DISTINCT m.id FROM messages m
+            JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id
+            JOIN contact_identities ci ON ci.contact_id=c.contact_id AND ci.tenant_id=c.tenant_id AND ci.channel_id=c.channel_id
+            WHERE c.channel_id=? AND m.tenant_id=? AND m.external_message_id=? AND m.direction=? AND ci.external_id=?");
+        $q->execute([$job['channel_id'],$job['tenant_id'],$event['target'],$event['echo']?'out':'in',$event['from']]);
+        $id=(int)$q->fetchColumn();
+        if(!$id)throw new RuntimeException('Original Coexistence message is not available.');
+        if($event['change']==='revoke'){
+            $q=$this->pdo->prepare("UPDATE messages SET body='[Mensaje revocado]',media_json=NULL,type='text',
+                meta_coexistence_changed_at=GREATEST(meta_coexistence_changed_at,?),meta_coexistence_revoked=1
+                WHERE id=? AND tenant_id=? AND meta_coexistence_revoked=0");
+            $q->execute([$event['timestamp'],$id,$job['tenant_id']]);
+            return;
+        }
+        $this->pdo->prepare("UPDATE messages SET body=?,meta_coexistence_changed_at=?
+            WHERE id=? AND tenant_id=? AND meta_coexistence_revoked=0 AND meta_coexistence_changed_at<?")
+            ->execute([$event['text'],$event['timestamp'],$id,$job['tenant_id'],$event['timestamp']]);
+    }
+
+    private function completeHistoricalMedia(array $job, array $event): bool
+    {
+        $q=$this->pdo->prepare("SELECT m.id,m.type,m.meta_coexistence_revoked FROM messages m
+            JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id
+            WHERE c.channel_id=? AND m.tenant_id=? AND m.external_message_id=? LIMIT 1");
+        $q->execute([$job['channel_id'],$job['tenant_id'],$event['external']]);
+        $original=$q->fetch(PDO::FETCH_ASSOC);
+        if(!$original)return false;
+        if($original['type']!=='media_placeholder'||$original['meta_coexistence_revoked'])return true;
+        $media=$event['media'];
+        foreach($media as $index=>&$file){
+            if(!empty($file['provider_id']))$file['url']='channel-media.php?message_id='.$original['id'].'&index='.$index;
+        }
+        unset($file);
+        $this->pdo->prepare("UPDATE messages SET type='media',media_json=?,body=IF(meta_coexistence_changed_at=0,?,body)
+            WHERE id=? AND tenant_id=? AND type='media_placeholder' AND meta_coexistence_revoked=0")
+            ->execute([json_encode($media, JSON_THROW_ON_ERROR),$event['text'],$original['id'],$job['tenant_id']]);
+        return true;
+    }
+}

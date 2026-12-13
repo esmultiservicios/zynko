@@ -1,3 +1,7 @@
+## v2.31.181 · Tarjeta de empresa y suscripción
+
+El pie del menú lateral usa el nombre de la empresa de la sesión y la suscripción registrada para esa empresa. El estado se presenta en ES/EN y se distingue del nombre del plan. El período de gracia se identifica en ámbar y una consulta fallida se distingue de la ausencia de suscripción. La versión se muestra por separado. La entrega es local y no requiere cambios de base de datos.
+
 ## v2.31.180 · Corrección visual de monitoreo
 
 **Centro de documentación.** El sitio público y el panel usan un índice compartido de guías. Los detalles de integración abren la ficha del producto por su enlace directo. Los procedimientos de infraestructura y las notas históricas completas requieren la cuenta propietaria institucional. Las guías operativas y los ejemplos API conservan sus fuentes compartidas.
