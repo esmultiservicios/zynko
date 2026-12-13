@@ -1,3 +1,19 @@
+## v2.31.178 · Monitoreo operativo
+
+**Validación administrativa aprobada en QA aislado.** Se cargó el esquema oficial en MySQL 8.0.30 temporal y se usaron PHP 8.5.13 y HTTPS con certificado verificado. Se prepararon una empresa institucional ficticia, un propietario con sesión y prueba de identidad de QA, un administrador de la misma empresa y un propietario de otra empresa. El cliente HTTPS cargó los formularios reales de Monitoreo y envió sus acciones administrativas con CSRF. Los otros dos perfiles quedaron sin formularios de sondas. No se ejecutó una prueba visual del navegador.
+
+API aceptó el guardado y prueba de dos claves sucesivas con health:read. NIVO aceptó el guardado, conservó el sitio al reabrir y permitió sustituir el token guardando de nuevo ese sitio. Tras revocar cada sonda, la prueba administrativa informó que dejó de estar configurada. El monitor persistió operativo con credencial válida y degradado tras revocar en ambos casos. Las claves API no aparecieron en el HTML al reabrir y el token NIVO no forma parte de la salida del formulario. El monitoreo de QA se ejecutó sin alertas ni recuperación automática.
+
+Se corrigió la inicialización de la versión en el punto de entrada para que la vista administrativa y la actualización del esquema compartan la versión 2.31.178. Se retiraron la base, sesiones, claves y archivos temporales. Candidato listo para publicación. Queda pendiente confirmar la configuración con credenciales reales en WEB01.
+
+
+WEB01 informó 20 controles correctos, sin advertencias ni errores. Monitoreo reportó 5 operativos, 2 degradados y 0 caídos. API y NIVO devolvieron HTTP 401 sin credenciales configuradas. Salud y Monitoreo abrieron directamente en producción.
+
+El propietario institucional puede gestionar las sondas desde Configuración de Monitoreo operativo. La API exige canal, vencimiento y únicamente health:read. NIVO resuelve el sitio autorizado de la empresa y rota un token dedicado al guardar. La configuración cifrada se vincula a la empresa por la clave criptográfica de propósito. La revocación bloquea el retorno a las variables antiguas. No hay DDL nuevo.
+
+QA aislado en Laragon con PHP 8.5.13, MySQL 8.0.30 temporal y un proxy HTTPS con certificado verificado. Los endpoints reales devolvieron 200 para API y NIVO con credenciales válidas. API devolvió 401 para clave inválida o revocada y 403 para permiso insuficiente. NIVO devolvió 401 ante token inválido, sustituido o revocado, y 403 ante instalación ajena. La API pudo autenticar una clave de su propia empresa, pero el monitor institucional descartó el 200 de esa otra empresa. Verificados el cifrado, la separación de almacenamiento y el bloqueo del fallback al desvincular. Cero mensajes y visitantes creados. Se retiró la base temporal. La comprobación con credenciales reales de WEB01 queda pendiente.
+
+
 # ZYNKO v2.31.165-r12 · Continuidad y matriz
 
 ## v2.31.177 · Destinos del Dashboard

@@ -18,3 +18,13 @@ $runtimeText=static fn(string $es,string $en):string=>htmlspecialchars(zynkoLang
     'En Configuración → Salud del sistema, revisa la versión real del proceso WebSocket y la última ejecución exitosa del monitor. Si WebSocket conecta pero el monitor no se actualiza, comprueba que cron use el PHP del proyecto y flock -n -o. Para correo usa Microsoft Graph o SMTP según tu configuración. IMAP es opcional.',
     'In Settings → System Health, check the WebSocket process’s actual PHP version and the monitor’s last successful run. If WebSocket connects but the monitor is stale, check that cron uses the project PHP and flock -n -o. Use Microsoft Graph or SMTP as configured. IMAP is optional.'
 )?></p>
+
+<b><?=$runtimeText('Sondas autenticadas en Monitoreo operativo','Authenticated probes in Operational monitoring')?></b>
+<p><?=$runtimeText(
+    'Como propietario institucional, abre Centro de incidencias → Monitoreo operativo y alertas → Configuración. Crea una clave dedicada en Integraciones con canal conectado, vencimiento y únicamente health:read. Guarda la clave y pulsa Probar API. Selecciona un sitio HTTPS autorizado de NIVO, guárdalo y pulsa Probar NIVO. Guardar el sitio sustituye el token privado. Revocar invalida el token NIVO o la clave dedicada de API y desactiva la configuración anterior del entorno. Un HTTP 401 indica autenticación rechazada, un 403 indica permisos o instalación no autorizados y un fallo de HTTPS o HTTP 5xx requiere revisar disponibilidad.',
+    'As the institutional owner, open Incident Center → Operational monitoring and alerts → Settings. Create a dedicated key in Integrations with a connected channel, an expiry date and only health:read. Save it and select Test API. Select an authorized HTTPS NIVO site, save it and select Test NIVO. Saving the site replaces the private token. Revoking invalidates the NIVO token or dedicated API key and disables legacy environment fallback. HTTP 401 means rejected authentication, 403 means insufficient permission or an unauthorized installation, and an HTTPS failure or HTTP 5xx requires an availability check.'
+)?></p>
+<p><?=$runtimeText(
+    'En WEB01, systemd supervisa WebSocket y ejecuta publicaciones. El Cron de Service Monitor conserva sus comprobaciones y alertas. Para diagnosticar las sondas desde consola, usa el PHP del proyecto con bin/service-monitor.php --functional-only. No instales una tarea adicional para reiniciar WebSocket.',
+    'On WEB01, systemd supervises WebSocket and executes deployments. Service Monitor Cron retains its scheduled checks and alerts. For CLI probe diagnostics, use the project PHP with bin/service-monitor.php --functional-only. Do not add a separate job to restart WebSocket.'
+)?></p>

@@ -13,6 +13,7 @@ require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 require_once __DIR__.'/../app/Support/ZynkoCredentialMigration.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);
+$releaseVersion='2.31.178';
 require_once $root.'/app/Support/Language.php';
 require_once $root.'/app/Support/SecuritySessions.php';
 require_once $root.'/app/Support/LegalDocuments.php';
@@ -478,8 +479,7 @@ function zynkoVerifyPublicTurnstile(PDO $pdo,string $token,string $ip=''): void 
   $expected=trim((string)($cfg['public_turnstile_hostname']??''));$actual=trim((string)($result['hostname']??''));if($expected!==''&&!hash_equals(strtolower($expected),strtolower($actual)))throw new RuntimeException('La validación de seguridad proviene de un dominio no autorizado.');
 }
 function userAvatarUrl(array $u): string { $v=trim((string)($u['avatar_path']??'')); return $v!==''?$v:''; }
-function ensureRuntimeSchema(): void { try{$pdo=appDb();ChannelSchema::ensure($pdo);zynkoEnsurePlanSchema($pdo);OpenAIProviderService::ensureSchema($pdo);$cols=$pdo->query("SHOW COLUMNS FROM users LIKE 'avatar_path'")->fetch();if(!$cols)$pdo->exec("ALTER TABLE users ADD avatar_path VARCHAR(500) NULL AFTER email");
-$releaseVersion='2.31.177';
+function ensureRuntimeSchema(): void { global $releaseVersion; try{$pdo=appDb();ChannelSchema::ensure($pdo);zynkoEnsurePlanSchema($pdo);OpenAIProviderService::ensureSchema($pdo);$cols=$pdo->query("SHOW COLUMNS FROM users LIKE 'avatar_path'")->fetch();if(!$cols)$pdo->exec("ALTER TABLE users ADD avatar_path VARCHAR(500) NULL AFTER email");
 // Compatibilidad de instalaciones existentes: Empresas requiere estos metadatos.
 try{if(!$pdo->query("SHOW COLUMNS FROM tenants LIKE 'business_id'")->fetch())$pdo->exec("ALTER TABLE tenants ADD business_id VARCHAR(80) NULL AFTER name");}catch(Throwable $e){}
 try{if(!$pdo->query("SHOW COLUMNS FROM tenants LIKE 'contact_phone'")->fetch())$pdo->exec("ALTER TABLE tenants ADD contact_phone VARCHAR(50) NULL AFTER business_id");}catch(Throwable $e){}
@@ -1147,7 +1147,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
     }
    }
   }
-  $sensitiveActions=['api_key_create','api_key_rotate','api_key_revoke','channel_save','company_user_temp_password','company_user_role','user_reset_password','api_key_policy_save','channel_disconnect','user_update','user_revoke_sessions','user_session_revoke','env_save','env_full_save','functional_probe_save','administrative_maintenance_enable'];
+  $sensitiveActions=['api_key_create','api_key_rotate','api_key_revoke','channel_save','company_user_temp_password','company_user_role','user_reset_password','api_key_policy_save','channel_disconnect','user_update','user_revoke_sessions','user_session_revoke','env_save','env_full_save','functional_probe_save','functional_probe_revoke','administrative_maintenance_enable'];
   if(in_array($action,$sensitiveActions,true)){
    if(!zynkoHasRecentSecurityProof()){
     header('X-ZYNKO-Identity-Required: 1');
@@ -1871,7 +1871,7 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    try{require_once $root.'/app/Services/NotificationService.php';$msg='Hola '.$sessionRow['name'].'. Se cerró una sesión de tu cuenta ZYNKO'.(!empty($sessionRow['ip_address'])?' asociada a la IP '.$sessionRow['ip_address']:'').'. Si no reconoces esta acción, contacta al administrador de tu empresa.';(new NotificationService($pdo,$root))->sendUserLifecycle(mainTenantId(),(string)$sessionRow['email'],'Una sesión de ZYNKO fue revocada',$msg,['tenant_id'=>$tid,'user_id'=>$uid,'session_id'=>$sid,'action'=>'revoke_session']);}catch(Throwable $mailError){}
    jsonOut(true,'Sesión cerrada correctamente. Consulte el historial de correo para confirmar la notificación.');
   }
-  if(in_array($action,['functional_probe_save','functional_probe_test','administrative_maintenance_enable'],true)){
+  if(in_array($action,['functional_probe_save','functional_probe_revoke','functional_probe_test','administrative_maintenance_enable'],true)){
    if(!isMainOwnerOnly()||zynkoIsImpersonating()||$tid!==mainTenantId(false))throw new RuntimeException('No autorizado.');
    assertAuthCsrf();
    if($action==='administrative_maintenance_enable'){
@@ -1884,7 +1884,28 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    $service=(string)($_POST['probe']??'');
    if(!in_array($service,['api','webchat'],true))throw new RuntimeException('Sondeo no válido.');
    $manager=new ZynkoEnvManager($root);
-   $monitor=new ZynkoServiceMonitor($pdo,$root,$manager->values(),$tid);
+   $probeEnv=$manager->values();
+   $credentials=new ZynkoMonitorProbeCredentials($pdo,$probeEnv,$tid);
+   $monitor=new ZynkoServiceMonitor($pdo,$root,$probeEnv,$tid);
+   if($action==='functional_probe_revoke'){
+    $pdo->beginTransaction();
+    try{
+     if($service==='api'){
+      $key=(string)$credentials->effective('api')['ZYNKO_MONITOR_API_KEY'];
+      if($key!==''){
+       $q=$pdo->prepare("UPDATE api_keys SET revoked_at=NOW() WHERE tenant_id=? AND key_hash=? AND revoked_at IS NULL AND JSON_VALID(scopes_json) AND JSON_LENGTH(scopes_json)=1 AND JSON_CONTAINS(scopes_json, JSON_QUOTE('health:read'))");
+       $q->execute([$tid,hash('sha256',$key)]);
+      }
+     }
+     $credentials->save($service,null);
+     $pdo->commit();
+    }catch(Throwable $error){
+     if($pdo->inTransaction())$pdo->rollBack();
+     throw $error;
+    }
+    zynkoPlatformAudit($pdo,'monitor.probe.revoke',$tid,null,['probe'=>$service]);
+    jsonOut(true,zynkoUiText('Credencial de monitoreo desvinculada.'));
+   }
    if($action==='functional_probe_test'){
     $result=$monitor->checkConfiguredProbe($service);
     zynkoPlatformAudit($pdo,'monitor.probe.test',$tid,null,['probe'=>$service,'stage'=>$result['stage'],'http'=>$result['http_status']??0]);
@@ -1899,13 +1920,17 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
     if(json_decode((string)$q->fetchColumn(),true)!==['health:read'])throw new RuntimeException('Selecciona una clave vigente de esta empresa con canal conectado y solo health:read.');
     $result=$monitor->checkIntegrationApi($secret);
     if($result['status']!=='up')throw new RuntimeException($result['detail']);
-    $manager->saveFunctionalProbe('api',$secret);
+    $credentials->save('api',['ZYNKO_MONITOR_API_KEY'=>$secret]);
    }else{
     $q=$pdo->prepare('SELECT i.installation_key,i.domain FROM webchat_installations i JOIN webchat_widgets w ON w.id=i.widget_id AND w.tenant_id=i.tenant_id WHERE i.id=? AND i.tenant_id=? AND i.enabled=1 AND w.enabled=1');
     $q->execute([(int)($_POST['installation_id']??0),$tid]);
     $site=$q->fetch(PDO::FETCH_ASSOC);
     if(!$site||!zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tid,false),'webchat'))throw new RuntimeException('Selecciona un sitio habilitado de esta empresa.');
-    $manager->saveFunctionalProbe('webchat',(string)$site['installation_key'],'https://'.strtolower(trim((string)$site['domain'])));
+    $credentials->save('webchat',[
+     'ZYNKO_MONITOR_WEBCHAT_TOKEN'=>bin2hex(random_bytes(32)),
+     'ZYNKO_MONITOR_WEBCHAT_KEY'=>(string)$site['installation_key'],
+     'ZYNKO_MONITOR_WEBCHAT_ORIGIN'=>'https://'.strtolower(trim((string)$site['domain'])),
+    ]);
    }
    zynkoPlatformAudit($pdo,'monitor.probe.save',$tid,null,['probe'=>$service]);
    jsonOut(true,'Configuración de la sonda guardada.');

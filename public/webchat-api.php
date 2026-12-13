@@ -422,16 +422,24 @@ if(($_GET['health']??null)==='1'){
     header('Cache-Control: no-store');
     if(($_SERVER['REQUEST_METHOD']??'')!=='GET'||!ZynkoTransport::isHttps($_SERVER,$env))out(false,'Sondeo no autorizado.',[],403);
     $bearer=$_SERVER['HTTP_AUTHORIZATION']??$_SERVER['REDIRECT_HTTP_AUTHORIZATION']??'';
-    $token=(string)($env['ZYNKO_MONITOR_WEBCHAT_TOKEN']??'');
+    require_once $root.'/app/Support/MonitorProbeCredentials.php';
+    try{
+        $pdo=db();
+        $platformTenant=zynkoPlatformTenantId($pdo);
+        $probeEnv=(new ZynkoMonitorProbeCredentials($pdo,$env,$platformTenant))->effective('webchat');
+    }catch(Throwable $error){
+        out(false,'Sondeo funcional no disponible.',[],503);
+    }
+    $token=(string)$probeEnv['ZYNKO_MONITOR_WEBCHAT_TOKEN'];
     if(!preg_match('/^[a-f0-9]{64}$/Di',$token)||!hash_equals('Bearer '.$token,$bearer))out(false,'Sondeo no autorizado.',[],401);
     $installationKey=(string)($_SERVER['HTTP_X_ZYNKO_INSTALLATION']??'');
-    if($origin===''||$originHost===''||!hash_equals((string)($env['ZYNKO_MONITOR_WEBCHAT_KEY']??''),$installationKey)
-        ||!hash_equals(rtrim((string)($env['ZYNKO_MONITOR_WEBCHAT_ORIGIN']??''),'/'),$origin))out(false,'Instalación no autorizada.',[],403);
+    if($origin===''||$originHost===''||!hash_equals((string)($probeEnv['ZYNKO_MONITOR_WEBCHAT_KEY']??''),$installationKey)
+        ||!hash_equals(rtrim((string)($probeEnv['ZYNKO_MONITOR_WEBCHAT_ORIGIN']??''),'/'),$origin))out(false,'Instalación no autorizada.',[],403);
     try{
         $pdo=db();
         [$installation,$widget]=nivoFindAuthorizedInstallation($pdo,$installationKey,$originHost);
         $tenant=(int)($widget['tenant_id']??0);
-        if(!$installation||!$widget||!zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tenant,false),'webchat'))out(false,'Instalación no disponible.',[],403);
+        if(!$installation||!$widget||$tenant!==$platformTenant||!zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tenant,false),'webchat'))out(false,'Instalación no disponible.',[],403);
         $pdo->query('SELECT token_generation,conversation_id FROM webchat_visitors WHERE 1=0');
         $pdo->query('SELECT conversation_id,direction FROM messages WHERE 1=0');
         out(true,'Lectura funcional disponible.',['probe'=>'webchat','tenant_id'=>$tenant]);

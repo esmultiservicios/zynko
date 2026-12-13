@@ -1,3 +1,7 @@
+# ZYNKO v2.31.178 · Sondas de monitoreo
+
+En Centro de incidencias → Monitoreo operativo y alertas → Configuración, el propietario institucional puede guardar, probar, sustituir y revocar las credenciales de las sondas API y NIVO. Se almacenan cifradas en la base existente. La configuración anterior del entorno se utiliza hasta que se guarda o revoca la sonda desde el panel.
+
 # ZYNKO v2.31.177 · Navegación del Dashboard
 
 Los enlaces a Salud del sistema, Monitoreo y Aprendizaje abren su sección. Los selectores de Configuración, NIVO IA y NIVO Web Chat sincronizan la sección con el historial del navegador y conservan las ediciones en memoria.

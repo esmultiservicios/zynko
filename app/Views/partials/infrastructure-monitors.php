@@ -328,6 +328,7 @@ $incidentAlerts=json_decode((string)($model['incident_alerts']??''),true)?:[];
         <?php require __DIR__.'/infrastructure-notifications.php';?>
     <?php elseif($ready&&$tab==='config'):?>
         <?php require __DIR__.'/infrastructure-catalogs.php';?>
+        <?php require __DIR__.'/platform-probes.php';?>
     <?php endif?>
 </section>
 <?php if(!$ready)return;?>

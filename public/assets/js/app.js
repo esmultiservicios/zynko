@@ -480,6 +480,11 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  bindAjax('#apiProbeForm',(j,form)=>form.reset());
  bindAjax('#webchatProbeForm');
  bindAjax('#testProbe-api,#testProbe-webchat');
+ bindAjax('#revokeProbe-api,#revokeProbe-webchat',(j,form)=>{
+   if(form.id!=='revokeProbe-webchat')return;
+   const site=document.getElementById('monitorSite');
+   if(site){site.value='';if(window.jQuery)jQuery(site).trigger('change.select2');}
+ });
  bindAjax('#domainMaintenanceForm',()=>location.reload());
  // user dropdown/logout with confirmation
  const accountTrigger=$('#userMenuBtn'),accountMenu=$('#userDropdown');

@@ -6,6 +6,8 @@ require_once __DIR__ . '/NotificationService.php';
 require_once dirname(__DIR__) . '/Support/ServerHealth.php';
 
 
+require_once dirname(__DIR__) . '/Support/MonitorProbeCredentials.php';
+
 final class ZynkoServiceMonitor
 {
     public function __construct(
@@ -288,9 +290,14 @@ final class ZynkoServiceMonitor
         if(!function_exists('curl_init'))return ['status'=>'degraded','stage'=>'configuration','detail'=>'Configuración: habilita cURL en PHP CLI.'];
 
         $api=$service==='api';
-        $token=$credential??trim((string)($this->env[$api?'ZYNKO_MONITOR_API_KEY':'ZYNKO_MONITOR_WEBCHAT_TOKEN']??''));
-        $installation=trim((string)($this->env['ZYNKO_MONITOR_WEBCHAT_KEY']??''));
-        $origin=rtrim(trim((string)($this->env['ZYNKO_MONITOR_WEBCHAT_ORIGIN']??'')),'/');
+        try {
+            $probeEnv=$path===null?(new ZynkoMonitorProbeCredentials($this->pdo,$this->env,$this->platformTenantId))->effective($service):[];
+        } catch (Throwable $error) {
+            return ['status'=>'down','stage'=>'functional','detail'=>'No se pudo consultar la configuración privada del sondeo.'];
+        }
+        $token=$credential??trim((string)($probeEnv[$api?'ZYNKO_MONITOR_API_KEY':'ZYNKO_MONITOR_WEBCHAT_TOKEN']??''));
+        $installation=trim((string)($probeEnv['ZYNKO_MONITOR_WEBCHAT_KEY']??''));
+        $origin=rtrim(trim((string)($probeEnv['ZYNKO_MONITOR_WEBCHAT_ORIGIN']??'')),'/');
         if(!preg_match('~^https://(?:[a-z0-9.-]+|\[[a-f0-9:]+\])(?::[0-9]{1,5})?$~Di',$origin))$origin='';
         $configured=$path!==null||($api?preg_match('/^zk_[a-f0-9]{10}\\.[a-f0-9]{48}$/D',$token)===1:
             (preg_match('/^[a-f0-9]{64}$/iD',$token)===1&&preg_match('/^[a-f0-9]{40}$/Di',$installation)===1&&$origin!==''));
@@ -315,7 +322,7 @@ final class ZynkoServiceMonitor
         $errno=curl_errno($ch);$code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);unset($ch);
         if($errno||$code===0)return ['status'=>'down','stage'=>'connectivity','detail'=>'Conectividad: no se completó HTTPS con certificado válido (cURL '.$errno.'). Revisa DNS, red y CA.'];
         if($code>=500||$code===404)return ['status'=>'down','stage'=>'functional','http_status'=>$code,'detail'=>'Disponibilidad funcional: HTTP '.$code.'. Revisa la ruta, PHP y las tablas requeridas.'];
-        if(!$configured)return ['status'=>'degraded','stage'=>'configuration','http_status'=>$code,'detail'=>'HTTPS disponible (HTTP '.$code.'). Configura '.($api?'ZYNKO_MONITOR_API_KEY con permiso health:read.':'ZYNKO_MONITOR_WEBCHAT_TOKEN, ZYNKO_MONITOR_WEBCHAT_KEY y ZYNKO_MONITOR_WEBCHAT_ORIGIN.')];
+        if(!$configured)return ['status'=>'degraded','stage'=>'configuration','http_status'=>$code,'detail'=>'HTTPS disponible (HTTP '.$code.'). Configura la credencial dedicada en Monitoreo operativo y alertas.'];
         $data=json_decode($body,true);
         if(in_array($code,[401,403],true)){
             $auth=$code===401||($data['error']['code']??'')==='NATIVE_INSTALLATION_DENIED';

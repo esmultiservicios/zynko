@@ -1,3 +1,7 @@
+## Infraestructura · v2.31.178
+
+Administración cifrada de sondas API y NIVO desde Monitoreo operativo. Se conservan systemd para WebSocket y las publicaciones, y el Cron existente para comprobaciones y alertas. Pendiente la aceptación funcional en WEB01.
+
 # WhatsApp multiempresa · Alcance y plan maestro
 
 ## Infraestructura · v2.31.177

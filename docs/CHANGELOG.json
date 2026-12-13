@@ -1,5 +1,17 @@
 [
 {
+  "version": "2.31.178",
+  "date": "2026-12-12",
+  "title": "Sondas autenticadas en Monitoreo operativo",
+  "title_en": "Authenticated probes in Operational monitoring",
+  "changes": [
+    "Configura, prueba y revoca sondas dedicadas de API y NIVO desde Monitoreo operativo."
+  ],
+  "changes_en": [
+    "Configure, test, and revoke dedicated API and NIVO probes in Operational monitoring."
+  ]
+},
+{
   "version": "2.31.176",
   "date": "2026-12-12",
   "title": "Publicación y progreso de mantenimiento",
