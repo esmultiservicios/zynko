@@ -1,5 +1,15 @@
 # ZYNKO · Git Deployment correcto en cPanel
 
+## 2.31.176 · Clasificación y progreso / Classification and progress
+
+En v2.31.176, el mismo SHA se verifica sin volver a publicar. Si todos los archivos modificados figuran en la lista de documentación privada y existe un manifiesto activo, el ejecutor verifica los archivos y la salud del sitio y registra el nuevo SHA. Esa ruta no abre mantenimiento ni reinicia WebSocket. La documentación privada queda actualizada en Staging.
+
+Los recursos estáticos con rutas compartidas, los cambios mixtos o inciertos, PHP, WebSocket, configuración y SQL usan la ruta completa. Los recursos pueden estar en caché o utilizarse desde pestañas abiertas. Se mantienen los respaldos y bloqueos, el drenaje de 130 segundos y `allow_additive=false`.
+
+Durante el mantenimiento, Apache sirve HTTP 503 con `Retry-After`. Un JSON estático con etapa, inicio y duración conocida permite mostrar el drenaje sin PHP ni MariaDB. Las etapas sin plazo usan progreso indeterminado. Si vence la estimación y continúa la misma etapa, se muestra «Finalizando actualización». La comprobación automática o manual retorna por GET cuando el sitio vuelve a responder.
+
+**English.** The executor verifies a repeated SHA without renewing the release. An allowlisted private-docs change can advance the verified SHA without copying files or opening maintenance. Shared static URLs, runtime, mixed and uncertain changes use the full deployment. The maintenance page preserves HTTP 503, displays real phases and estimates only the known drain. Availability checks return visitors with a fresh GET.
+
 ## WEB01 · Publicación confirmada de v2.31.175
 
 WEB01 publicó ZYNKO v2.31.175 (`561200c2e09167b30f38e16c46471b66fb521c98`) mediante **Update from Remote → Deploy HEAD Commit**. cPanel confirmó que **Last Deployed SHA** coincidía con HEAD.

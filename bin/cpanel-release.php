@@ -121,7 +121,7 @@ function releaseGate(string $live,bool $public=false): string
 {
     if (strpbrk($live, "\r\n\"%\\") !== false) throw new RuntimeException('DocumentRoot no apto para la regla de mantenimiento.');
     $prefix=$public?'':'public/';
-    return "# ZYNKO RELEASE MAINTENANCE\nRewriteEngine On\nRewriteCond %{ENV:REDIRECT_STATUS} =503\nRewriteRule ^$prefix\\.zynko-release-maintenance\\.html$ - [END]\nRewriteCond \"$live/storage/deployment.maintenance\" -f\nRewriteRule ^ - [R=503,END]\nRewriteRule ^(?:public/)?\\.zynko-release-maintenance\\.html$ - [F,END]\n# END ZYNKO RELEASE MAINTENANCE\n";
+    return "# ZYNKO RELEASE MAINTENANCE\nRewriteEngine On\nRewriteCond %{ENV:REDIRECT_STATUS} =503\nRewriteRule ^$prefix\\.zynko-release-maintenance\\.html$ - [END]\nRewriteCond %{REQUEST_METHOD} ^(?:GET|HEAD)$\nRewriteCond \"$live/storage/deployment.maintenance\" -f\nRewriteRule ^$prefix\\.zynko-release-status\\.json$ - [L]\nRewriteCond \"$live/storage/deployment.maintenance\" -f\nRewriteRule ^ - [R=503,END]\nRewriteRule ^(?:public/)?\\.zynko-release-maintenance\\.html$ - [F,END]\n# END ZYNKO RELEASE MAINTENANCE\n";
 }
 
 function releaseRemove(string $path): void
@@ -157,7 +157,7 @@ try {
     $maintenancePage = releaseTarget($live, 'public/.zynko-release-maintenance.html');
     $gate = releaseGate($live);
     $gates=['.htaccess'=>$gate,'public/.htaccess'=>releaseGate($live,true)];
-    $errorDocument="\nErrorDocument 503 /public/.zynko-release-maintenance.html\n";
+    $errorDocument="\nErrorDocument 503 /public/.zynko-release-maintenance.html\n<IfModule mod_headers.c>\n<Files .zynko-release-maintenance.html>\nHeader always set Retry-After \"15\"\nHeader always set Cache-Control \"no-store\"\n</Files>\n<Files .zynko-release-status.json>\nHeader always set Cache-Control \"no-store\"\n</Files>\n</IfModule>\n";
 
     if ($command === 'prepare') {
         if (is_file($statePath) || is_file($maintenance)) throw new RuntimeException('Usa un directorio de respaldo nuevo y un sitio sin ventana activa.');
@@ -295,6 +295,7 @@ try {
             }
             releaseRemove($maintenance);
             releaseRemove($maintenancePage);
+            releaseRemove(releaseTarget($live,'public/.zynko-release-status.json'));
             $state['phase']=$phase==='restored'?'recovered':'resumed';
         }
     }

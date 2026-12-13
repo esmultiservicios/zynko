@@ -1,5 +1,11 @@
 # WhatsApp multiempresa · Alcance y plan maestro
 
+## Infraestructura · v2.31.176
+
+WEB01 confirmó dos publicaciones consecutivas con **Update from Remote → Deploy HEAD Commit**. La segunda tardó 148 segundos y dejó v2.31.175 accesible con WebSocket operativo. SHA informado: `3fd6c80ab1ca6b935288bbfb03d405a690c3821d`.
+
+Clasificación conservadora de cambios y mantenimiento bilingüe con etapas reales. Pendientes la aceptación funcional final y la verificación de v2.31.176 en WEB01.
+
 ## Infraestructura · 2.31.175
 
 WEB01 publicó ZYNKO v2.31.175 (`561200c2e09167b30f38e16c46471b66fb521c98`) mediante **Update from Remote → Deploy HEAD Commit**. cPanel confirmó que **Last Deployed SHA** coincidía con HEAD.

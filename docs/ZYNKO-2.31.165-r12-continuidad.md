@@ -1,5 +1,22 @@
 # ZYNKO v2.31.165-r12 · Continuidad y matriz
 
+## v2.31.176 · Optimización de publicaciones
+
+**Prueba independiente de estáticos aprobada en Laragon.** El diff histórico `f0986b9^` → `f0986b9` cambia únicamente `public/assets/js/app.js` y se clasificó como `static-full`. La prueba usó el publicador de v2.31.176 en directorios aislados con los archivos requeridos añadidos al fixture histórico. Apache sirvió HTTP 503 durante la ventana. La alteración deliberada del JavaScript hizo fallar la comprobación del hash y la reversión recuperó el original. La publicación posterior conservó el PHP y el archivo persistente del fixture. Tras reabrir, Apache devolvió 200 con los bytes nuevos al presentar el ETag anterior, y 304 al presentar el nuevo. Candidato listo para publicación. Queda pendiente comprobar la publicación de v2.31.176 en WEB01.
+
+
+WEB01 confirmó dos publicaciones consecutivas con **Update from Remote → Deploy HEAD Commit**. La segunda tardó 148 segundos y dejó v2.31.175 accesible con WebSocket operativo. SHA informado: `3fd6c80ab1ca6b935288bbfb03d405a690c3821d`.
+
+En v2.31.176, el mismo SHA se verifica sin volver a publicar. Si todos los archivos modificados figuran en la lista de documentación privada y existe un manifiesto activo, el ejecutor verifica los archivos y la salud del sitio y registra el nuevo SHA. Esa ruta no abre mantenimiento ni reinicia WebSocket. La documentación privada queda actualizada en Staging.
+
+Los recursos estáticos con rutas compartidas, los cambios mixtos o inciertos, PHP, WebSocket, configuración y SQL usan la ruta completa. Los recursos pueden estar en caché o utilizarse desde pestañas abiertas. Se mantienen los respaldos y bloqueos, el drenaje de 130 segundos y `allow_additive=false`.
+
+Durante el mantenimiento, Apache sirve HTTP 503 con `Retry-After`. Un JSON estático con etapa, inicio y duración conocida permite mostrar el drenaje sin PHP ni MariaDB. Las etapas sin plazo usan progreso indeterminado. Si vence la estimación y continúa la misma etapa, se muestra «Finalizando actualización». La comprobación automática o manual retorna por GET cuando el sitio vuelve a responder.
+
+**English.** The executor verifies a repeated SHA without renewing the release. An allowlisted private-docs change can advance the verified SHA without copying files or opening maintenance. Shared static URLs, runtime, mixed and uncertain changes use the full deployment. The maintenance page preserves HTTP 503, displays real phases and estimates only the known drain. Availability checks return visitors with a fresh GET.
+
+QA local con PHP 8.5.13 y Node. Pasaron la clasificación con el diff real de los SHA históricos, el intercambio del ejecutor, el contador, el vencimiento y ES/EN en DOM simulado. Edge con perfil temporal confirmó el ancho y el selector ES/EN a 390, 820 y 1440 px. El ensayo del orquestador con candidatos históricos y servicios simulados verificó aplicaciones consecutivas, repetición del SHA, bloqueos y recuperación. Queda por verificar la respuesta HTTP 503, Retry-After y la navegación GET a través del Apache real de WEB01.
+
 ## 12 de diciembre de 2026 · Publicación real de v2.31.175
 
 WEB01 publicó ZYNKO v2.31.175 (`561200c2e09167b30f38e16c46471b66fb521c98`) mediante **Update from Remote → Deploy HEAD Commit**. cPanel confirmó que **Last Deployed SHA** coincidía con HEAD.

@@ -98,7 +98,10 @@ class ZynkoCpanelDeployment
             if($approved!==null&&!hash_equals($approved,$sha))throw new DomainException('El HEAD de Staging cambió desde la solicitud.');
             $diagnose=($this->policy['diagnose_only']??false);
             if(!is_bool($diagnose))throw new DomainException('diagnose_only debe ser booleano.');
-            if(!$diagnose&&($active['sha']??null)===$sha){
+            $profile=$this->changeProfile($origin,$sha);
+            $same=($active['sha']??null)===$sha;
+            if(!$diagnose&&$active!==null&&($same||($profile==='private-docs'&&$to===$from))){
+                if(ZynkoMaintenanceMode::active($this->live))throw new DomainException('El sitio está en mantenimiento.');
                 $this->assertActive($active);
                 $manifest=json_decode(releaseRead($this->jobPath($active).'/release.json'),true,512,JSON_THROW_ON_ERROR);
                 foreach($manifest['entries'] as $path=>$entry){
@@ -106,13 +109,19 @@ class ZynkoCpanelDeployment
                     if(!is_file($target)||hash_file('sha256',$target)!==$entry['new'])throw new DomainException('El archivo activo difiere del plan verificado: '.$path);
                 }
                 $this->ready($to,$active['entry'],$active['ws']);
-                echo "OK $to $sha ya está publicado y verificado.\n";
+                if(!$same){
+                    if($this->candidateCommit()!==$sha)throw new DomainException('El candidato cambió durante la verificación.');
+                    $this->log($this->jobPath($active),'private_docs_verified',['commit'=>$sha,'previous'=>$origin,'profile'=>$profile]);
+                    $active['sha']=$sha;
+                    $this->saveState('active',$active);
+                }
+                echo "OK $to $sha verificado sin publicar archivos.\n";
                 return;
             }
             $job=$this->private.'/'.gmdate('Ymd-His').'-'.substr($sha,0,12).'-'.bin2hex(random_bytes(3));
             if(!mkdir($job,0700))throw new RuntimeException('Directorio de ventana');
             $this->currentJob=$job;
-            $this->log($job,'identified',['from'=>$from,'to'=>$to,'commit'=>$sha,'previous'=>$origin]);
+            $this->log($job,'identified',['from'=>$from,'to'=>$to,'commit'=>$sha,'previous'=>$origin,'profile'=>$profile]);
             $this->contract->verify($this->policy['drain_seconds']);
             $locks=ZynkoCpanelWriterContract::locks();
             if(ZynkoMaintenanceMode::active($this->live))throw new DomainException('La instalación ya está en mantenimiento.');
@@ -149,6 +158,7 @@ class ZynkoCpanelDeployment
             $this->saveState('pending',$pending);
             $windowStarted=true;
             $this->publish('freeze',$job,$sha);
+            $this->maintenanceProgress('stopping');
             foreach(ZynkoCpanelWriterContract::httpEntries() as $path){
                 [$status,$body]=$this->http($path);
                 if($status!==503||!str_contains($body,'Estamos mejorando tu experiencia'))throw new RuntimeException('mantenimiento HTTP en '.$path);
@@ -160,14 +170,18 @@ class ZynkoCpanelDeployment
             }
             [$socketCode]=$this->ws('status');
             if($socketCode!==3)throw new RuntimeException('No se confirmó WebSocket detenido antes de publicar.');
+            $this->maintenanceProgress('draining', $this->policy['drain_seconds']);
             $this->waitForWriters($this->policy['drain_seconds']);
             if(hash_file('sha256',$this->config)!==$this->configHash)throw new RuntimeException('La configuración privada cambió durante la ventana.');
+            $this->maintenanceProgress('backup');
             $this->backup($job);
             $this->log($job,'backup_verified');
             ZynkoDeploymentMigrations::apply($db,$steps);
             $this->log($job,'schema_verified',['applied'=>array_column($steps,'id')]);
             if($this->candidateCommit()!==$sha)throw new RuntimeException('Staging cambió durante la ventana.');
+            $this->maintenanceProgress('publishing');
             $this->publish('publish',$job,$sha);
+            $this->maintenanceProgress('verifying');
             $this->publish('verify',$job,$sha);
             $this->required([PHP_BINARY,$this->live.'/bin/security-preflight.php'],'preflight de la publicación');
             if($restart){
@@ -195,6 +209,25 @@ class ZynkoCpanelDeployment
             foreach($writers as $writer)fclose($writer);
             fclose($lock);
         }
+    }
+
+    private function changeProfile(string $origin,string $sha): string
+    {
+        $paths=explode("\0",rtrim(releaseGit($this->source,'diff','--name-only','--no-renames','-z',$origin,$sha),"\0"));
+        $private=['README.md','docs/CPANEL_GIT_DEPLOYMENT.md','docs/WEB01-ZYNKO-2.31.171.md',
+            'docs/ZYNKO-2.31.165-r12-continuidad.md','docs/WHATSAPP-COMPARTIDO-MULTIEMPRESA.md'];
+        if($paths!==['']&&!array_diff($paths,$private))return 'private-docs';
+        foreach($paths as $path){
+            if(!preg_match('~^public/.+\.(css|js|png|jpe?g|webp|gif|svg|ico|woff2?)$~Di',$path))return 'full';
+        }
+        // Shared URLs can be cached and used by PHP and already open tabs.
+        return 'static-full';
+    }
+
+    private function maintenanceProgress(string $stage,int $seconds=0): void
+    {
+        releaseWrite(releaseTarget($this->live,'public/.zynko-release-status.json'),
+            json_encode(['stage'=>$stage,'started'=>time(),'seconds'=>$seconds],JSON_THROW_ON_ERROR),0644);
     }
 
     protected function identify(): array

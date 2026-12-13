@@ -1,4 +1,16 @@
 [
+{
+  "version": "2.31.176",
+  "date": "2026-12-12",
+  "title": "Publicación y progreso de mantenimiento",
+  "title_en": "Deployment and maintenance progress",
+  "changes": [
+    "Verifica cambios de documentación privada sin interrumpir producción. Muestra la etapa real en mantenimiento."
+  ],
+  "changes_en": [
+    "Verify private documentation changes without downtime. The maintenance page displays the real deployment stage."
+  ]
+},
   {
     "version": "2.31.175",
     "date": "2026-12-12",

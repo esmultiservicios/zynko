@@ -1,4 +1,8 @@
-# ZYNKO v2.31.175 · Publicación supervisada
+# ZYNKO v2.31.176 · Publicación y mantenimiento
+
+Consulta la [política de publicación y mantenimiento](docs/CPANEL_GIT_DEPLOYMENT.md).
+
+WEB01 confirmó dos publicaciones consecutivas con **Update from Remote → Deploy HEAD Commit**. La segunda tardó 148 segundos y dejó v2.31.175 accesible con WebSocket operativo. SHA informado: `3fd6c80ab1ca6b935288bbfb03d405a690c3821d`.
 
 ## Publicación confirmada en WEB01
 

@@ -6,6 +6,7 @@
 <title>Mantenimiento · ZYNKO</title>
 <style>
 :root{font:16px/1.5 system-ui,sans-serif;color:#102f3b;background:#f7f9fa}*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:clamp(12px,4vw,40px)}.shell{width:min(100%,768px);padding:16px;border:1px solid #dae4e7;border-radius:18px;background:#eef4f5}.top,.brand,.note{display:flex;align-items:center;gap:10px}.top{justify-content:space-between;margin-bottom:12px}.mark{display:grid;place-items:center;width:40px;height:40px;border-radius:14px;background:#007e7a;color:#fff;font-weight:800}.brand b,.brand small,.note strong{display:block}.brand small,footer,p,.note small{color:#496572}.lang{display:flex;gap:5px}.lang button{padding:.3rem .55rem;border-radius:7px}button{cursor:pointer;border:0;background:#096e69;color:#fff;font:inherit;font-weight:650}button:hover{background:#075551}button:focus-visible{outline:3px solid #16487c;outline-offset:3px}.card{background:#fff;border-radius:16px;padding:clamp(14px,4vw,24px);text-align:center}.art{margin:auto;width:102px;height:102px}svg{display:block}.badge{display:inline-block;margin-top:10px;border-radius:1rem;padding:1px 9px;background:#ffe6d8;color:#873506;font-size:.81rem}h1{font-size:clamp(1.35rem,4vw,1.65rem);margin:.7rem 0}.intro{max-width:600px;margin:auto auto 14px}.note{padding:12px;border-radius:8px;background:#eef7f6;text-align:left}.note svg{flex:none;color:#007c77}.check{width:100%;margin-top:12px;padding:.85rem;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:8px}.thanks,footer{font-size:.85rem}footer{text-align:center;margin-top:12px}[hidden]{display:none!important}
+.progress-box{margin:0 0 12px;padding:12px;background:#f1f7f6;border-radius:12px;color:#006c67}.estimate{color:#496572;font-size:.86rem}.clock{display:block;font-size:1.4rem;font-weight:700;font-variant-numeric:tabular-nums}.track{width:100%;height:8px;accent-color:#00867f}.phase{margin:.3rem 0 0;font-size:.86rem;color:#006c67}.thanks{margin-bottom:0}
 </style>
 <body>
 <div class="shell">
@@ -15,9 +16,15 @@
     <span class="badge"><span data-es>Mantenimiento programado</span><span data-en hidden>Scheduled maintenance</span></span>
     <h1><span data-es>Estamos mejorando tu experiencia</span><span data-en hidden>We’re improving your experience</span></h1>
     <p class="intro"><span data-es>Estamos actualizando nuestra plataforma para ofrecerte mayor seguridad, rendimiento y nuevas funcionalidades.</span><span data-en hidden>We’re updating our platform to improve security and performance and bring you new features.</span></p>
+    <section class="progress-box">
+      <div class="estimate" hidden><span data-es>Tiempo restante estimado de la etapa</span><span data-en hidden>Estimated time left in this stage</span></div>
+      <output class="clock" hidden></output>
+      <progress class="track" aria-label="Progreso / Progress"></progress>
+      <p class="phase" role="status">Preparando la actualización</p>
+    </section>
     <div class="note"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3l7 3v5c0 4-3 8-7 10-4-2-7-6-7-10V6l7-3z"/><path d="m9 12 2 2 4-5"/></svg><div><strong><span data-es>Protección de la información</span><span data-en hidden>Information protection</span></strong><small><span data-es>La plataforma se encuentra temporalmente en mantenimiento.</span><span data-en hidden>The platform is temporarily undergoing maintenance.</span></small></div></div>
     <button class="check" type="button"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 4v6h-6M4 20v-6h6M6 9a7 7 0 0 1 12-3l2 4M4 14l2 4a7 7 0 0 0 12-3"/></svg><span data-es>Comprobar disponibilidad</span><span data-en hidden>Check availability</span></button>
-    <p class="thanks"><span data-es>Gracias por tu paciencia y comprensión.</span><span data-en hidden>Thank you for your patience and understanding.</span></p>
+    <p class="thanks"><span data-es>Regresarás automáticamente cuando el sistema esté disponible.</span><span data-en hidden>You’ll return automatically when the system is available.</span></p>
   </main>
   <footer>© 2026 ES MULTISERVICIOS · ZYNKO &amp; NIVO</footer>
 </div>
@@ -25,7 +32,56 @@
 function changeLanguage(lang){document.documentElement.lang=lang;document.title=lang==='en'?'Maintenance · ZYNKO':'Mantenimiento · ZYNKO';document.querySelectorAll('[data-es],[data-en]').forEach(el=>el.hidden=!el.hasAttribute('data-'+lang));document.querySelectorAll('[data-language]').forEach(el=>el.setAttribute('aria-pressed',String(el.dataset.language===lang)));}
 document.querySelectorAll('[data-language]').forEach(el=>el.addEventListener('click',()=>changeLanguage(el.dataset.language)));
 if(/^en\b/i.test(navigator.language))changeLanguage('en');
-document.querySelector('.check').addEventListener('click',()=>location.assign(/^\/(?:public\/)?(?:\.zynko-release-)?maintenance\.html$/.test(location.pathname)?'/':location.href));
+const stages={
+  es:{preparing:'Preparando la actualización',stopping:'Pausando servicios',draining:'Esperando el cierre de operaciones',backup:'Verificando el respaldo',publishing:'Publicando la actualización',verifying:'Verificando la disponibilidad',finalizing:'Finalizando actualización'},
+  en:{preparing:'Preparing the update',stopping:'Pausing services',draining:'Waiting for operations to finish',backup:'Verifying the backup',publishing:'Publishing the update',verifying:'Checking availability',finalizing:'Finalizing the update'}
+};
+const bar=document.querySelector('.track'), clock=document.querySelector('.clock');
+let state=null, deadline=0, checking=false;
+function render(){
+  const remaining=Math.ceil((deadline-performance.now())/1000);
+  const timed=state?.stage==='draining' && deadline>0;
+  const estimated=timed && remaining>0;
+  clock.hidden=document.querySelector('.estimate').hidden=!estimated;
+  if(estimated){
+    clock.textContent=[Math.floor(remaining/60),remaining%60].map(n=>String(n).padStart(2,'0')).join(':');
+    bar.max=state.seconds;
+    bar.value=Math.max(0,state.seconds-remaining);
+  }else bar.removeAttribute('value');
+  const messages=stages[document.documentElement.lang];
+  const label=timed&&!estimated?messages.finalizing:messages[state?.stage]||messages.preparing;
+  const phase=document.querySelector('.phase');
+  if(phase.textContent!==label)phase.textContent=label;
+}
+async function check(){
+  if(checking)return;
+  checking=true;
+  try{
+    const options={cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(5000)};
+    const response=await fetch('/public/.zynko-release-status.json',options).catch(()=>null);
+    if(response?.ok && response.headers.get('content-type')?.includes('application/json')){
+      const data=await response.json();
+      const serverTime=Date.parse(response.headers.get('date'));
+      state=data;
+      deadline=data.stage==='draining' && Number.isFinite(serverTime) && Number.isInteger(data.started) && Number.isInteger(data.seconds) && data.seconds>0 && data.seconds<=180
+        ? performance.now()+Math.min(data.seconds*1000,(data.started+data.seconds)*1000-serverTime)
+        : 0;
+      if(data.stage==='draining' && Number.isInteger(data.started) && Number.isInteger(data.seconds) && serverTime>=(data.started+data.seconds)*1000)deadline=1;
+      render();
+    }
+    const available=await fetch('/',{...options,signal:AbortSignal.timeout(5000)});
+    if(available.ok){
+      const target=/^\/(?:public\/)?(?:\.zynko-release-)?maintenance\.html$/.test(location.pathname)?'/':location.href;
+      // A fresh navigation always uses GET, including after an Apache error during POST.
+      location.replace(target);
+    }
+  }catch{}finally{checking=false;}
+}
+document.querySelector('.check').addEventListener('click',check);
+document.querySelectorAll('[data-language]').forEach(button=>button.addEventListener('click',render));
+setInterval(render,1000);
+setInterval(check,5000);
+check();
 </script>
 </body>
 </html>
