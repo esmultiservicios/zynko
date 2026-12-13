@@ -39,3 +39,14 @@ $runtimeText=static fn(string $es,string $en):string=>htmlspecialchars(zynkoLang
     'En Estado de servicios, combina los filtros de producto o categoría, servidor, ambiente y estado. Excel descarga una hoja XML de SpreadsheetML y PDF descarga un informe paginado. Ambos incluyen todas las coincidencias de tu ámbito, sin credenciales ni direcciones de los destinos. Edita cada monitor para asignar servidor y ambiente. La sonda API avisa cuando su clave vigente vence dentro de 14 días.',
     'Under Service status, combine product or category, server, environment, and status filters. Excel downloads a SpreadsheetML XML workbook and PDF downloads a paginated report. Both include all matches within your scope and omit credentials and target addresses. Edit each monitor to set its server and environment. The API probe warns when its valid key expires within 14 days.'
 )?></p>
+
+<p><?=$runtimeText(
+    'En el Centro de incidencias, Resumen presenta indicadores y disponibilidad por hora a partir de muestras reales. En Estado de servicios, abre Filtros para combinar criterios. Historial muestra comprobaciones registradas y permite abrir el detalle del monitor. Excel y PDF conservan los filtros activos.',
+    'In the Incident Center, Overview shows indicators and hourly availability from recorded samples. In Service status, open Filters to combine criteria. History lists recorded checks and links to each monitor. Excel and PDF preserve the active filters.'
+)?></p>
+
+<b><?=$runtimeText('Acciones y formularios Premium','Premium actions and forms')?></b>
+<p><?=$runtimeText(
+    'En Nuevo monitor, abre General para identificar el servicio, Comprobación para definir frecuencia y tiempos, Alertas para elegir destinatarios y Avanzado para programar mantenimiento. Usa Probar conexión para verificar el destino y Guardar monitor para registrar los cambios. Los formularios con Expandir conservan su contenido al restaurar. Las confirmaciones se cierran con sus acciones o con Escape cuando está permitido.',
+    'In New monitor, use General to identify the service, Check to set the interval and timeouts, Alerts to select recipients, and Advanced to schedule maintenance. Use Test connection to verify the target and Save monitor to store the changes. Forms with Expand retain their contents when restored. Close confirmations using their actions or Escape when available.'
+)?></p>

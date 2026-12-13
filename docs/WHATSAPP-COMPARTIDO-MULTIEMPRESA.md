@@ -1,3 +1,22 @@
+## v2.31.180 · Corrección visual de monitoreo
+
+**Centro de documentación.** El sitio público y el panel usan un índice compartido de guías. Los detalles de integración abren la ficha del producto por su enlace directo. Los procedimientos de infraestructura y las notas históricas completas requieren la cuenta propietaria institucional. Las guías operativas y los ejemplos API conservan sus fuentes compartidas.
+
+**Navegación de Integraciones.** Catálogo y Detalles abren la configuración de conexión con el mismo modal. El controlador de viewport mantiene aislada la capa inferior, y el guardado sincroniza los datos de la empresa sin recargar la página. Las tarjetas de exportación y el menú Acciones conservan su presentación aprobada.
+
+**Catálogo Premium de Integraciones.** La actividad 18 conserva el registro de conexiones, el control institucional de disponibilidad y las comprobaciones de permisos. El catálogo consulta el estado de la empresa activa y muestra los cinco productos. POS, CAMI Clínico y CAMI Laboratorio se mantienen planificados. NIVO Universal Data Engine se documenta como compatibilidad futura. El registro vigente distingue instalaciones y carece de un campo separado de ambiente. No hay migración.
+
+**Estándar Premium compartido.** La paleta semántica y el tratamiento de selección y foco se centralizan en la hoja de estilos de interfaz. SweetAlert usa una confirmación compacta con acciones semánticas. Los formularios normales conservan Expandir/Restaurar. El catálogo del monitor reutiliza Select2 con el control Agregar junto al selector. La aceptación integral requiere revisar también los diálogos secundarios y las variantes con datos de cada módulo.
+
+WEB01 confirmó v2.31.179 publicada con siete servicios internos operativos y cero degradados. La aceptación visual fue rechazada. v2.31.180 ajusta el Centro Premium con un contenedor que crece con la página, indicadores uniformes, tarjetas de servicios y navegación diferenciada. Historial presenta las comprobaciones registradas con paginación y enlace al detalle del monitor.
+
+Se conserva la procedencia de los datos de disponibilidad, el inventario y las sondas y sus credenciales. El cambio al esquema de instalación actualiza el valor inicial de versión. No hay migración estructural.
+
+**QA visual autenticado.** En Laragon aislado con PHP 8.5.13, Edge recorrió las siete pestañas a 390, 820 y 1440 px con 0, 2 y 27 registros de QA. Las 63 vistas conservaron su pestaña activa y presentaron 0 px de desbordamiento horizontal en el área principal. Con viewport de 900 px, el contenedor dejó como máximo 20 px hasta el borde inferior para estados vacíos y con pocos registros. Con 27 registros, su altura creció entre 1410 y 5503 px según la vista. Se comprobó que Historial lee y pagina las comprobaciones, y que la paginación de monitores y el filtro Servidor conservan el destino correcto. El buscador permanece visible con Filtros cerrado. Se verificó el selector preconfigurado de Salud funcional en Integraciones.
+
+Se corrigió la salida temprana de las pestañas de monitoreo que omitía el cierre, el pie y el cálculo de altura del contenedor. El cierre compartido se usa también en Incidencias. Las capturas de las siete pestañas con cero y 27 registros, los resúmenes a 390 y 820 px y `mediciones.json` están en la carpeta local de evidencias `zynko-231180`. Los datos de las capturas pertenecen exclusivamente al laboratorio temporal retirado. Queda pendiente la aceptación visual del operador en WEB01.
+
+
 - **Navegador real.** Edge con perfil temporal y sesión institucional de QA recorrió las siete pestañas autenticadas del Centro, las dos tarjetas de sondas e Integraciones a 390, 820 y 1440 px. Se verificó que el contenedor principal no desbordara horizontalmente, la paginación a la segunda página, la aplicación del filtro Servidor desde el formulario y el perfil avanzado de Integraciones con solo `health:read`. El ensayo anterior con cero, dos y cuarenta filas complementa la verificación de altura, centrado y crecimiento. Se retiraron el perfil, las sesiones y la base aislada.
 - **Resultado.** Validación local completada para el alcance anterior. La puesta en producción queda sujeta al SHA publicado, la configuración autorizada de los destinos y la comprobación de entrega con los proveedores. Sin incremento de versión ni cambios en WEB01.
 

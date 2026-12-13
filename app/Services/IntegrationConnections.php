@@ -56,7 +56,7 @@ final class IntegrationConnections
 
     public function connections(): array
     {
-        return $this->query("SELECT c.id,c.product_code,c.installation_ref,c.label,c.api_key_id,c.operations_json,c.status,c.test_result,c.verified_at,
+        return $this->query("SELECT c.id,c.product_code,c.installation_ref,c.label,c.api_key_id,c.operations_json,c.status,c.test_result,c.verified_at,c.updated_at,
             c.credentials_ciphertext IS NOT NULL AS has_credentials,
             k.id IS NOT NULL AND k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at>NOW()) AS key_valid
             FROM tenant_integration_connections c LEFT JOIN api_keys k ON k.id=c.api_key_id AND k.tenant_id=c.tenant_id
@@ -106,6 +106,18 @@ final class IntegrationConnections
         $companies=array_keys(array_filter((array)$entry['companies'],fn($value)=>(int)$value===$this->tenant));
         if(count($companies)!==1)throw new DomainException('The native company mapping is ambiguous.');
         return $entry+['company_ref'=>(string)$companies[0]];
+    }
+
+    public function hasAuthorizedNativeInstallation(): bool
+    {
+        $registry=json_decode((string)($this->env['ZYNKO_NATIVE_HELP_INSTALLATIONS']??''),true);
+        foreach(array_keys(is_array($registry)?$registry:[]) as $ref){
+            try {
+                $this->requireNativeInstallation((string)$ref);
+                return true;
+            } catch (DomainException) {}
+        }
+        return false;
     }
 
     public function nivoOperations(int $user): array

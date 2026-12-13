@@ -472,6 +472,23 @@ final class ZynkoInfrastructureMonitor
         return $row;
     }
 
+    public function historyPage(int $page,int $limit=20): array
+    {
+        $limit=max(1,min(50,$limit));
+        $from=' FROM infrastructure_monitor_results r JOIN infrastructure_monitors m
+                 ON m.tenant_id=r.tenant_id AND m.id=r.monitor_id WHERE r.tenant_id=?';
+        $count=$this->db->prepare('SELECT COUNT(*)'.$from);
+        $count->execute([$this->tenant]);
+        $total=(int)$count->fetchColumn();
+        $pages=max(1,(int)ceil($total/$limit));
+        $page=max(1,min($pages,$page));
+        $offset=($page-1)*$limit;
+        $rows=$this->db->prepare('SELECT r.monitor_id,r.state,r.reason,r.response_ms,r.checked_at,m.product,m.label,m.retired_at'
+            .$from.' ORDER BY r.checked_at DESC,r.id DESC LIMIT '.$limit.' OFFSET '.$offset);
+        $rows->execute([$this->tenant]);
+        return ['rows'=>$rows->fetchAll(PDO::FETCH_ASSOC),'total'=>$total,'page'=>$page,'pages'=>$pages];
+    }
+
     public function history(int $id):array
     {
         $this->get($id);

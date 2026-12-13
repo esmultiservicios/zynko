@@ -1,3 +1,15 @@
+# ZYNKO v2.31.180 · Centro de monitoreo Premium
+
+WEB01 confirmó v2.31.179 publicada con siete servicios internos operativos y cero degradados. La aceptación visual fue rechazada. v2.31.180 ajusta el Centro Premium con un contenedor que crece con la página, indicadores uniformes, tarjetas de servicios y navegación diferenciada. Historial presenta las comprobaciones registradas con paginación y enlace al detalle del monitor.
+
+Se conserva la procedencia de los datos de disponibilidad, el inventario y las sondas y sus credenciales. El cambio al esquema de instalación actualiza el valor inicial de versión. No hay migración estructural.
+
+Los componentes Premium usan iconos a la izquierda y colores según la acción. SweetAlert mantiene las confirmaciones compactas. Los modales de edición conservan Expandir/Restaurar. En Nuevo monitor, General identifica el servicio, Comprobación define las pruebas, Alertas administra los avisos y Avanzado reúne el mantenimiento programado. Usa **Probar conexión** antes de **Guardar monitor**. Las pestañas distinguen la selección con el fondo y el peso del texto, con un contorno independiente para el teclado.
+
+En **Canales → Integraciones → Catálogo**, busca un sistema y abre **Ver detalles** para consultar capacidades, requisitos y documentación. **Configurar** abre el formulario de la empresa en la misma pantalla. Desde Detalles conserva la pestaña y, al guardar, actualiza el registro mostrado. El catálogo muestra IZZY Empresarial como piloto, API externa como producto disponible sujeto al plan y los productos de POS y CAMI como planificados. El estado del catálogo puede cambiar por disponibilidad y configuración real.
+
+El Centro de documentación reúne las guías públicas y del panel. Busca por tema o endpoint y usa el índice para abrir un artículo. El panel abre la ficha de cada producto desde Detalles de integración. La cuenta propietaria institucional accede a las instrucciones de infraestructura y a las notas completas de versiones anteriores.
+
 # ZYNKO v2.31.179 · Monitoreo institucional
 
 WEB01 confirmó v2.31.178 con siete servicios operativos, cero degradados y cero caídos. API ZYNKO y NIVO Web Chat pasaron las sondas HTTPS de autorización y lectura. El operador resolvió el HTTP 403 autorizando la IPv6 real de WEB01.

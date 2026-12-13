@@ -21,6 +21,7 @@ unset($_SESSION['zynko_incident_notice']);
 $q=appDb()->prepare("SELECT u.id,u.name FROM tenant_users m JOIN users u ON u.id=m.user_id WHERE m.tenant_id=? AND u.status='active' ORDER BY u.name");
 $q->execute([$tid]);$users=$q->fetchAll();
 ?>
+<div class="infra-workspace" data-infra-view="<?=$incidentView?'incidents':'monitoring'?>">
 <?php if(!$monitorAdmin):?><section class="welcome">
   <div><h1><?=zynkoUiText('Centro de incidencias')?></h1><p><?=zynkoUiText('Seguimiento operativo de los productos y servicios de tu empresa.')?></p></div>
   <?php if($manager):?><a class="primary" href="<?=$h($incidentUrl(['new'=>1]))?>"><i class="fa-solid fa-plus" aria-hidden="true"></i> <?=zynkoUiText('Nueva incidencia')?></a><?php endif?>
@@ -28,7 +29,11 @@ $q->execute([$tid]);$users=$q->fetchAll();
 <?php if($notice!==''):?><div class="notice" role="status"><?=$h(zynkoUiText($notice))?></div><?php endif?>
 <?php if($monitorAdmin)require __DIR__.'/partials/infrastructure-monitors.php';?>
 <?php
-if(!$incidentView){require __DIR__.'/partials/bottom.php';return;}
+if(!$incidentView){
+    require __DIR__.'/partials/infrastructure-workspace-end.php';
+    require __DIR__.'/partials/bottom.php';
+    return;
+}
 $services=$center->services();
 $serviceSize=8;
 $servicePages=max(1,(int)ceil(count($services)/$serviceSize));
@@ -232,21 +237,5 @@ document.addEventListener('DOMContentLoaded',()=>{
     <?php endif?>
 });
 </script>
-<script>
-(() => {
-  const panels=[...document.querySelectorAll('#infrastructure-monitors,#incidentListing')];
-  const panel=panels.at(-1);
-  if(!panel)return;
-  const footer=document.querySelector('footer:not(.infra-monitor-list-foot)');
-  function fit(){
-    const top=panel.getBoundingClientRect().top+window.scrollY;
-    const available=window.innerHeight-top-(footer?.offsetHeight||0)-16;
-    panel.style.setProperty('--zynko-monitor-height',Math.max(0,Math.floor(available))+'px');
-  }
-  window.addEventListener('resize',fit,{passive:true});
-  window.addEventListener('load',fit,{once:true});
-  fit();
-})();
-</script>
-
+<?php require __DIR__.'/partials/infrastructure-workspace-end.php';?>
 <?php require __DIR__.'/partials/bottom.php';?>

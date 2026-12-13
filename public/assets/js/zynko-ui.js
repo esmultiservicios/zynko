@@ -2,6 +2,10 @@
   'use strict';
   const esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
   const uiText=(es,en)=>document.documentElement.lang==='en'?en:es;
+  const dismissFloatingUI=modal=>{
+    window.ZynkoActionMenu?.close();
+    document.dispatchEvent(new CustomEvent('zynko:modalopen',{detail:{modal}}));
+  };
   if(document.documentElement.lang==='es'&&window.jQuery?.fn.select2?.defaults){
     jQuery.fn.select2.defaults.set('language',{
       errorLoading:()=> 'No se pudieron cargar los resultados.',
@@ -14,6 +18,7 @@
     });
   }
   const icons={success:'✓',error:'×',info:'i',warning:'!',danger:'!',question:'?'};
+  const dialogIcons={success:'circle-check',error:'circle-xmark',info:'circle-info',warning:'triangle-exclamation',danger:'triangle-exclamation',question:'circle-question'};
   window.showNotify=(type='info',title='',message='')=>{
     type=['success','error','info','warning','danger'].includes(type)?type:'info';
     let host=document.querySelector('.zynko-notify-host');
@@ -26,8 +31,9 @@
   window.Swal=window.Swal||{};
   const dialogActionIcon=(label='',confirmed=true,kind='')=>{
     const t=String(label||'').toLowerCase();
-    if(!confirmed||/cancelar|cerrar ventana|volver|no,|cancel|^close$|^back$/.test(t))return 'fa-solid fa-xmark';
-    if(/eliminar|borrar|delete/.test(t))return 'fa-solid fa-trash-can';
+    if(!confirmed||/cancelar|^cerrar$|cerrar ventana|volver|no,|cancel|^close$|^back$/.test(t))return 'fa-solid fa-xmark';
+    if(/eliminar|borrar|retirar|delete|remove/.test(t))return 'fa-solid fa-trash-can';
+    if(/desconectar|disconnect/.test(t))return 'fa-solid fa-plug-circle-xmark';
     if(/revocar|desautorizar|cerrar sesi|salir|revoke|sign out/.test(t))return 'fa-solid fa-right-from-bracket';
     if(/enviar|correo|enlace|^send\b/.test(t))return 'fa-solid fa-paper-plane';
     if(/guardar|actualizar|^save\b|^update\b/.test(t))return 'fa-solid fa-floppy-disk';
@@ -50,10 +56,16 @@
     const parent=options.stack?activeDialog:null;
     if(activeDialog&&!parent)activeDialog.finish('dismiss');
     if(parent){parent.overlay.inert=true;parent.overlay.setAttribute('aria-hidden','true');}
-    const previous=document.activeElement, confirmText=options.confirmButtonText||uiText('Aceptar','OK'), cancelText=options.cancelButtonText||uiText('Cancelar','Cancel');
-    const overlay=document.createElement('div');overlay.className='zynko-dialog-overlay';overlay.style.zIndex=String(100000+(++dialogSequence));
-    const icon=options.icon&&icons[options.icon]?`<span class="zynko-dialog-icon ${esc(options.icon)}">${icons[options.icon]}</span>`:'';
-    const button=(kind,title,icon)=>`<button type="button" class="zynko-dialog-${kind}"><i class="${esc(icon)}"></i><span>${esc(title)}</span></button>`;
+    const previous=window.ZynkoActionMenu?.triggerFor(document.activeElement)||document.activeElement;
+    const confirmText=options.confirmButtonText||uiText('Aceptar','OK'), cancelText=options.cancelButtonText||uiText('Cancelar','Cancel');
+    const overlay=document.createElement('div');overlay.className='zynko-dialog-overlay';overlay.setAttribute('data-zynko-swal','');overlay.style.zIndex=String(100000+(++dialogSequence));
+    const icon=Object.hasOwn(dialogIcons,options.icon)?`<span class="zynko-dialog-icon ${esc(options.icon)}" aria-hidden="true"><i class="fa-solid fa-${dialogIcons[options.icon]}"></i></span>`:'';
+    const actionLabel=label=>String(label).replace(/^\s*<i\b[^>]*>\s*<\/i>\s*/i,'').trim();
+    const destructive=options.confirmTone
+      ? options.confirmTone==='danger'
+      : options.icon==='danger'||/\b(eliminar|borrar|retirar|revocar|desconectar|descartar|rechazar|delete|remove|revoke|disconnect|dismiss|reject)\b/i.test(actionLabel(confirmText));
+    const tones={confirm:destructive?'danger':options.closeOnly?'secondary':'primary',cancel:'secondary',deny:'danger'};
+    const button=(kind,title,icon)=>`<button type="button" class="zynko-dialog-${kind}" data-zynko-tone="${tones[kind]}"><i class="${esc(icon)}" aria-hidden="true"></i><span>${esc(actionLabel(title))}</span></button>`;
     overlay.innerHTML=`<div class="zynko-dialog" role="dialog" aria-modal="true" aria-labelledby="zynko-dialog-title">${icon}<h2 id="zynko-dialog-title">${esc(options.title||uiText('Confirmación','Confirmation'))}</h2>${options.text?`<p>${esc(options.text)}</p>`:''}<div class="zynko-dialog-content"></div><div class="zynko-dialog-validation" role="alert" hidden></div><div class="zynko-dialog-actions">${options.showCancelButton?button('cancel',cancelText,options.cancelButtonIcon||dialogActionIcon(cancelText,false)):''}${options.showDenyButton?button('deny',options.denyButtonText||'No','fa-solid fa-trash-can'):''}${options.showConfirmButton===false?'':button('confirm',confirmText,options.confirmButtonIcon||dialogActionIcon(confirmText,true,options.icon))}</div></div>`;
     const popup=overlay.firstElementChild, content=overlay.querySelector('.zynko-dialog-content'),validation=overlay.querySelector('.zynko-dialog-validation');
     if(options.closeOnly)popup.classList.add('zynko-close-only');
@@ -80,6 +92,7 @@
     }
     content.querySelectorAll('textarea').forEach(x=>x.setAttribute('data-no-rte','1'));
     if(!content.childNodes.length)content.hidden=true;
+    dismissFloatingUI(overlay);
     document.body.appendChild(overlay);document.body.classList.add('zynko-dialog-open');
     let settled=false,busy=false,timer=null;
     const finish=(kind,value)=>{if(settled)return;settled=true;clearTimeout(timer);document.removeEventListener('keydown',key,true);try{options.willClose?.(popup)}catch(_){}if(window.jQuery&&jQuery.fn.select2)jQuery(popup).find('select.select2-hidden-accessible').select2('destroy');if(activeDialog?.overlay===overlay){activeDialog=parent;if(parent){parent.overlay.inert=false;parent.overlay.removeAttribute('aria-hidden');}}overlay.classList.remove('open');overlay.remove();if(!document.querySelector('.zynko-dialog-overlay'))document.body.classList.remove('zynko-dialog-open');if(previous?.isConnected&&!previous.closest('[hidden]'))try{previous.focus({preventScroll:true})}catch(_){}resolve({isConfirmed:kind==='confirm',isDenied:kind==='deny',isDismissed:kind==='dismiss',value});};
@@ -217,13 +230,30 @@
   });
   focusOpenModal.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class'],attributeOldValue:true});
   const modalTriggers=new WeakMap();
+  const viewportModals=new Map();
   const resolveModal=target=>typeof target==='string'?document.querySelector(target):target;
   window.ZynkoModal={
     focus(target){focusModal(resolveModal(target),{force:true})},
-    open(target){
+    open(target,from=document.activeElement){
       const modal=resolveModal(target);
       if(!modal)return false;
-      if(!modal.classList.contains('open'))modalTriggers.set(modal,document.activeElement);
+      if(!modal.classList.contains('open')){
+        const trigger=window.ZynkoActionMenu?.triggerFor(from)||from;
+        modalTriggers.set(modal,trigger);
+        dismissFloatingUI(modal);
+        if(modal.hasAttribute('data-zynko-viewport')){
+          const background=document.querySelector('body > .app');
+          const owner=viewportModals.values().next().value;
+          for(const active of viewportModals.keys()){
+            active.inert=true;
+            active.setAttribute('aria-hidden','true');
+            active.setAttribute('data-zynko-underlay','');
+          }
+          viewportModals.set(modal,owner||{background,inert:background?.inert,x:scrollX,y:scrollY});
+          document.body.append(modal);
+          if(background)background.inert=true;
+        }
+      }
       modal.classList.add('open');
       modal.setAttribute('aria-hidden','false');
       document.body.classList.add('modal-open');
@@ -236,6 +266,22 @@
       modal.classList.remove('open');
       modal.setAttribute('aria-hidden','true');
       if(!document.querySelector('.modal-shell.open'))document.body.classList.remove('modal-open');
+      const viewport=viewportModals.get(modal);
+      viewportModals.delete(modal);
+      if(viewport){
+        modal.inert=false;
+        modal.removeAttribute('data-zynko-underlay');
+        const previous=[...viewportModals.keys()].at(-1);
+        if(previous){
+          previous.inert=false;
+          previous.setAttribute('aria-hidden','false');
+          previous.removeAttribute('data-zynko-underlay');
+        }
+        else{
+          if(viewport.background)viewport.background.inert=viewport.inert;
+          window.scrollTo({left:viewport.x,top:viewport.y,behavior:'instant'});
+        }
+      }
       const trigger=modalTriggers.get(modal);
       modalTriggers.delete(modal);
       if(trigger?.isConnected&&!trigger.closest('[inert],[aria-hidden=true],[hidden]')&&trigger.getClientRects().length){
@@ -248,14 +294,18 @@
   document.addEventListener('keydown',e=>{
     if(e.key!=='Escape'||e.defaultPrevented)return;
     const modal=topModal();
-    if(modal?.matches('.modal-shell')&&!modal.querySelector('.select2-container--open'))ZynkoModal.close(modal);
+    if(modal?.matches('.modal-shell')&&!modal.querySelector('.select2-container--open')){
+      e.preventDefault();
+      ZynkoModal.close(modal);
+    }
   });
   document.addEventListener('change',event=>{
     if(event.target.matches('[data-zynko-modal-page-size]'))event.target.form?.requestSubmit();
   });
   document.addEventListener('submit',async e=>{
     const form=e.target;if(!(form instanceof HTMLFormElement)||!form.matches('[data-confirm]'))return;e.preventDefault();
-    const r=await Swal.fire({title:form.dataset.confirmTitle||(document.documentElement.lang==='en'?'Confirm?':'¿Confirmar?'),text:form.dataset.confirm||'',icon:form.dataset.confirmIcon||'warning',showCancelButton:true,confirmButtonText:form.dataset.confirmOk||(document.documentElement.lang==='en'?'Yes, continue':'Sí, continuar'),confirmButtonIcon:form.dataset.confirmOkIcon||undefined,cancelButtonText:form.dataset.confirmCancel||(document.documentElement.lang==='en'?'Cancel':'Cancelar'),cancelButtonIcon:form.dataset.confirmCancelIcon||undefined,allowOutsideClick:false});
+    const title=form.dataset.confirmTitle||e.submitter?.textContent?.trim()||uiText('¿Confirmar operación?','Confirm action?');
+    const r=await Swal.fire({title,text:form.dataset.confirm||'',icon:form.dataset.confirmIcon||'warning',showCancelButton:true,confirmTone:form.dataset.confirmTone,confirmButtonText:form.dataset.confirmOk||uiText('Sí, continuar','Yes, continue'),confirmButtonIcon:form.dataset.confirmOkIcon||undefined,cancelButtonText:form.dataset.confirmCancel||uiText('Cancelar','Cancel'),cancelButtonIcon:form.dataset.confirmCancelIcon||undefined,allowOutsideClick:false});
     if(r.isConfirmed)form.submit();
   });
 })();
@@ -273,6 +323,7 @@
   document.addEventListener('mouseout',e=>{const el=e.target.closest?.('[data-zynko-tooltip]');if(el&&!el.contains(e.relatedTarget))hide()});
   document.addEventListener('focusin',e=>{const el=e.target.closest?.('[data-zynko-tooltip]');if(el)show(el)});
   document.addEventListener('focusout',e=>{if(e.target.closest?.('[data-zynko-tooltip]'))hide()});
+  document.addEventListener('zynko:modalopen',()=>{clearTimeout(hideTimer);tip.classList.remove('is-visible');current=null;});
   window.addEventListener('scroll',()=>{if(current)place(current)},{passive:true});window.addEventListener('resize',()=>{if(current)place(current)},{passive:true});
   new MutationObserver(records=>records.forEach(r=>r.addedNodes.forEach(n=>{if(n.nodeType===1)prepare(n)}))).observe(document.body,{childList:true,subtree:true});
 })();

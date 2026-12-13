@@ -1,5 +1,17 @@
 [
 {
+  "version": "2.31.180",
+  "date": "2026-12-13",
+  "title": "Corrección visual del Centro Premium",
+  "title_en": "Premium Monitoring Center layout",
+  "changes": [
+    "Contenedor adaptable, indicadores uniformes e historial de comprobaciones paginado."
+  ],
+  "changes_en": [
+    "Flexible layout, uniform indicators and paginated check history."
+  ]
+},
+{
   "version": "2.31.179",
   "date": "2026-12-12",
   "title": "Centro de monitoreo institucional",

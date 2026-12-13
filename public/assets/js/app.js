@@ -364,6 +364,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    previous.setAttribute('aria-expanded','false');
    if(restore)previous.focus({preventScroll:true});
  };
+ document.addEventListener('zynko:modalopen',()=>closeFlyout());
  const positionDesktopFlyout=()=>{
    if(!anchor||document.body.classList.contains('zynko-phone'))return;
    const rect=anchor.getBoundingClientRect(),side=$('#sidebar').getBoundingClientRect(),nav=anchor.closest('nav')?.getBoundingClientRect();
@@ -500,6 +501,10 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
      accountMenu.classList.remove('open');accountTrigger.setAttribute('aria-expanded','false');openedByHover=false;
      if(restore)accountTrigger.focus();
    };
+   document.addEventListener('zynko:modalopen',()=>{
+     closeAccount();
+     header?.querySelectorAll('.phone-header-menu[open],.header-language[open]').forEach(menu=>menu.open=false);
+   });
    const openAccount=(hover=false)=>{
      cancelClose();
      header?.querySelectorAll('.phone-header-menu[open],.header-language[open]').forEach(menu=>menu.open=false);
@@ -551,8 +556,8 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    form.append(csrf);document.body.append(form);form.submit();
  }});
  // modals
- const openModal=id=>window.ZynkoModal.open(document.getElementById(id)); const closeModal=m=>{const shell=m.closest('.modal-shell');shell?.classList.remove('open');if(!document.querySelector('.modal-shell.open'))document.body.classList.remove('modal-open')};
- $$('[data-open]').forEach(b=>b.addEventListener('click',()=>openModal(b.dataset.open)));$$('.modal-close').forEach(b=>b.addEventListener('click',()=>closeModal(b)));
+ const openModal=id=>window.ZynkoModal.open(document.getElementById(id)); const closeModal=m=>window.ZynkoModal.close(m.closest('.modal-shell'));
+ $$('[data-open]').forEach(b=>b.addEventListener('click',()=>openModal(b.dataset.open)));
  const channelNames={whatsapp:'WhatsApp Business',messenger:'Messenger',instagram:'Instagram Messaging',telegram:'Telegram',x:'X / Twitter'};
  const channelForm=$('#channelForm');
  const channelCSRF=()=>channelForm?.elements.namedItem('channel_csrf')?.value||'';

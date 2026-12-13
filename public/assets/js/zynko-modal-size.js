@@ -24,6 +24,7 @@
   }
 
   function prepare(modal) {
+    if (modal.matches('[data-zynko-swal],.swal2-container')) return;
     const current = states.get(modal);
     if (!opened(modal)) {
       if (current && modal.hasAttribute('data-zynko-full-modal') && !modal.matches('dialog[open],.open')) update(current, false);

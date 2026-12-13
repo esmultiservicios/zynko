@@ -1,3 +1,90 @@
+## v2.31.180 · Corrección visual de monitoreo
+
+### Centro de documentación Premium
+
+- El sitio público y el panel usan el mismo catálogo de temas y el mismo buscador. Los enlaces por hash seleccionan el artículo y mantienen la navegación del navegador. Los ejemplos existentes conservan sus IDs y el controlador de copiado de cada audiencia.
+- Integraciones enlaza a la ficha del producto desde la pestaña Documentación de Detalles. API externa muestra documentación REST. IZZY Empresarial conserva el estado piloto. IZZY POS, CAMI Clínico y CAMI Laboratorio figuran como planificados.
+- El servidor reserva las instrucciones de despliegue, infraestructura y diagnóstico operativo, además de las notas históricas completas, al propietario institucional sin suplantación. La vista pública mantiene los enlaces de las versiones anteriores y las notas funcionales recientes.
+- Se conservaron los componentes aprobados de Integraciones y exportación. La comprobación vigente de dos turnos de NIVO y recuperación de historial del widget en QA sigue documentada en esta matriz. No se repitió en esta actividad.
+- Edge y PHP 8.5.13 validaron el buscador por endpoint, el contenido del portapapeles y el historial a 390, 820 y 1440 px. Se comprobó el enlace desde API externa en Detalles, el hash público `guia-integraciones`, la navegación en inglés y la ausencia de la ayuda restringida para un propietario de otra empresa y para visitantes. Capturas locales en `zynko-231180-documentacion`.
+- Traducción técnica REST finalizada en la fuente compartida ES/EN. Se tradujeron las instrucciones, permisos, diagnóstico, condiciones y errores de envío, y los textos de los ejemplos. Edge con PHP 8.5.13 en QA aislado confirmó el texto de condiciones de envío y la ruta `v1/whatsapp/status` en español e inglés, tanto en el sitio público como en el panel autenticado. Sin bloqueos para este alcance.
+- Se comprobó la apertura de las preguntas frecuentes con Enter y Espacio a los tres anchos. Con el historial real de versiones en la copia de QA, `#docs-v-0` abrió la entrada correspondiente. Los enlaces históricos conservan `docs-v-*` en el panel y `public-release-*` en el sitio.
+
+### Modales de integración y navegación en la misma pantalla
+
+- **Configurar** ahora abre el formulario existente desde Catálogo y desde Detalles. Al abrirlo sobre Detalles, el controlador de viewport preserva la capa inferior, la desactiva y utiliza un solo backdrop visible. Al cerrar se recupera el foco en Configurar y permanece la pestaña activa.
+- El formulario organiza información de la conexión, operación autorizada y validación. Mantiene Select2, los permisos y las reglas del endpoint original. Con varias conexiones editables del producto, permite elegir una dentro del mismo modal.
+- El patrón HTML anterior del identificador usaba un guion literal dentro de la clase de caracteres. Se ajustó a una alternativa explícita para que Edge aplique la validación previa al envío con el mismo conjunto de caracteres que el servidor.
+- Guardar usa el endpoint existente y actualiza la parte afectada de la página con datos renderizados por el servidor. La URL, el filtro de Catálogo y el estado del modal inferior se conservan. Si la lectura de actualización falla después del guardado, se informa que la operación persistió y que la pantalla quedó desactualizada.
+- Detalles conserva las cuatro pestañas, con tonos suaves, foco visible, indicadores semánticos y estado vacío centrado. Las exportaciones, Detalle/Miniatura y el menú Acciones conservan sus componentes aprobados.
+
+| Validación | Resultado |
+| --- | --- |
+| Detalles y Configurar | En Edge con PHP 8.5.13, se abrió Detalles de los cinco productos a 390, 820 y 1440 px. Se comprobó Configurar desde Catálogo y desde Detalles, con contraste claro y oscuro, Cancelar, X, Expandir y Restaurar. |
+| Guardado y aislamiento | Edge rechazó un identificador inválido antes del envío. Se guardó una conexión ficticia, se actualizó Detalles sin navegación y se confirmó la persistencia desde Conexiones en una carga posterior. La segunda empresa de QA no recibió el registro y el servidor rechazó con HTTP 422 el intento de editar una conexión de la primera. |
+| Exportación existente | El directorio de usuarios de QA entregó XLSX y PDF como adjuntos válidos. El botón Vista previa abrió el visor existente y su solicitud devolvió un PDF servido en línea con HTTP 200. |
+
+Capturas comparativas locales en `zynko-231180-catalogo` (estado previo) y `zynko-231180-modales` (estado actual). Se usaron una base aislada y credenciales de prueba. No se creó un webhook ni se ejecutó un sondeo externo. No se requiere migración.
+
+### Catálogo de Integraciones y componentes compartidos
+
+- El catálogo busca por nombre, descripción y estado. **Ver detalles** está disponible en los cinco productos. Las tarjetas distinguen disponibilidad del catálogo y existencia de una conexión. Detalles muestra los resultados registrados y las instalaciones de la empresa activa cuando el usuario puede administrarlas. No infiere ambiente ni disponibilidad operativa de un nombre de instalación.
+- **Configurar** usa el formulario existente y las autorizaciones de producto, plan e instalación. **Acciones** usa el mismo menú que Usuarios, con texto neutro, iconos con color en contenedores suaves, título, subtítulo y hover del componente original.
+- El modal de Detalles estaba anidado dentro de la sección del catálogo. Detalles, Configurar conexión y Nuevo webhook usan el modo de viewport del controlador existente. El controlador sitúa la capa junto a la aplicación, declara la aplicación inerte durante la apertura, cierra los controles flotantes y devuelve el foco y el desplazamiento al cerrar.
+- La ayuda pública y administrativa ES/EN se actualizó en `app/Views/partials/integration-help.php`. IZZY POS, CAMI Clínico, CAMI Laboratorio y la compatibilidad con NIVO Universal Data Engine siguen planificados.
+
+| Verificación | Resultado y alcance |
+| --- | --- |
+| Catálogo y cinco productos | Edge con PHP 8.5.13 a 390, 820 y 1440 px. Búsqueda sin tildes y estado sin coincidencias. Cuatro pestañas con tonos distintos y sombra calculada `none`. Expansión, restauración y Escape. |
+| Backdrop y foco | Se comprobó cobertura completa del viewport, centrado al abrir desde distintas posiciones de scroll, pie visible y aplicación inerte. En la prueba de la rueda sobre el backdrop, el documento conservó su posición. |
+| Acciones | El propietario confirmó deshabilitar y volver a habilitar API externa en una copia de QA. La disponibilidad persistió y Configurar desapareció mientras quedó deshabilitada. La confirmación no mostró expansión. |
+| Configuración y permisos | Configurar API externa abrió el formulario existente con el producto seleccionado. Configurar IZZY abrió la conexión de QA registrada al habilitar una instalación nativa ficticia autorizada. El propietario de la segunda empresa vio sus propias conexiones y no dispuso del menú institucional. El agente restringido quedó sin acceso al formulario. Se comprobó también Detalles en inglés. |
+| Nuevo webhook y tema oscuro | Nuevo webhook cubrió el viewport con la aplicación inerte, conservó Expandir y desbloqueó el fondo al pulsar X. Detalles abrió sobre toda la aplicación en oscuro a los tres anchos. |
+| Regresión de diálogos secundarios | Usuarios, Empresas, Suscripciones y Bandeja abrieron sus formularios, conservaron Expandir y cerraron con Escape a 390, 820 y 1440 px. Las doce mediciones mantuvieron el pie dentro del viewport. El editor de servicio de Incidencias también abrió, ofreció expansión y cerró con Escape desde su pestaña. |
+| NIVO | Dos turnos instrumentados en el simulador, con un flujo sintético de QA. El widget real HTTPS ejecutó dos turnos del mismo flujo y recuperó el historial a 390, 820 y 1440 px. La base y el sitio de prueba eran temporales. |
+| Alcance pendiente | No se enviaron mensajes a proveedores externos ni se probó un sondeo real de IZZY. El detalle muestra la operación que existe, la prueba registrada y el enlace al administrador. |
+
+Evidencias y capturas en `zynko-231180-catalogo`. Se trabajó con una base separada y datos sintéticos. Las 42 vistas principales de la revisión anterior se conservaron como referencia.
+
+### Restauración de componentes aprobados
+
+La comparación contra v2.31.179 identificó reglas agregadas que aplicaban fondo sólido y texto blanco a `.company-export-btn`. Se retiraron esas reglas. Las tarjetas de Usuarios, Empresas, Suscripciones, Correo e Historial API vuelven a usar su diseño base, con fondo neutro, icono semántico y el contenido propio de cada reporte. Se conservaron el marcado, las acciones de descarga o vista previa y el selector Detalle/Miniatura.
+
+Edge comparó la hoja de estilos actual con la de v2.31.179 sobre las mismas pantallas autenticadas de QA. Las 60 mediciones de controles a 390, 820 y 1440 px coincidieron en fondo, color, borde, sombra y colores del icono y el subtítulo donde aplicaban. Las capturas `exportaciones-usuarios-*.png` muestran los originales restaurados.
+
+El menú de Integraciones usa el marcado y el controlador de Usuarios. Se retiraron las reglas nuevas de color y hover que reemplazaban la presentación del menú. El catálogo declara el menú cerrado con el mismo marcado base, sin la clase temporal que fuerza su visualización durante la apertura. El modal de Detalles conserva el montaje de viewport del controlador global.
+
+Se abrieron los menús de Usuarios, Catálogo y Conexiones a 390, 820 y 1440 px con el disparador cerca del borde inferior. Los nueve se ubicaron hacia arriba, dentro del viewport, con fondo neutro e icono, título y subtítulo en cada opción. Se comprobó que desaparecen al cerrar y que Detalles abre en oscuro sin un menú visible por encima.
+
+En Usuarios, el mismo menú abrió hacia abajo a 1440 px cuando había espacio. La captura `usuarios-exportaciones-y-acciones.png` muestra el directorio con Excel, PDF, Detalle/Miniatura y el menú original abierto.
+
+### Estandarización Premium y foco
+
+- SweetAlert usa la confirmación compacta del componente compartido. La exclusión de Expandir/Restaurar se declara en el contenedor que crea Swal. Los modales normales conservan su control y estado al restaurar.
+- Nuevo monitor comparte la paleta, los encabezados de sección y los selectores con acción auxiliar. El editor de Conexiones reutiliza la cabecera y el espaciado de formulario. Se ajustaron acciones compartidas de copiar, plegar, paginar y abrir documentación.
+- Configuración de monitoreo heredaba una sombra interior cian y una sombra exterior en el estado activo. Las pestañas sólidas usan una sola superficie, un cambio de peso del texto y un contorno de teclado independiente. La corrección también cubre Catálogo, Conexiones, Actividad y las pestañas del formulario del monitor.
+- La ayuda pública y administrativa ES/EN comparten `app/Views/partials/runtime-help.php`. `AGENTS.md` recoge la regla permanente.
+
+| Módulos recorridos en Edge con sesión de QA | Alcance comprobado | Pendiente funcional o visual |
+| --- | --- | --- |
+| Centro de incidencias y monitoreo | Apariencia de Configuración e inventario. Confirmación compacta, color destructivo, búsqueda en Select2 y altura uniforme de 44 px. Expandir/Restaurar conserva el campo editado y la pestaña. El foco con Tab muestra un contorno de 2 px y la pestaña activa tiene sombra calculada `none`. | Operaciones de escritura excluidas de este ensayo visual. |
+| Canales e Integraciones | Pantallas principales y estilos de acciones. Tres pestañas de Integraciones con fondos distintos y sombra calculada `none`. El modal de conexión ofrece expansión y enfoque inicial. | Operaciones condicionadas a estados y permisos que el laboratorio no ejercitó. |
+| NIVO IA | Apertura de un borrador nuevo, apertura y cierre del simulador como SweetAlert sin expansión y retorno al editor. | Conversación de simulación, widget y estados de los flujos existentes. |
+| Dashboard, Bandeja, NIVO Web Chat, Usuarios, Empresas, Suscripciones, Correo, Configuración, Inicio guiado y Documentación | Barrido de las páginas principales a 390, 820 y 1440 px. | Diálogos secundarios, variantes con datos, acciones y permisos. |
+
+Evidencia local en `zynko-231180-premium`. `auditoria.json` registra 42 observaciones de pantallas principales. `mediciones.json` registra nueve combinaciones de tamaño y tema, además de la geometría del editor de monitores y el estado de Configuración. El navegador real usó una sesión institucional temporal de QA y la base aislada se retiró al terminar cada ensayo. Se conserva v2.31.180. Esta revisión no requiere migración.
+
+`mediciones-modales.json` registra las comprobaciones finales de Nuevo monitor y Configurar conexión. El contenedor compartido del formulario ajusta la tarjeta al espacio disponible. Los seis casos a 390, 820 y 1440 px midieron 0 px de desbordamiento horizontal en la tarjeta y 0 px de desbordamiento exterior del modal. Los pies permanecieron dentro del viewport de 900 px.
+
+WEB01 confirmó v2.31.179 publicada con siete servicios internos operativos y cero degradados. La aceptación visual fue rechazada. v2.31.180 ajusta el Centro Premium con un contenedor que crece con la página, indicadores uniformes, tarjetas de servicios y navegación diferenciada. Historial presenta las comprobaciones registradas con paginación y enlace al detalle del monitor.
+
+Se conserva la procedencia de los datos de disponibilidad, el inventario y las sondas y sus credenciales. El cambio al esquema de instalación actualiza el valor inicial de versión. No hay migración estructural.
+
+**QA visual autenticado.** En Laragon aislado con PHP 8.5.13, Edge recorrió las siete pestañas a 390, 820 y 1440 px con 0, 2 y 27 registros de QA. Las 63 vistas conservaron su pestaña activa y presentaron 0 px de desbordamiento horizontal en el área principal. Con viewport de 900 px, el contenedor dejó como máximo 20 px hasta el borde inferior para estados vacíos y con pocos registros. Con 27 registros, su altura creció entre 1410 y 5503 px según la vista. Se comprobó que Historial lee y pagina las comprobaciones, y que la paginación de monitores y el filtro Servidor conservan el destino correcto. El buscador permanece visible con Filtros cerrado. Se verificó el selector preconfigurado de Salud funcional en Integraciones.
+
+Se corrigió la salida temprana de las pestañas de monitoreo que omitía el cierre, el pie y el cálculo de altura del contenedor. El cierre compartido se usa también en Incidencias. Las capturas de las siete pestañas con cero y 27 registros, los resúmenes a 390 y 820 px y `mediciones.json` están en la carpeta local de evidencias `zynko-231180`. Los datos de las capturas pertenecen exclusivamente al laboratorio temporal retirado. Queda pendiente la aceptación visual del operador en WEB01.
+
+
 - **Navegador real.** Edge con perfil temporal y sesión institucional de QA recorrió las siete pestañas autenticadas del Centro, las dos tarjetas de sondas e Integraciones a 390, 820 y 1440 px. Se verificó que el contenedor principal no desbordara horizontalmente, la paginación a la segunda página, la aplicación del filtro Servidor desde el formulario y el perfil avanzado de Integraciones con solo `health:read`. El ensayo anterior con cero, dos y cuarenta filas complementa la verificación de altura, centrado y crecimiento. Se retiraron el perfil, las sesiones y la base aislada.
 - **Resultado.** Validación local completada para el alcance anterior. La puesta en producción queda sujeta al SHA publicado, la configuración autorizada de los destinos y la comprobación de entrega con los proveedores. Sin incremento de versión ni cambios en WEB01.
 

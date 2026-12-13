@@ -1,0 +1,38 @@
+<?php
+// Audience-neutral topics. Restricted operational instructions stay in runtime-help.php.
+return [
+ 'primeros-pasos'=>['rocket','Primeros pasos','Getting started','Vincula un canal, verifica su estado y abre la Bandeja para gestionar sus conversaciones.','Link a channel, check its status, and open Inbox to manage its conversations.','onboarding',[
+    ['Revisa los módulos de tu plan.','Review the modules in your plan.'],
+    ['Vincula un canal autorizado desde Canales.','Link an authorized channel under Channels.'],
+    ['Comprueba el estado en la ficha del canal y abre la Bandeja.','Check the channel card’s status, then open Inbox.']]],
+ 'bandeja'=>['inbox','Bandeja omnicanal','Omnichannel Inbox','Abre el hilo del canal correspondiente. Consulta el remitente, los adjuntos y el estado de entrega desde la conversación.','Open the correct channel thread. Check its sender, attachments and delivery status in the conversation.','inbox'],
+ 'canales-whatsapp'=>['comments','Canales y WhatsApp Business','Channels and WhatsApp Business','Vincula un número propio autorizado en Meta. El uso de Bandeja o API depende del plan y canal habilitados.','Link your own number authorized in Meta. Inbox or API access depends on the plan and enabled channel.','channels'],
+ 'guia-integraciones'=>['plug','Integraciones y conexiones','Integrations and connections','Configura una conexión desde el catálogo de tu empresa y verifica la lectura antes de habilitarla.','Configure a connection from your company catalog and verify the functional read before enabling it.','integrations',[
+    ['Abre Canales → Integraciones → Catálogo.','Open Channels → Integrations → Catalog.'],
+    ['Abre Ver detalles y revisa Capacidades y Requisitos.','Open View details and review Capabilities and Requirements.'],
+    ['Pulsa Configurar y registra la instalación autorizada.','Select Configure and register the authorized installation.'],
+    ['En Conexiones, usa Acciones → Probar conexión.','In Connections, use Actions → Test connection.']]],
+ 'api-rest'=>['code','API REST, claves y webhooks','REST API, keys and webhooks','Las claves pertenecen a una empresa. Configura scopes mínimos, canal, vencimiento y restricciones de origen o IP.','Keys belong to one company. Set minimal scopes, channel, expiration and origin or IP restrictions.','integrations',[
+    ['Crea una clave dedicada desde Integraciones.','Create a dedicated key under Integrations.'],
+    ['Consulta los IDs de canales autorizados con v1/channels.','Read authorized channel IDs through v1/channels.'],
+    ['Para envíos o recepción, usa el endpoint del conector y una Idempotency-Key única.','For sending or receiving, use the connector endpoint and a unique Idempotency-Key.'],
+    ['Configura los webhooks salientes y sus eventos desde Integraciones.','Configure outgoing webhooks and their events under Integrations.']]],
+ 'nivo-ia'=>['brain','NIVO IA','NIVO AI','Gestiona reglas, fuentes web y conocimiento aprobado por empresa. Revisa las preguntas sin resolver antes de convertir una respuesta en conocimiento.','Manage rules, web sources and approved knowledge by company. Review unresolved questions before turning an answer into knowledge.','chatbot',[
+    ['Elige los sitios públicos que NIVO puede leer, las rutas que debe excluir y la frecuencia de sincronización.','Choose the public sites NIVO can read, the paths to exclude and how often to sync.'],
+    ['Configura el tono, las reglas, las fuentes aprobadas y la transferencia a agentes.','Configure tone, rules, approved sources and handoff to agents.'],
+    ['Revisa las preguntas sin resolver y aprueba las respuestas útiles para incorporarlas al conocimiento de tu empresa.','Review unresolved questions and approve useful responses before adding them to your company’s knowledge.']]],
+ 'nivo-web-chat'=>['message','NIVO Web Chat','NIVO Web Chat','La clave de instalación se vincula al dominio autorizado. El widget usa el contexto y el conocimiento de la empresa de ese sitio.','An installation key belongs to its authorized domain. The widget uses the site company’s context and knowledge.','webchat',[
+    ['Define las fuentes y el traspaso a agentes en NIVO IA.','Configure sources and human handoff in NIVO AI.'],
+    ['Personaliza el saludo, la posición, la privacidad y las respuestas rápidas disponibles.','Customize the greeting, position, privacy and available quick replies.'],
+    ['Autoriza el dominio exacto y copia su código de instalación.','Authorize the exact domain and copy its installation code.'],
+    ['Añade el script antes del cierre de body o en la zona global de tu CMS. Recarga el sitio y revisa el último uso.','Add the script before the closing body tag or in your CMS global script area. Reload the site and check last usage.'],
+    ['Revisa las rutas permitidas o bloqueadas, la sesión, la reconexión y el comportamiento en móvil. El lanzador de NIVO Web Chat usa la clave del sitio sin requerir una clave API.','Review allowed or blocked paths, session settings, reconnection and mobile behavior. The NIVO Web Chat launcher uses the site key and does not require an API key.']]],
+ 'guia-editor-nivo'=>['diagram-project','Editor de flujos y simulador','Flow editor and simulator','Prepara un borrador y verifica sus respuestas en el simulador de NIVO.','Prepare a draft and verify its replies in the NIVO simulator.','chatbot#conversation-flows'],
+ 'correo-notificaciones'=>['envelope','Correo y notificaciones','Email and notifications','Microsoft Graph y SMTP permiten el envío. La recepción requiere un conector entrante de Microsoft Graph o IMAP autorizado y probado.','Microsoft Graph and SMTP support sending. Receiving requires an authorized and tested incoming Microsoft Graph or IMAP connector.','email'],
+ 'empresas-usuarios'=>['building','Empresas, usuarios y suscripciones','Companies, users and subscriptions','Revisa usuarios, roles y límites del plan de tu empresa. Los permisos se aplican dentro de la empresa activa.','Review users, roles and plan limits for your company. Permissions apply within the active company.','users'],
+ 'monitoreo'=>['heart-pulse','Monitoreo y centro de incidencias','Monitoring and incidents','El historial distingue las comprobaciones realizadas de los períodos sin muestras. Consulta el estado y el diagnóstico disponibles para tu cuenta.','History distinguishes completed checks from periods without samples. Review status and diagnostics available to your account.','incidents'],
+ 'seguridad-permisos'=>['shield-halved','Seguridad y permisos','Security and permissions','Usa HTTPS y credenciales dedicadas. Limita el canal, los scopes, los orígenes y la tasa de solicitudes a lo necesario. Mantén privadas las credenciales.','Use HTTPS and dedicated credentials. Limit the channel, scopes, origins and request rate to what is needed. Keep credentials private.','security'],
+ 'requisitos-php'=>['server','Administración técnica','Technical administration','Los responsables de infraestructura pueden verificar la versión web y CLI de PHP y las extensiones desde Salud del sistema.','Infrastructure administrators can check the web and CLI PHP versions and extensions under System Health.',null],
+ 'solucion-problemas'=>['wrench','Solución de problemas','Troubleshooting','Identifica si el error corresponde a autenticación, permisos o disponibilidad antes de volver a intentar.','Identify whether the problem is authentication, permissions or availability before retrying.',null],
+ 'historial-versiones'=>['code-branch','Historial de versiones','Version history','Consulta los cambios publicados por versión.','Review published changes by version.',null],
+];
