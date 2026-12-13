@@ -1,5 +1,23 @@
 # WEB01 · Publicación automática desde cPanel
 
+## WEB01 · Publicación confirmada de v2.31.175
+
+WEB01 publicó ZYNKO v2.31.175 (`561200c2e09167b30f38e16c46471b66fb521c98`) mediante **Update from Remote → Deploy HEAD Commit**. cPanel confirmó que **Last Deployed SHA** coincidía con HEAD.
+
+La instalación de systemd fue exitosa. El ejecutor identificó WebSocket, verificó el propietario y los permisos de señalización, preparó 51 archivos, activó el mantenimiento y detuvo el daemon correctamente.
+
+El registro Git anterior se retiró conservando los archivos de producción. El repositorio **ZYNKO - Staging** pasó a llamarse **ZYNKO** en cPanel y conserva `/home/esmultiservicios/repositories/zynko`. Producción sigue en `/home/esmultiservicios/public_html/zynkocloud.app`.
+
+Quedan pendientes la aceptación funcional final y la validación de la siguiente publicación consecutiva.
+
+### Referencia institucional para IZZY y CAMI
+
+Mantener un checkout independiente del directorio publicado. cPanel autoriza el SHA mediante sus dos botones, remite una solicitud privada firmada y espera el resultado verificado del ejecutor. systemd supervisa el ejecutor y WebSocket bajo la cuenta de aplicación. Conservar la exclusión de escritores, los respaldos, el mantenimiento, la recuperación y la comprobación posterior. Cada aplicación debe definir sus propias rutas, unidades, credenciales y contrato de escritores.
+
+La lectura de crontab falló dentro del worker con jailshell aunque funcionaba en Terminal. El despliegue rutinario usa el contrato de escritores en vigor y su comprobante sin leer ni editar Cron. Bajo VirtFS el worker obtenía un handshake autenticado y TCP abierto, pero no podía identificar al propietario del listener ni verificar la señalización. El ejecutor dedicado pudo comprobar ambas condiciones y efectuar la parada. UAPI registró los intentos anteriores como fallidos incluso cuando la interfaz aún mostraba «En progreso».
+
+**English.** WEB01 published this commit through Update from Remote and Deploy HEAD Commit. cPanel matched Last Deployed SHA to HEAD. The repository is now named ZYNKO and both filesystem paths are unchanged. Final functional acceptance and the next consecutive deployment remain pending. Use this separation of cPanel authorization and systemd execution as the reference for IZZY and CAMI.
+
 ## 2.31.175 · Procedimiento vigente / Current procedure
 
 Solo para WEB01 con main limpio, origin/main idéntico, receive.hideRefs=refs/, contrato registrado y comprobante reciente. Mantener PHP 8.5.13, PHP-FPM 120 s con track_finished, drain_seconds 130, allow_additive false y diagnose_only ausente o falso. Usar AlmaLinux 9 con systemd, sudo, flock y PHP CLI con POSIX. Sin ventana ni solicitudes en curso. Reservar más de 27 min 30 s de espera en el runner. El límite efectivo de cPanel queda por comprobar.

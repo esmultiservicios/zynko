@@ -2,7 +2,15 @@
 
 ## Infraestructura · 2.31.175
 
-Se separa la solicitud cPanel del ejecutor systemd. Pendiente la puesta en marcha real, confirmación de la transición WebSocket, duración admisible del runner y recibo con SHA en WEB01. Se conservan los pendientes de proveedores y la suspensión comercial de WhatsApp compartido.
+WEB01 publicó ZYNKO v2.31.175 (`561200c2e09167b30f38e16c46471b66fb521c98`) mediante **Update from Remote → Deploy HEAD Commit**. cPanel confirmó que **Last Deployed SHA** coincidía con HEAD.
+
+La instalación de systemd fue exitosa. El ejecutor identificó WebSocket, verificó el propietario y los permisos de señalización, preparó 51 archivos, activó el mantenimiento y detuvo el daemon correctamente.
+
+El registro Git anterior se retiró conservando los archivos de producción. El repositorio **ZYNKO - Staging** pasó a llamarse **ZYNKO** en cPanel y conserva `/home/esmultiservicios/repositories/zynko`. Producción sigue en `/home/esmultiservicios/public_html/zynkocloud.app`.
+
+Quedan pendientes la aceptación funcional final y la validación de la siguiente publicación consecutiva.
+
+La arquitectura de despliegue es la [referencia institucional para IZZY y CAMI](WEB01-ZYNKO-2.31.171.md).
 
 ## Estado y elegibilidad
 

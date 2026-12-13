@@ -1,6 +1,18 @@
 # ZYNKO v2.31.175 · Publicación supervisada
 
-Con la preparación inicial de WEB01, **ZYNKO – Staging → Update from Remote → Deploy HEAD Commit** solicita la publicación del HEAD de main y espera el recibo firmado. El ejecutor y WebSocket corren como esmultiservicios. La primera transición se realiza en mantenimiento. Sin DDL nuevo en esta versión. [Instalación, comprobaciones y reversión](docs/WEB01-ZYNKO-2.31.171.md).
+## Publicación confirmada en WEB01
+
+WEB01 publicó ZYNKO v2.31.175 (`561200c2e09167b30f38e16c46471b66fb521c98`) mediante **Update from Remote → Deploy HEAD Commit**. cPanel confirmó que **Last Deployed SHA** coincidía con HEAD.
+
+La instalación de systemd fue exitosa. El ejecutor identificó WebSocket, verificó el propietario y los permisos de señalización, preparó 51 archivos, activó el mantenimiento y detuvo el daemon correctamente.
+
+El registro Git anterior se retiró conservando los archivos de producción. El repositorio **ZYNKO - Staging** pasó a llamarse **ZYNKO** en cPanel y conserva `/home/esmultiservicios/repositories/zynko`. Producción sigue en `/home/esmultiservicios/public_html/zynkocloud.app`.
+
+Quedan pendientes la aceptación funcional final y la validación de la siguiente publicación consecutiva.
+
+Consulta la [referencia técnica para ZYNKO, IZZY y CAMI](docs/WEB01-ZYNKO-2.31.171.md).
+
+Con la preparación inicial de WEB01, **ZYNKO → Update from Remote → Deploy HEAD Commit** solicita la publicación del HEAD de main y espera el recibo firmado. El ejecutor y WebSocket corren como esmultiservicios. La primera transición se realiza en mantenimiento. Sin DDL nuevo en esta versión. [Instalación, comprobaciones y reversión](docs/WEB01-ZYNKO-2.31.171.md).
 
 After one-time setup, use the same two cPanel buttons. Wait for the signed final result. A queued request does not confirm publication.
 

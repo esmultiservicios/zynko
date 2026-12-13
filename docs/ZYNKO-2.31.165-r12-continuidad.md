@@ -1,5 +1,23 @@
 # ZYNKO v2.31.165-r12 · Continuidad y matriz
 
+## 12 de diciembre de 2026 · Publicación real de v2.31.175
+
+WEB01 publicó ZYNKO v2.31.175 (`561200c2e09167b30f38e16c46471b66fb521c98`) mediante **Update from Remote → Deploy HEAD Commit**. cPanel confirmó que **Last Deployed SHA** coincidía con HEAD.
+
+La instalación de systemd fue exitosa. El ejecutor identificó WebSocket, verificó el propietario y los permisos de señalización, preparó 51 archivos, activó el mantenimiento y detuvo el daemon correctamente.
+
+El registro Git anterior se retiró conservando los archivos de producción. El repositorio **ZYNKO - Staging** pasó a llamarse **ZYNKO** en cPanel y conserva `/home/esmultiservicios/repositories/zynko`. Producción sigue en `/home/esmultiservicios/public_html/zynkocloud.app`.
+
+Quedan pendientes la aceptación funcional final y la validación de la siguiente publicación consecutiva.
+
+Esta evidencia de WEB01 actualiza el estado pendiente registrado en los ensayos locales anteriores.
+
+### Referencia institucional para IZZY y CAMI
+
+Mantener un checkout independiente del directorio publicado. cPanel autoriza el SHA mediante sus dos botones, remite una solicitud privada firmada y espera el resultado verificado del ejecutor. systemd supervisa el ejecutor y WebSocket bajo la cuenta de aplicación. Conservar la exclusión de escritores, los respaldos, el mantenimiento, la recuperación y la comprobación posterior. Cada aplicación debe definir sus propias rutas, unidades, credenciales y contrato de escritores.
+
+La lectura de crontab falló dentro del worker con jailshell aunque funcionaba en Terminal. El despliegue rutinario usa el contrato de escritores en vigor y su comprobante sin leer ni editar Cron. Bajo VirtFS el worker obtenía un handshake autenticado y TCP abierto, pero no podía identificar al propietario del listener ni verificar la señalización. El ejecutor dedicado pudo comprobar ambas condiciones y efectuar la parada. UAPI registró los intentos anteriores como fallidos incluso cuando la interfaz aún mostraba «En progreso».
+
 ## 12 de diciembre de 2026 · 2.31.175 · Ejecución dedicada
 
 - WEB01 informado por el operador. UAPI refleja cinco fallos. En .174 el worker restringido devolvió 5 con TCP abierto, autenticación correcta y propietario sin verificar. El lanzador y el log de cPanel devolvieron 1. La persistencia visual de En progreso queda pendiente de correlación con el runner de cPanel. Producción reportada en 2.31.169.
