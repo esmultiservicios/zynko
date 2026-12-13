@@ -1,3 +1,15 @@
+# ZYNKO v2.31.179 · Monitoreo institucional
+
+WEB01 confirmó v2.31.178 con siete servicios operativos, cero degradados y cero caídos. API ZYNKO y NIVO Web Chat pasaron las sondas HTTPS de autorización y lectura. El operador resolvió el HTTP 403 autorizando la IPv6 real de WEB01.
+
+El resumen usa resultados persistidos por producto y hora, con gris para ausencia de muestras. Los servicios internos reutilizan la última revisión registrada. El propietario institucional puede preparar el inventario desde Configuración. Las entradas sin destino quedan pendientes y excluidas de la ejecución programada. Configura cada destino por el flujo existente y comprueba su autorización antes de habilitar alertas. Las sondas se administran en tarjetas y Salud funcional selecciona únicamente health:read.
+
+La exportación usa todos los resultados que coinciden con los filtros y conserva el ámbito institucional. Excel se entrega en SpreadsheetML XML con celdas de texto y PDF en formato PDF. Servidor y ambiente se editan en el monitor y se guardan en su configuración JSON existente. Los que carecen de etiquetas quedan disponibles en el listado sin filtro. Los siete servicios internos, cuando están configurados y registrados, aparecen desde Service Monitor sin generar comprobaciones duplicadas.
+
+Los monitores conservan detección de latencia, comprobaciones consecutivas, recuperación y cola de alertas por transición. Las sondas TLS existentes degradan ante vencimiento próximo. La sonda API institucional registra degradación si la clave sigue siendo válida pero vence dentro de 14 días. El token dedicado de NIVO no tiene fecha de vencimiento y se sustituye desde el panel.
+
+No hay DDL adicional. En producción se requiere el SQL consolidado vigente, PHP del proyecto con iconv para el PDF y una sesión institucional autorizada. Los destinos externos y métricas privadas requieren autorización explícita. No se debe instalar un agente ni abrir puertos para publicar el código. La aceptación de entrega real de correo por Graph/SMTP, la revisión integral de las pantallas autenticadas y el ensayo final de publicación siguen pendientes.
+
 # ZYNKO v2.31.178 · Sondas de monitoreo
 
 En Centro de incidencias → Monitoreo operativo y alertas → Configuración, el propietario institucional puede guardar, probar, sustituir y revocar las credenciales de las sondas API y NIVO. Se almacenan cifradas en la base existente. La configuración anterior del entorno se utiliza hasta que se guarda o revoca la sonda desde el panel.

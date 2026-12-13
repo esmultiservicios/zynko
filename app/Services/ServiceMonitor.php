@@ -236,6 +236,22 @@ final class ZynkoServiceMonitor
     {
         try{$base=rtrim(ZynkoTransport::recoveryBase($this->env),'/');}catch(RuntimeException){$base='';}
         $api=$this->httpFunctional($base,'api');
+        if($api['status']==='up'){
+            try{
+                $configured=(new ZynkoMonitorProbeCredentials($this->pdo,$this->env,$this->platformTenantId))->effective('api');
+                $query=$this->pdo->prepare('SELECT TIMESTAMPDIFF(SECOND,NOW(),expires_at) FROM api_keys WHERE tenant_id=? AND key_hash=? AND revoked_at IS NULL');
+                $query->execute([$this->platformTenantId,hash('sha256',(string)$configured['ZYNKO_MONITOR_API_KEY'])]);
+                $remaining=$query->fetchColumn();
+                if(is_numeric($remaining)&&(int)$remaining<=14*86400){
+                    $api['status']='degraded';
+                    $api['detail']=(int)$remaining<1
+                        ?'La clave dedicada ya venció. Sustitúyela en Monitoreo operativo.'
+                        :'Lectura funcional comprobada. La clave dedicada vence dentro de 14 días. Sustitúyela en Monitoreo operativo.';
+                }
+            }catch(Throwable $error){
+                error_log('ZYNKO: no se pudo revisar la vigencia de la sonda API.');
+            }
+        }
         $widgetEnabled=$this->scalar("SELECT COUNT(*) FROM webchat_widgets WHERE tenant_id=? AND enabled=1",[$this->platformTenantId])>0;
         $webchat=$widgetEnabled?$this->httpFunctional($base,'webchat'):['status'=>'inactive','detail'=>'El Widget está desactivado por configuración.'];
         return [$this->service('api','API de ZYNKO',$api['status'],$api['detail']),

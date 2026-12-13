@@ -8,7 +8,7 @@ function zynkoInfrastructureAllowed():bool
 }
 function zynkoInfrastructureActions():array
 {
-    return ['monitor_save','monitor_test','monitor_retire','monitor_run','monitor_toggle',
+    return ['monitor_institutional_initialize','monitor_save','monitor_test','monitor_retire','monitor_run','monitor_toggle',
         'monitor_catalog_save','monitor_catalog_toggle','monitor_catalog_retire','monitor_catalog_delete','monitor_catalog_email_test','monitor_email_test'];
 }
 
@@ -23,10 +23,12 @@ function zynkoInfrastructureHandle(string $action):never
     try{
         try{assertAuthCsrf();}
         catch(RuntimeException $error){throw new DomainException('monitor_csrf_expired',0,$error);}
+        if($action==='monitor_institutional_initialize'&&!isMainOwnerOnly())throw new DomainException('monitor_invalid_owner');
         $db=appDb();
         $monitor=new ZynkoInfrastructureMonitor($db,envConfig(zynkoEnvFile($root)),$tenant,$root);
         $catalogId=(int)($_POST['catalog_id']??0);
         $result=match($action){
+            'monitor_institutional_initialize'=>['created'=>$monitor->initializeInstitutionalMonitors($owner)],
             'monitor_save'=>['id'=>$monitor->save($_POST,$owner)],
             'monitor_test'=>$monitor->connectionTest($_POST),
             'monitor_run'=>$monitor->runNow($id),
@@ -43,7 +45,7 @@ function zynkoInfrastructureHandle(string $action):never
             'monitor_retire'=>(function()use($monitor,$id){$monitor->retire($id);return ['id'=>$id];})(),
             default=>throw new InvalidArgumentException(),
         };
-        zynkoPlatformAudit($db,'infrastructure.'.$action,$tenant,$owner,['monitor_id'=>$result['id']??$id,'catalog_id'=>$result['catalog_id']??$catalogId,'status'=>$result['state']??'ok']);
+        zynkoPlatformAudit($db,'infrastructure.'.$action,$tenant,$owner,['created'=>$result['created']??null,'monitor_id'=>$result['id']??$id,'catalog_id'=>$result['catalog_id']??$catalogId,'status'=>$result['state']??'ok']);
         $_SESSION['zynko_monitor_feedback']=['ok'=>true,'result'=>$result,'action'=>$action];
     }catch(DomainException $error){
         $_SESSION['zynko_monitor_feedback']=['ok'=>false,'code'=>$error->getMessage()];
@@ -63,6 +65,7 @@ function zynkoInfrastructureHandle(string $action):never
     $tab=match($action){
         'monitor_catalog_save','monitor_catalog_toggle','monitor_catalog_retire','monitor_catalog_delete','monitor_catalog_email_test'=>'config',
         'monitor_email_test'=>'notifications',
+        'monitor_institutional_initialize'=>'config',
         default=>'monitors',
     };
     $query=['page'=>'incidents','monitor_tab'=>$tab];
@@ -108,4 +111,50 @@ function zynkoInfrastructureSendTest(PDO $db,string $root,int $tenant,?array $gr
         $release=$db->prepare('SELECT RELEASE_LOCK(?)');
         $release->execute([$lock]);
     }
+}
+
+
+function zynkoMonitorDimensions(array $input):array
+{
+    $dimensions=[];
+    foreach(['server','environment'] as $kind)
+        $dimensions[$kind]=is_string($input[$kind]??null)?mb_substr(trim($input[$kind]),0,80):'';
+    return $dimensions;
+}
+
+function zynkoInfrastructureExport(string $format):never
+{
+    global $root;
+    if(!zynkoInfrastructureAllowed()){http_response_code(403);exit;}
+    if(!in_array($format,['excel','pdf'],true)){http_response_code(400);exit;}
+    require_once __DIR__.'/InfrastructureExport.php';
+    $tenant=(int)$_SESSION['user']['tenant_id'];
+    $monitor=new ZynkoInfrastructureMonitor(appDb(),envConfig(zynkoEnvFile($root)),$tenant,$root);
+    $state=is_string($_GET['monitor_state']??null)?$_GET['monitor_state']:'';
+    $search=is_string($_GET['monitor_search']??null)?mb_substr(trim($_GET['monitor_search']),0,80):'';
+    $catalog=max(0,(int)($_GET['monitor_catalog']??0));
+    $rows=$monitor->exportRows($state,$search,$catalog,zynkoMonitorDimensions($_GET));
+    $english=zynkoLanguage()==='en';
+    $labels=$english?['Product','Service','Server','Environment','Status','Latency','Last check (UTC)']
+        :['Producto','Servicio','Servidor','Ambiente','Estado','Latencia','Última revisión (UTC)'];
+    $statuses=$english?['up'=>'Operational','down'=>'Down','degraded'=>'Degraded','maintenance'=>'Maintenance','pending'=>'Pending','inactive'=>'Inactive','unknown'=>'Unknown']
+        :['up'=>'Operativo','down'=>'Caído','degraded'=>'Degradado','maintenance'=>'Mantenimiento','pending'=>'Pendiente','inactive'=>'Inactivo','unknown'=>'Sin confirmar'];
+    foreach($rows as &$row){
+        $row[4]=$statuses[$row[4]]??$row[4];
+        if($row[5]!=='')$row[5].=' ms';
+    }
+    unset($row);
+    zynkoPlatformAudit(appDb(),'infrastructure.monitor_export',$tenant,null,['format'=>$format,'rows'=>count($rows)]);
+    header('Cache-Control: private, no-store');
+    header('X-Content-Type-Options: nosniff');
+    if($format==='excel'){
+        header('Content-Type: application/vnd.ms-excel; charset=UTF-8');
+        header('Content-Disposition: attachment; filename="zynko-monitoring.xml"');
+        echo ZynkoInfrastructureExport::excel($labels,$rows);
+    }else{
+        header('Content-Type: application/pdf');
+        header('Content-Disposition: attachment; filename="zynko-monitoring.pdf"');
+        echo ZynkoInfrastructureExport::pdf($english?'ZYNKO Monitoring':'ZYNKO Monitoreo',$labels,$rows);
+    }
+    exit;
 }

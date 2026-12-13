@@ -8422,3 +8422,50 @@ fieldset.billing-status-control {
 .channel-webhook-batch p {margin:8px 0;color:var(--muted)}
 .channel-webhook-batch dl {display:grid;grid-template-columns:minmax(95px,auto) 1fr;gap:8px 12px}
 .channel-webhook-batch dd {margin:0;overflow-wrap:anywhere}
+
+/* Institutional monitoring and functional probes */
+#infrastructure-monitors,#incidentListing{display:flex;flex-direction:column;min-height:var(--zynko-monitor-height,auto)}
+#infrastructure-monitors .infra-monitor-data{flex:1 0 auto;max-height:none}
+#infrastructure-monitors .infra-monitor-data-empty{display:grid;place-items:center}
+#infrastructure-monitors .infra-monitor-empty{margin:auto;text-align:center}
+#functional-probes .infra-probe-card{border:1px solid var(--line,#d4e1e4);border-radius:12px;padding:16px;margin-block:12px}
+.infra-probe-card h3{margin-block:0 12px}
+.infra-probe-card h3 i{color:#00847d}
+.infra-probe-meta{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:12px;border-block:1px solid var(--line,#d4e1e4);padding-block:12px}
+.infra-probe-meta dt{font-size:.85em}
+.infra-probe-meta dd{margin:4px 0 0;overflow-wrap:anywhere;font-weight:600}
+#functional-probes .infra-probe-test,.api-scope-presets [data-profile="individual"]{background:#205b88;color:#fff}
+#functional-probes .infra-probe-revoke{background:#a31f37;color:#fff}
+#functional-probes .infra-probe-test:hover,#functional-probes .infra-probe-revoke:hover,.api-scope-presets button:hover{filter:brightness(.88)}
+#functional-probes .infra-probe-link{display:inline-flex;margin-top:8px}
+#functional-probes button:disabled{opacity:.55;cursor:not-allowed}
+.api-scope-presets .api-scope-preset{background:#255b84;color:#fff}
+.api-scope-presets .api-scope-preset[data-profile="health"]{background:#087771;color:#fff}
+.api-scope-presets .api-scope-preset[data-profile="complete"]{background:#5c4386;color:#fff}
+
+.infra-availability{border:1px solid var(--line,#d4e1e4);border-radius:12px;padding:12px;margin-block:12px}
+.infra-availability h3{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin:0 0 10px}
+.infra-availability-row{display:grid;grid-template-columns:minmax(70px,1fr) 4fr;align-items:center;gap:8px;margin-block:6px}
+.infra-availability-row b{overflow-wrap:anywhere}
+.infra-availability-slots{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px}
+.infra-availability-slots span{height:12px;border-radius:2px;background:#a9b8c1}
+.infra-availability-slots .infra-availability-up{background:#008576}
+.infra-availability-slots .infra-availability-degraded{background:#a96b16}
+.infra-availability-slots .infra-availability-down{background:#ac2840}
+
+.infra-probe-heading{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px}
+.api-key-profile[data-profile="individual"],.api-scope-presets [data-profile="individual"]{background:#087771!important;color:#fff!important}
+.api-key-profile[data-profile="bulk"]{background:#225b86!important;color:#fff!important}
+.api-key-profile[data-profile="complete"]{background:#594186!important;color:#fff!important}
+.api-key-profile:hover{filter:brightness(.88)}
+.api-key-profile:focus-visible,.api-scope-preset:focus-visible{outline:2px solid #43b8d0;outline-offset:2px}
+
+.infra-monitor-list-foot{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)}
+.infra-monitor-list-foot .zynko-modal-pagination{grid-column:2}
+.infra-monitor-exports{grid-column:3;justify-self:end;display:flex;gap:8px;flex-wrap:wrap}
+.infra-monitor-exports .primary{display:inline-flex;align-items:center;gap:5px;padding:6px 10px}
+@media(max-width:600px){
+  .infra-monitor-list-foot{grid-template-columns:1fr 1fr}
+  .infra-monitor-list-foot .zynko-modal-pagination{grid-row:2;grid-column:1/-1;justify-self:center}
+  .infra-monitor-exports{grid-column:2}
+}

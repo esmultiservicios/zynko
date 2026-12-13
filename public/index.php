@@ -13,7 +13,7 @@ require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 require_once __DIR__.'/../app/Support/ZynkoCredentialMigration.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);
-$releaseVersion='2.31.178';
+$releaseVersion='2.31.179';
 require_once $root.'/app/Support/Language.php';
 require_once $root.'/app/Support/SecuritySessions.php';
 require_once $root.'/app/Support/LegalDocuments.php';
@@ -1908,7 +1908,7 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    }
    if($action==='functional_probe_test'){
     $result=$monitor->checkConfiguredProbe($service);
-    zynkoPlatformAudit($pdo,'monitor.probe.test',$tid,null,['probe'=>$service,'stage'=>$result['stage'],'http'=>$result['http_status']??0]);
+    zynkoPlatformAudit($pdo,'monitor.probe.test',$tid,null,['probe'=>$service,'stage'=>$result['stage'],'http'=>$result['http_status']??0,'status'=>$result['status']]);
     jsonOut($result['status']==='up',$result['detail'],['stage'=>$result['stage'],'http'=>$result['http_status']??0]);
    }
    if($service==='api'){

@@ -28,6 +28,8 @@ $mailSearch=is_string($_GET['mail_search']??null)?mb_substr(trim($_GET['mail_sea
 $mailStatus=is_string($_GET['mail_status']??null)?$_GET['mail_status']:'';
 $mailPage=max(1,min(10000,(int)($_GET['mail_page']??1)));
 $monitorCatalog=max(0,(int)($_GET['monitor_catalog']??0));
+$dimensions=zynkoMonitorDimensions($_GET);
+$dimensionGroups=[];
 $catalogInfo=[
     'product'=>[$mt('Productos','Products'),$mt('Administra los productos y plataformas que deseas monitorear.','Manage the products and platforms you monitor.'),'fa-layer-group','teal',
         $mt('Nuevo producto','New product'),$mt('Editar producto','Edit product'),$mt('Detalle del producto','Product details'),
@@ -50,6 +52,7 @@ $limit=$tab==='summary'?8:20;
 try{
     $targets=$infra->targets();
     $catalog=$infra->catalogs();
+    foreach(array_keys($dimensions) as $kind)$dimensionGroups[$kind]=$infra->dimensionSummary($kind);
     $catalogPeople=$infra->catalogUsers();
     if($tab==='config'){
         foreach($catalogInfo as $kind=>$info){
@@ -57,14 +60,17 @@ try{
         }
     }
     if(in_array($tab,['summary','monitors','status','history'],true)&&!$monitorHistory){
-        $monitorTotal=$infra->countFiltered($state,$search,$monitorCatalog);
+        $monitorTotal=$infra->countFiltered($state,$search,$monitorCatalog,$dimensions);
         $monitorPages=max(1,(int)ceil($monitorTotal/$limit));
         $monitorPage=min($monitorPage,$monitorPages);
-        $monitors=$infra->list($monitorPage,$state,$search,$limit,$monitorCatalog);
+        $monitors=$infra->list($monitorPage,$state,$search,$limit,$monitorCatalog,$dimensions);
         if($tab==='summary'){
             $counts=$infra->counts();
             $activeIncidentCount=array_sum($center->counts(['state'=>'active']));
             $availability=$infra->availability();
+            $productSummary=$infra->productSummary();
+            $hourlyAvailability=$infra->hourlyAvailability();
+            $internalServices=(new ZynkoServiceMonitor(appDb(),$root,envConfig(zynkoEnvFile($root)),$tid))->currentStates();
         }
     }
     if($tab==='notifications')$notifications=$infra->notificationHistoryPage($mailSearch,$mailStatus,$mailPage);
@@ -128,7 +134,7 @@ $checkDetail=static function(string $reason)use($mt,$types,$protocolChecks):stri
         default=>$reason!==''?$reason:$mt('Sin comprobación','Unchecked'),
     };
 };
-$move=static fn(int $p):string=>$url($tab,['monitor_page'=>$p,'monitor_state'=>$state,'monitor_search'=>$search,'monitor_catalog'=>$monitorCatalog]);
+$move=static fn(int $p):string=>$url($tab,['monitor_page'=>$p,'monitor_state'=>$state,'monitor_search'=>$search,'monitor_catalog'=>$monitorCatalog]+$dimensions);
 $errors=[
  'monitor_csrf_expired'=>$mt('La sesión del formulario venció. Actualiza la página e inténtalo nuevamente.','The form session expired. Reload the page and try again.'),
  'monitor_product_service_required'=>$mt('Indica el producto y servicio.','Enter the product and service.'),
@@ -204,6 +210,7 @@ $incidentAlerts=json_decode((string)($model['incident_alerts']??''),true)?:[];
     <?php if($feedback):?>
         <?php $message=empty($feedback['ok'])?($errors[$feedback['code']??'']??$mt('No se pudo completar la operación. Revisa los campos.','The action failed. Review the fields.')):match($feedback['action']??''){
             'monitor_test','monitor_run'=>$checkDetail((string)$feedback['result']['reason']).' · '.(int)$feedback['result']['response_ms'].' ms',
+            'monitor_institutional_initialize'=>sprintf($mt('Servicios pendientes agregados: %d','Pending services added: %d'),(int)$feedback['result']['created']),
             'monitor_email_test','monitor_catalog_email_test'=>$mt('El proveedor aceptó el correo de prueba.','The provider accepted the test email.'),
             default=>$mt('Cambio registrado.','Change saved.'),
         };?>
@@ -234,12 +241,77 @@ $incidentAlerts=json_decode((string)($model['incident_alerts']??''),true)?:[];
                 <b><?=$mh($value)?></b><strong><?=$mh($label)?></strong><small><?=$mh($description)?></small>
             </a>
         <?php endforeach?>
-    </div></div><?php endif?>
+    </div></div>
+    <?php if(!empty($productSummary)):?>
+    <h3><?=$mt('Estado por producto','Status by product')?></h3>
+    <div class="infra-monitor-kpis infra-product-summary">
+      <?php foreach($productSummary as $product):?>
+      <a class="infra-kpi-teal" href="<?=$mh($url('status',['monitor_search'=>$product['product']]))?>">
+        <strong><?=$mh($product['product'])?></strong>
+        <b><?=(int)$product['operational']?>/<?=(int)$product['total']?></b>
+        <small><?=$mt('Servicios operativos','Operational services')?></small>
+      </a>
+      <?php endforeach?>
+    </div>
+    <section class="infra-availability">
+      <h3><?=$mt('Disponibilidad institucional','Institutional availability')?> <small><?=$mt('Últimas 24 horas UTC','Last 24 hours UTC')?></small></h3>
+      <?php foreach($productSummary as $product):?>
+      <div class="infra-availability-row">
+        <b><?=$mh($product['product'])?></b>
+        <div class="infra-availability-slots">
+          <?php for($slot=23;$slot>=0;--$slot):
+            $hour=gmdate('Y-m-d H:00:00',time()-$slot*3600);
+            $sample=$hourlyAvailability[$product['product']][$hour]??null;
+            $tone=!$sample?'none':((int)$sample['down_samples']>0?'down':((int)$sample['degraded_samples']>0?'degraded':'up'));
+            $labels=['none'=>$mt('Sin muestras','No samples'),'up'=>$mt('Operativo','Operational'),'degraded'=>$mt('Degradado','Degraded'),'down'=>$mt('Fuera de servicio','Down')];
+          ?>
+            <span role="img" class="infra-availability-<?=$tone?>" title="<?=$mh($hour)?> UTC · <?=$labels[$tone]?>" aria-label="<?=$mh($hour)?> UTC · <?=$labels[$tone]?>"></span>
+          <?php endfor?>
+        </div>
+      </div>
+      <?php endforeach?>
+      <small><?=$mt('Cada bloque representa una hora con resultados registrados. Gris indica ausencia de muestras.','Each block represents an hour with recorded results. Gray indicates missing samples.')?></small>
+    </section>
+    <?php endif?>
+    <?php endif?>
+    <?php if($tab==='summary'&&!empty($internalServices)):?>
+      <section class="infra-availability">
+        <h3><?=$mt('Servicios internos · última revisión','Internal services · last check')?></h3>
+        <?php foreach($internalServices as $service):?>
+          <div class="infra-availability-row">
+            <b><?=$mh($service['service_name'])?></b>
+            <span><?=$mh($monitorStatus[$service['current_status']]??$service['current_status'])?> ·
+            <?=$mh($service['last_checked_at']??'—')?></span>
+          </div>
+        <?php endforeach?>
+      </section>
+    <?php endif?>
+    <?php if($tab==='summary'):foreach(['server'=>['Servidor','Server'],'environment'=>['Ambiente','Environment']] as $kind=>[$es,$en]):?>
+      <h3><?=$mt($es,$en)?></h3>
+      <?php if(empty($dimensionGroups[$kind])):?><p><?=$mt('Sin clasificación registrada.','No classification recorded.')?></p><?php else:?>
+      <div class="infra-monitor-kpis infra-product-summary">
+        <?php foreach($dimensionGroups[$kind] as $group):?>
+        <a class="infra-kpi-teal" href="<?=$mh($url('status',[$kind=>$group['label']]))?>">
+          <strong><?=$mh($group['label'])?></strong><b><?=(int)$group['operational']?>/<?=(int)$group['total']?></b>
+        </a>
+        <?php endforeach?>
+      </div>
+      <?php endif?>
+    <?php endforeach;endif?>
     <div class="infra-monitor-list-head">
     <h3 class="infra-monitor-list-title"><?=$mt('Estado de servicios','Service status')?></h3>
     <form class="infra-monitor-filters" method="get" action="./#infrastructure-monitors">
         <input type="hidden" name="page" value="incidents"><input type="hidden" name="monitor_tab" value="<?=$mh($tab)?>">
-        <?php if($monitorCatalog):?><input type="hidden" name="monitor_catalog" value="<?=$monitorCatalog?>"><?php endif?>
+        <select class="select2" name="monitor_catalog" aria-label="<?=$mt('Producto o categoría','Product or category')?>">
+          <option value="0"><?=$mt('Todos los productos y categorías','All products and categories')?></option>
+          <?php foreach(['product','category'] as $kind):?>
+            <optgroup label="<?=$kind==='product'?$mt('Productos','Products'):$mt('Categorías','Categories')?>">
+              <?php foreach($catalog[$kind]??[] as $entry):?>
+                <option value="<?=(int)$entry['id']?>" <?=(int)$entry['id']===$monitorCatalog?'selected':''?>><?=$mh($entry['name'])?></option>
+              <?php endforeach?>
+            </optgroup>
+          <?php endforeach?>
+        </select>
         <div class="zynko-section-search">
             <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
             <input name="monitor_search" maxlength="80" type="search" aria-label="<?=$mt('Buscar servicio','Find service')?>" placeholder="<?=$mt('Buscar servicio, producto, URL o etiqueta…','Find service, product, URL or tag…')?>" value="<?=$mh($search)?>">
@@ -248,8 +320,16 @@ $incidentAlerts=json_decode((string)($model['incident_alerts']??''),true)?:[];
             <option value=""><?=$mt('Todos los estados','All statuses')?></option>
             <?php foreach($monitorStatus as $k=>$label):?><option value="<?=$k?>" <?=$state===$k?'selected':''?>><?=$mh($label)?></option><?php endforeach?>
         </select>
+        <?php foreach(['server'=>['Servidor','Server'],'environment'=>['Ambiente','Environment']] as $kind=>[$es,$en]):?>
+        <select class="select2" name="<?=$kind?>" aria-label="<?=$mt($es,$en)?>">
+          <option value=""><?=$mt('Todos','All')?> · <?=$mt($es,$en)?></option>
+          <?php foreach($dimensionGroups[$kind]??[] as $group):?>
+            <option value="<?=$mh($group['label'])?>" <?=$dimensions[$kind]===$group['label']?'selected':''?>><?=$mh($group['label'])?></option>
+          <?php endforeach?>
+        </select>
+        <?php endforeach?>
         <button class="primary"><i class="fa-solid fa-filter" aria-hidden="true"></i> <?=$mt('Aplicar filtros','Apply filters')?></button>
-        <?php if($state!==''||$search!==''||$monitorCatalog):?>
+        <?php if($state!==''||$search!==''||$monitorCatalog||array_filter($dimensions)):?>
             <a class="infra-monitor-tab" href="<?=$mh($url($tab))?>"><i class="fa-solid fa-rotate-left" aria-hidden="true"></i> <?=$mt('Limpiar','Clear')?></a>
         <?php endif?>
     </form></div>
@@ -258,8 +338,8 @@ $incidentAlerts=json_decode((string)($model['incident_alerts']??''),true)?:[];
         <div class="infra-monitor-empty">
             <span class="premium-card-head-icon"><i class="fa-solid fa-heart-pulse" aria-hidden="true"></i></span>
             <b><?=$mt('No hay monitores para mostrar','No monitors to display')?></b>
-            <p><?=$state!==''||$search!==''||$monitorCatalog?$mt('Revisa los filtros de búsqueda.','Review your search filters.'):$mt('Configura un monitor para comenzar a supervisar tus servicios.','Set up a monitor to start monitoring your services.')?></p>
-            <?php if(!$monitorEdit&&$state===''&&$search===''&&!$monitorCatalog):?>
+            <p><?=$state!==''||$search!==''||$monitorCatalog||array_filter($dimensions)?$mt('Revisa los filtros de búsqueda.','Review your search filters.'):$mt('Configura un monitor para comenzar a supervisar tus servicios.','Set up a monitor to start monitoring your services.')?></p>
+            <?php if(!$monitorEdit&&$state===''&&$search===''&&!$monitorCatalog&&!array_filter($dimensions)):?>
                 <button type="button" class="primary" data-open="monitorEditor"><i class="fa-solid fa-plus" aria-hidden="true"></i> <?=$mt('Nuevo monitor','New monitor')?></button>
             <?php endif?>
         </div>
@@ -305,6 +385,11 @@ $incidentAlerts=json_decode((string)($model['incident_alerts']??''),true)?:[];
                 <?php if($monitorPage<$monitorPages):?><a class="soft" href="<?=$mh($move($monitorPage+1))?>"><?=$mt('Siguiente','Next')?> <i class="fa-solid fa-chevron-right" aria-hidden="true"></i></a><?php endif?>
             </nav>
         <?php endif?>
+        <div class="infra-monitor-exports">
+          <?php foreach(['excel'=>'Excel','pdf'=>'PDF'] as $format=>$label):?>
+          <a class="primary" href="<?=$mh($url($tab,['monitor_export'=>$format,'monitor_state'=>$state,'monitor_search'=>$search,'monitor_catalog'=>$monitorCatalog]+$dimensions))?>"><i class="fa-solid fa-file-<?=$format?>" aria-hidden="true"></i> <?=$label?></a>
+          <?php endforeach?>
+        </div>
     </footer>
     <?php elseif($ready&&$monitorHistory):?>
         <h3><?=$mh($historyMonitor['product'].' · '.$historyMonitor['label'])?></h3>
@@ -327,6 +412,13 @@ $incidentAlerts=json_decode((string)($model['incident_alerts']??''),true)?:[];
     <?php elseif($ready&&$tab==='notifications'):?>
         <?php require __DIR__.'/infrastructure-notifications.php';?>
     <?php elseif($ready&&$tab==='config'):?>
+        <?php if(isMainOwnerOnly()&&mainTenantId(false)===$tid):?>
+        <form method="post" action="?page=incidents" data-confirm="<?=$mh($mt('Agregar únicamente servicios sin configurar.','Add unconfigured services only.'))?>">
+           <input type="hidden" name="csrf" value="<?=$mh(authCsrfToken())?>">
+           <input type="hidden" name="action" value="monitor_institutional_initialize">
+           <button class="primary" type="submit"><i class="fa-solid fa-list-check" aria-hidden="true"></i> <?=$mt('Preparar inventario institucional','Prepare institutional inventory')?></button>
+        </form>
+        <?php endif?>
         <?php require __DIR__.'/infrastructure-catalogs.php';?>
         <?php require __DIR__.'/platform-probes.php';?>
     <?php endif?>
@@ -362,6 +454,9 @@ $incidentAlerts=json_decode((string)($model['incident_alerts']??''),true)?:[];
                     <label class="field full"><span><?=$mt('Nombre del servicio','Service name')?> <span class="security-required" aria-hidden="true">*</span></span><input name="label" maxlength="100" value="<?=$mh($model['label']??'')?>" required></label>
                     <label class="field full"><?=$mt('Descripción','Description')?><textarea name="description" data-no-rte="1" rows="2" maxlength="500"><?=$mh($model['description']??'')?></textarea></label>
                     <h3 class="full infra-editor-heading"><i class="fa-solid fa-network-wired" aria-hidden="true"></i> <?=$mt('Destino y protocolo','Destination and protocol')?></h3>
+                    <?php foreach(['server'=>['Servidor','Server'],'environment'=>['Ambiente','Environment']] as $kind=>[$es,$en]):?>
+                    <label class="field"><?=$mt($es,$en)?><input name="inventory_<?=$kind?>" maxlength="80" value="<?=$mh($storedTarget['_inventory'][$kind]??'')?>"></label>
+                    <?php endforeach?>
                     <label class="field full"><?=$mt('Destino autorizado','Approved destination')?><select name="target_code" data-select2-icons>
                         <option value="@custom" data-icon="fa-sliders" data-tone="blue"><?=$mt('Configurar URL, host o puerto','Set URL, host or port')?></option>
                         <?php foreach($protocolGroups as $group=>$protocols):

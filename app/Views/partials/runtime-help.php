@@ -28,3 +28,14 @@ $runtimeText=static fn(string $es,string $en):string=>htmlspecialchars(zynkoLang
     'En WEB01, systemd supervisa WebSocket y ejecuta publicaciones. El Cron de Service Monitor conserva sus comprobaciones y alertas. Para diagnosticar las sondas desde consola, usa el PHP del proyecto con bin/service-monitor.php --functional-only. No instales una tarea adicional para reiniciar WebSocket.',
     'On WEB01, systemd supervises WebSocket and executes deployments. Service Monitor Cron retains its scheduled checks and alerts. For CLI probe diagnostics, use the project PHP with bin/service-monitor.php --functional-only. Do not add a separate job to restart WebSocket.'
 )?></p>
+
+<b><?=$runtimeText('Inventario de monitoreo institucional','Institutional monitoring inventory')?></b>
+<p><?=$runtimeText(
+    'En Centro de incidencias → Configuración, el propietario institucional puede preparar el inventario. Cada servicio sin destino queda pendiente. Edita el monitor, elige un destino autorizado y prueba la comprobación antes de activar alertas. En Resumen, las horas grises no tienen muestras.',
+    'In Incident Center → Settings, the institutional owner can prepare the inventory. Services without a target remain pending. Edit a monitor, select an authorized target and test it before enabling alerts. On Overview, gray hours have no samples.'
+)?></p>
+
+<p><?=$runtimeText(
+    'En Estado de servicios, combina los filtros de producto o categoría, servidor, ambiente y estado. Excel descarga una hoja XML de SpreadsheetML y PDF descarga un informe paginado. Ambos incluyen todas las coincidencias de tu ámbito, sin credenciales ni direcciones de los destinos. Edita cada monitor para asignar servidor y ambiente. La sonda API avisa cuando su clave vigente vence dentro de 14 días.',
+    'Under Service status, combine product or category, server, environment, and status filters. Excel downloads a SpreadsheetML XML workbook and PDF downloads a paginated report. Both include all matches within your scope and omit credentials and target addresses. Edit each monitor to set its server and environment. The API probe warns when its valid key expires within 14 days.'
+)?></p>

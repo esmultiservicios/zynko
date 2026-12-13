@@ -1,3 +1,27 @@
+- **Navegador real.** Edge con perfil temporal y sesión institucional de QA recorrió las siete pestañas autenticadas del Centro, las dos tarjetas de sondas e Integraciones a 390, 820 y 1440 px. Se verificó que el contenedor principal no desbordara horizontalmente, la paginación a la segunda página, la aplicación del filtro Servidor desde el formulario y el perfil avanzado de Integraciones con solo `health:read`. El ensayo anterior con cero, dos y cuarenta filas complementa la verificación de altura, centrado y crecimiento. Se retiraron el perfil, las sesiones y la base aislada.
+- **Resultado.** Validación local completada para el alcance anterior. La puesta en producción queda sujeta al SHA publicado, la configuración autorizada de los destinos y la comprobación de entrega con los proveedores. Sin incremento de versión ni cambios en WEB01.
+
+## v2.31.179 · Monitoreo institucional
+
+### Validación final en Laragon · 13 de diciembre de 2026
+
+- **Descargas autenticadas.** Excel SpreadsheetML y PDF respondieron por HTTPS como adjuntos, aplicaron el filtro combinado de servidor y ambiente y excluyeron los monitores fuera del filtro. La sesión de otra empresa obtuvo HTTP 403 en ambas descargas. El PDF se generó con `iconv` en PHP 8.5.13.
+- **Vencimientos.** Una clave dedicada con siete días de vigencia restante superó la lectura autenticada y dejó la sonda API degradada por vencimiento próximo. Al ampliar la vigencia en QA se registró recuperación. NIVO continuó operativo. Un certificado TLS de siete días con confianza y nombre verificados produjo `tls_expiring` y un solo aviso en cola al repetir la comprobación. El token NIVO vigente carece de fecha de caducidad por diseño.
+- **Publicación y recuperación.** Se ejecutó el publicador actual contra el par histórico verificable e06acca → d648278 en Apache aislado. Se comprobaron HTTP 503, Retry-After y el JSON de progreso sin caché. La alteración deliberada del archivo principal hizo fallar la verificación. El rollback restauró los archivos originales, el handler y el servicio HTTP. Un segundo intento publicó y reabrió correctamente, conservó el archivo persistente de QA y retiró el progreso temporal. El ensayo no ejecutó el worker real de cPanel ni publicó un SHA de 2.31.179.
+- **Notificaciones y alcance externo.** La cola queda comprobada. La entrega Graph y SMTP requiere configuración vigente, remitente permitido y destinatario de QA autorizado. No se hicieron envíos. En QA se registraron cinco fuentes internas disponibles. La evidencia de WEB01 para las siete corresponde a 2.31.178. Se conserva la lectura de la fuente interna existente. Los destinos privados, las métricas y la verificación de las siete fuentes en WEB01 requieren configuración y autorización de producción.
+- **Requisitos.** PHP 8.5 del proyecto con `iconv`, esquema consolidado vigente, propietario institucional autorizado para configurar sondas y políticas de IP acordes a la salida real. No hay DDL nuevo. Mantener la configuración de cPanel, systemd, Cron, PHP-FPM y WebSocket. Confirmar aceptación al publicar el SHA de la versión.
+
+
+WEB01 confirmó v2.31.178 con siete servicios operativos, cero degradados y cero caídos. API ZYNKO y NIVO Web Chat pasaron las sondas HTTPS de autorización y lectura. El operador resolvió el HTTP 403 autorizando la IPv6 real de WEB01.
+
+El resumen usa resultados persistidos por producto y hora, con gris para ausencia de muestras. Los servicios internos reutilizan la última revisión registrada. El propietario institucional puede preparar el inventario desde Configuración. Las entradas sin destino quedan pendientes y excluidas de la ejecución programada. Configura cada destino por el flujo existente y comprueba su autorización antes de habilitar alertas. Las sondas se administran en tarjetas y Salud funcional selecciona únicamente health:read.
+
+La exportación usa todos los resultados que coinciden con los filtros y conserva el ámbito institucional. Excel se entrega en SpreadsheetML XML con celdas de texto y PDF en formato PDF. Servidor y ambiente se editan en el monitor y se guardan en su configuración JSON existente. Los que carecen de etiquetas quedan disponibles en el listado sin filtro. Los siete servicios internos, cuando están configurados y registrados, aparecen desde Service Monitor sin generar comprobaciones duplicadas.
+
+Los monitores conservan detección de latencia, comprobaciones consecutivas, recuperación y cola de alertas por transición. Las sondas TLS existentes degradan ante vencimiento próximo. La sonda API institucional registra degradación si la clave sigue siendo válida pero vence dentro de 14 días. El token dedicado de NIVO no tiene fecha de vencimiento y se sustituye desde el panel.
+
+No hay DDL adicional. En producción se requiere el SQL consolidado vigente, PHP del proyecto con iconv para el PDF y una sesión institucional autorizada. Los destinos externos y métricas privadas requieren autorización explícita. No se debe instalar un agente ni abrir puertos para publicar el código. La aceptación de entrega real de correo por Graph/SMTP y la publicación del SHA de v2.31.179 en WEB01 siguen pendientes.
+
 ## Infraestructura · v2.31.178
 
 Administración cifrada de sondas API y NIVO desde Monitoreo operativo. Se conservan systemd para WebSocket y las publicaciones, y el Cron existente para comprobaciones y alertas. Pendiente la aceptación funcional en WEB01.

@@ -1,5 +1,17 @@
 [
 {
+  "version": "2.31.179",
+  "date": "2026-12-12",
+  "title": "Centro de monitoreo institucional",
+  "title_en": "Institutional monitoring center",
+  "changes": [
+    "Resumen por producto y disponibilidad por hora. Sondas autenticadas e inventario institucional pendiente de configuración."
+  ],
+  "changes_en": [
+    "Product summary and hourly availability. Authenticated probes and an institutional inventory awaiting configuration."
+  ]
+},
+{
   "version": "2.31.178",
   "date": "2026-12-12",
   "title": "Sondas autenticadas en Monitoreo operativo",

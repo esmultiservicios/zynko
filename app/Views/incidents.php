@@ -1,4 +1,7 @@
 <?php
+if(($_SERVER['REQUEST_METHOD']??'')==='GET'&&isset($_GET['monitor_export'])){
+    zynkoInfrastructureExport(is_string($_GET['monitor_export'])?$_GET['monitor_export']:'');
+}
 $title='Centro de incidencias';
 require __DIR__.'/partials/top.php';
 $user=$_SESSION['user'];
@@ -229,4 +232,21 @@ document.addEventListener('DOMContentLoaded',()=>{
     <?php endif?>
 });
 </script>
+<script>
+(() => {
+  const panels=[...document.querySelectorAll('#infrastructure-monitors,#incidentListing')];
+  const panel=panels.at(-1);
+  if(!panel)return;
+  const footer=document.querySelector('footer:not(.infra-monitor-list-foot)');
+  function fit(){
+    const top=panel.getBoundingClientRect().top+window.scrollY;
+    const available=window.innerHeight-top-(footer?.offsetHeight||0)-16;
+    panel.style.setProperty('--zynko-monitor-height',Math.max(0,Math.floor(available))+'px');
+  }
+  window.addEventListener('resize',fit,{passive:true});
+  window.addEventListener('load',fit,{once:true});
+  fit();
+})();
+</script>
+
 <?php require __DIR__.'/partials/bottom.php';?>

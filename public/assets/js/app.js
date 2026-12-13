@@ -336,7 +336,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
 (()=>{
  const $=(s,c=document)=>c.querySelector(s), $$=(s,c=document)=>[...c.querySelectorAll(s)];
  const post=async(form)=>{const fd=form instanceof FormData?form:new FormData(form);const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd});return r.json();};
- const bindAjax=(sel,after)=>$$(sel).forEach(f=>f.addEventListener('submit',async e=>{e.preventDefault();const btn=e.submitter||$('button[type=submit],button:not([type])',f);if(btn?.disabled)return;if(btn){btn.disabled=true;btn.dataset.old=btn.innerHTML;btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Guardando…'}try{const j=await post(f);showNotify(j.ok?'success':'error',j.ok?'Listo':'No se pudo completar',j.message);if(j.ok&&after)after(j,f);}catch(x){showNotify('error','Error','No fue posible procesar la solicitud.');}finally{if(btn){btn.disabled=false;btn.innerHTML=btn.dataset.old||'Guardar'}}}));
+ const bindAjax=(sel,after,before)=>$$(sel).forEach(f=>f.addEventListener('submit',async e=>{e.preventDefault();const btn=e.submitter||$('button[type=submit],button:not([type])',f);if(btn?.disabled)return;if(btn){btn.disabled=true;btn.dataset.old=btn.innerHTML;btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Guardando…'}try{if(before&&!(await before(f)))return;const j=await post(f);showNotify(j.ok?'success':'error',j.ok?'Listo':'No se pudo completar',j.message);if(j.ok&&after)after(j,f);}catch(x){showNotify('error','Error','No fue posible procesar la solicitud.');}finally{if(btn){btn.disabled=false;btn.innerHTML=btn.dataset.old||'Guardar'}}}));
  // sidebar collapse + mobile
  const collapse=$('#sideCollapse'); if(zynkoUiPrefs.get('sidebar.collapsed','0')==='1')document.body.classList.add('sidebar-collapsed');collapse?.addEventListener('click',()=>{document.body.classList.toggle('sidebar-collapsed');zynkoUiPrefs.set('sidebar.collapsed',document.body.classList.contains('sidebar-collapsed')?'1':'0')});
  // A single disclosure controller for mouse, touch and keyboard.
@@ -477,13 +477,12 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  // deep links del menú lateral: Experiencia y otras secciones deben abrir y enfocarse realmente
  const focusHashSection=()=>{if(!location.hash)return;const target=document.getElementById(location.hash.slice(1));if(!target)return;requestAnimationFrame(()=>{target.scrollIntoView({behavior:'smooth',block:'start'});target.classList.add('hash-focus');setTimeout(()=>target.classList.remove('hash-focus'),1400)});};
  window.addEventListener('hashchange',focusHashSection);setTimeout(focusHashSection,120);
- bindAjax('#apiProbeForm',(j,form)=>form.reset());
- bindAjax('#webchatProbeForm');
- bindAjax('#testProbe-api,#testProbe-webchat');
- bindAjax('#revokeProbe-api,#revokeProbe-webchat',(j,form)=>{
-   if(form.id!=='revokeProbe-webchat')return;
-   const site=document.getElementById('monitorSite');
-   if(site){site.value='';if(window.jQuery)jQuery(site).trigger('change.select2');}
+ bindAjax('#apiProbeForm,#webchatProbeForm',()=>location.reload());
+ bindAjax('#testProbe-api,#testProbe-webchat',()=>location.reload());
+ bindAjax('#revokeProbe-api,#revokeProbe-webchat',()=>location.reload(),async()=>{
+   const confirm=await Swal.fire({icon:'warning',title:zynkoUiLang('¿Revocar credencial de monitoreo?','Revoke monitoring credential?'),
+     showCancelButton:true,confirmButtonText:zynkoUiLang('Revocar','Revoke'),allowOutsideClick:false});
+   return confirm.isConfirmed;
  });
  bindAjax('#domainMaintenanceForm',()=>location.reload());
  // user dropdown/logout with confirmation

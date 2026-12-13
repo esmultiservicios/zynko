@@ -306,7 +306,7 @@ final class ZynkoInfrastructureMonitor
         return compact('total','pages','page','entries');
     }
 
-    private function listFilter(string $state,string $search,int $catalogId):array
+    private function listFilter(string $state,string $search,int $catalogId,array $dimensions=[]):array
     {
         $where=' WHERE m.tenant_id=? AND m.retired_at IS NULL';
         $params=[$this->tenant];
@@ -327,22 +327,28 @@ final class ZynkoInfrastructureMonitor
                 AND c.archived_at IS NULL AND '.self::CATALOG_RELATIONS.')';
             $params[]=$catalogId;
         }
+        foreach(['server','environment'] as $dimension){
+            $value=$dimensions[$dimension]??'';
+            if($value==='')continue;
+            $where.=" AND JSON_UNQUOTE(JSON_EXTRACT(m.target_config,'$._inventory.".$dimension."'))=?";
+            $params[]=$value;
+        }
         return [$where,$params];
     }
 
-    public function countFiltered(string $state='',string $search='',int $catalogId=0):int
+    public function countFiltered(string $state='',string $search='',int $catalogId=0,array $dimensions=[]):int
     {
-        [$where,$params]=$this->listFilter($state,$search,$catalogId);
+        [$where,$params]=$this->listFilter($state,$search,$catalogId,$dimensions);
         $q=$this->db->prepare('SELECT COUNT(*) FROM infrastructure_monitors m'.$where);
         $q->execute($params);
         return (int)$q->fetchColumn();
     }
 
-    public function list(int $page=1,string $state="",string $search="",int $limit=20,int $catalogId=0):array
+    public function list(int $page=1,string $state="",string $search="",int $limit=20,int $catalogId=0,array $dimensions=[]):array
     {
         $limit=max(1,min(30,$limit));
         $offset=(max(1,min(10000,$page))-1)*$limit;
-        [$where,$params]=$this->listFilter($state,$search,$catalogId);
+        [$where,$params]=$this->listFilter($state,$search,$catalogId,$dimensions);
         $q=$this->db->prepare("SELECT m.*,r.checked_at,r.reason,r.response_ms,u.name AS owner_name,cat.name AS category_name,
               (SELECT ROUND(AVG(h.state IN ('up','degraded'))*100,1) FROM infrastructure_monitor_results h
                 WHERE h.tenant_id=m.tenant_id AND h.monitor_id=m.id AND h.checked_at>UTC_TIMESTAMP()-INTERVAL 30 DAY
@@ -355,6 +361,88 @@ final class ZynkoInfrastructureMonitor
             ".$where." ORDER BY m.product,m.label,m.id LIMIT ".($limit+1).' OFFSET '.$offset);
         $q->execute($params);
         return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function initializeInstitutionalMonitors(int $owner): int
+    {
+        if($this->tenant!==zynkoNamedPlatformTenantId($this->db))throw new DomainException('monitor_invalid_owner');
+        $inventory=[
+            'IZZY'=>['Producción','Demo','Contador','API'],
+            'CAMI'=>['Sitio público','Sistema clínico','Laboratorio','Demo','API'],
+            'ZYNKO'=>['Plataforma'],
+            'WEB01'=>['HTTPS','Apache','PHP-FPM','SSH','FTP/FTPS','SMTP','DNS','SSL/TLS','CPU','RAM','Espacio en disco','Servicios críticos','Respaldos'],
+            'WIN01'=>['Disponibilidad','Servicios Windows','Almacenamiento','Respaldos'],
+        ];
+        // API, NIVO, WebSocket and the database already have internal checks.
+        return $this->withCatalogWrite(function()use($inventory,$owner):int{
+            $select=$this->db->prepare('SELECT 1 FROM infrastructure_monitors WHERE tenant_id=? AND product=? AND label=? LIMIT 1');
+            $insert=$this->db->prepare("INSERT INTO infrastructure_monitors
+                (tenant_id,owner_id,product,label,target_code,state,notify,create_incident)
+                VALUES(?,?,?,?,'@institutional-pending','pending',0,0)");
+            $created=0;
+            foreach($inventory as $product=>$labels){
+                foreach($labels as $label){
+                    $select->execute([$this->tenant,$product,$label]);
+                    if($select->fetchColumn())continue;
+                    $insert->execute([$this->tenant,$owner,$product,$label]);
+                    ++$created;
+                }
+            }
+            return $created;
+        });
+    }
+
+    public function dimensionSummary(string $dimension): array
+    {
+        if(!in_array($dimension,['server','environment'],true))throw new InvalidArgumentException('Invalid dimension');
+        $query=$this->db->prepare("SELECT dimension_label label,COUNT(*) total,SUM(is_operational) operational
+            FROM (SELECT JSON_UNQUOTE(JSON_EXTRACT(target_config,'$._inventory.$dimension')) dimension_label,
+                enabled=1 AND (maintenance_until IS NULL OR maintenance_until<=UTC_TIMESTAMP()) AND state='up' is_operational
+                FROM infrastructure_monitors WHERE tenant_id=? AND retired_at IS NULL) monitors
+            WHERE dimension_label IS NOT NULL AND dimension_label<>'' GROUP BY dimension_label ORDER BY dimension_label");
+        $query->execute([$this->tenant]);
+        return $query->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function exportRows(string $state,string $search,int $catalogId,array $dimensions): array
+    {
+        [$where,$params]=$this->listFilter($state,$search,$catalogId,$dimensions);
+        $query=$this->db->prepare("SELECT m.product,m.label,
+            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(m.target_config,'$._inventory.server')),''),
+            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(m.target_config,'$._inventory.environment')),''),
+            CASE WHEN m.enabled=0 THEN 'inactive' WHEN m.maintenance_until>UTC_TIMESTAMP() THEN 'maintenance' ELSE m.state END,
+            COALESCE(r.response_ms,''),COALESCE(r.checked_at,'')
+            FROM infrastructure_monitors m LEFT JOIN infrastructure_monitor_results r ON r.id=(
+                SELECT h.id FROM infrastructure_monitor_results h WHERE h.tenant_id=m.tenant_id AND h.monitor_id=m.id
+                    ORDER BY h.checked_at DESC,h.id DESC LIMIT 1)
+            $where ORDER BY m.product,m.label,m.id");
+        $query->execute($params);
+        return $query->fetchAll(PDO::FETCH_NUM);
+    }
+
+    public function productSummary(): array
+    {
+        $q=$this->db->prepare("SELECT product,COUNT(*) total,
+            SUM(enabled=1 AND (maintenance_until IS NULL OR maintenance_until<=UTC_TIMESTAMP()) AND state='up') operational
+            FROM infrastructure_monitors WHERE tenant_id=? AND retired_at IS NULL GROUP BY product ORDER BY product");
+        $q->execute([$this->tenant]);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function hourlyAvailability(): array
+    {
+        $q=$this->db->prepare("SELECT m.product,DATE_FORMAT(r.checked_at,'%Y-%m-%d %H:00:00') hour_slot,
+            COUNT(*) samples,SUM(r.state='down') down_samples,SUM(r.state='degraded') degraded_samples
+            FROM infrastructure_monitor_results r
+            JOIN infrastructure_monitors m ON m.id=r.monitor_id AND m.tenant_id=r.tenant_id
+            WHERE r.tenant_id=? AND m.retired_at IS NULL
+              AND r.checked_at >= DATE_FORMAT(UTC_TIMESTAMP()-INTERVAL 23 HOUR,'%Y-%m-%d %H:00:00')
+              AND r.state IN ('up','degraded','down')
+            GROUP BY m.product,hour_slot");
+        $q->execute([$this->tenant]);
+        $hours=[];
+        foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row)$hours[$row['product']][$row['hour_slot']]=$row;
+        return $hours;
     }
 
     public function availability():?float
@@ -443,9 +531,14 @@ final class ZynkoInfrastructureMonitor
             if(!$date||$date->format('Y-m-d\TH:i')!==$maintenance)throw new DomainException('monitor_maintenance_date');
             $maintenance=$date->format('Y-m-d H:i:s');
         }
+        $configuration=$custom??[];
+        foreach(['server','environment'] as $dimension){
+            $value=mb_substr(trim((string)($input['inventory_'.$dimension]??'')),0,80);
+            if($value!=='')$configuration['_inventory'][$dimension]=$value;
+        }
         $values=[
             'owner_id'=>$owner,'target_code'=>$target,'product'=>$product,'label'=>$label,
-            'target_config'=>$custom?json_encode($custom,JSON_THROW_ON_ERROR):null,
+            'target_config'=>$configuration?json_encode($configuration,JSON_THROW_ON_ERROR):null,
             'category_id'=>$categoryId?:null,'group_id'=>$groupId?:null,
             'description'=>mb_substr((string)($input['description']??''),0,500),
             'method'=>($input['method']??'')==='HEAD'?'HEAD':'GET',
@@ -494,6 +587,7 @@ final class ZynkoInfrastructureMonitor
         if((int)$q->fetchColumn()!==1)throw new DomainException('monitor_busy');
         try{
             $monitor=$this->get($id);
+            if($monitor['target_code']==='@institutional-pending')throw new DomainException('invalid_target');
             if(!$monitor['enabled'])throw new DomainException('monitor_disabled');
             if(!empty($monitor['maintenance_until'])&&$monitor['maintenance_until']>gmdate('Y-m-d H:i:s'))throw new DomainException('monitor_maintenance');
             $result=$this->probe($monitor);
@@ -707,7 +801,7 @@ final class ZynkoInfrastructureMonitor
         $q=$this->db->prepare('SELECT GET_LOCK(?,0)');$q->execute([$lock]);
         if((int)$q->fetchColumn()!==1)return;
         try{
-            $q=$this->db->prepare('SELECT * FROM infrastructure_monitors WHERE tenant_id=? AND enabled=1 AND retired_at IS NULL AND next_check_at<=UTC_TIMESTAMP() ORDER BY next_check_at,id LIMIT 12');
+            $q=$this->db->prepare('SELECT * FROM infrastructure_monitors WHERE tenant_id=? AND enabled=1 AND retired_at IS NULL AND target_code<>\'@institutional-pending\' AND next_check_at<=UTC_TIMESTAMP() ORDER BY next_check_at,id LIMIT 12');
             $q->execute([$this->tenant]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
             $deadline=hrtime(true)+18000000000;
             foreach($rows as $monitor){
