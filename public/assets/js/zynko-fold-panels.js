@@ -104,6 +104,7 @@
       const preview=layout.querySelector(':scope > .nivo-webchat-rail');
       if(preview)layout.insertBefore(left,preview);else layout.prepend(left);
       entries.forEach(([id])=>left.append(sections[id]));
+      if(sections.design)sections.design.id='design';
       const show=key=>{
         if(!sections[key])return;
         entries.forEach(([id])=>sections[id].classList.toggle('zynko-webchat-section-hidden',id!==key));
@@ -111,9 +112,9 @@
       };
       // Select2 emits change through jQuery; addEventListener alone does not observe that event.
       // Bind both event systems without changing the original select, its options or existing handlers.
-      select.addEventListener('change',()=>show(select.value));
+      select.addEventListener('change',()=>navigate(select.value));
       if(window.jQuery){
-        jQuery(select).on('change.zynkoWebchatSections',()=>show(select.value));
+        jQuery(select).on('change.zynkoWebchatSections',()=>navigate(select.value));
       }
       // Reuse Select2 with its searchable dropdown. The plugin remains the single visible selector.
       if(window.jQuery&&jQuery.fn.select2){
@@ -125,12 +126,10 @@
         const q=search.value.trim().toLocaleLowerCase();clear.hidden=!q;
         if(!q)return;
         const first=entries.find(([,title])=>title.toLocaleLowerCase().includes(q));
-        if(first)show(first[0]);
+        if(first)navigate(first[0]);
       });
       clear.addEventListener('click',()=>{search.value='';clear.hidden=true;search.focus()});
-      const showLocation=()=>show(location.hash==='#installations'?'installations':'design');
-      window.addEventListener('hashchange',showLocation);
-      showLocation();
+      const navigate=zynkoSectionHistory(key=>entries.some(([id])=>id===key)?key:entries[0]?.[0],show);
       root.classList.add('zynko-webchat-ready');
     }
   }

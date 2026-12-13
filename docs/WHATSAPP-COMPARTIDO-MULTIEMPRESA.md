@@ -1,5 +1,9 @@
 # WhatsApp multiempresa · Alcance y plan maestro
 
+## Infraestructura · v2.31.177
+
+Se corrigió la entrada directa desde el Dashboard y la sincronización de secciones en Configuración, NIVO IA y NIVO Web Chat. Queda pendiente la matriz autenticada de todos los accesos en Laragon.
+
 ## Infraestructura · v2.31.176
 
 WEB01 confirmó dos publicaciones consecutivas con **Update from Remote → Deploy HEAD Commit**. La segunda tardó 148 segundos y dejó v2.31.175 accesible con WebSocket operativo. SHA informado: `3fd6c80ab1ca6b935288bbfb03d405a690c3821d`.

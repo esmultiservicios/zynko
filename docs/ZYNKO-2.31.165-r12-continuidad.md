@@ -1,5 +1,13 @@
 # ZYNKO v2.31.165-r12 · Continuidad y matriz
 
+## v2.31.177 · Destinos del Dashboard
+
+Configuración inicializaba el primer panel sin resolver el hash. El navegador de secciones lee ahora el destino inicial y responde al historial. El selector conserva formularios en el DOM. Se alinearon los selectores equivalentes de NIVO IA y NIVO Web Chat y el estado activo del submenú.
+
+Inventario revisado en código. Bandeja y detalles de conversación, NIVO Web Chat, NIVO IA, Canales, Automatizaciones, Correo, Encuestas, Documentación, sitio público, paginación y enlaces legales. Los accesos de Salud y Servicios críticos apuntan a server-health, Monitoreo y alertas a service-monitor y Aprendizaje pendiente a la cola learning. Los accesos personalizados respetan plan y permisos existentes. El servidor conserva la autorización definitiva.
+
+Edge con perfil temporal, a 390, 820 y 1440 px. El controlador real abrió directamente Salud y Aprendizaje, seleccionó otra sección, volvió por historial y conservó un dato editado. zynko.test no respondió. Quedan pendientes la matriz autenticada de clics, recarga, Adelante y el selector Select2 en la instancia completa.
+
 ## v2.31.176 · Optimización de publicaciones
 
 **Prueba independiente de estáticos aprobada en Laragon.** El diff histórico `f0986b9^` → `f0986b9` cambia únicamente `public/assets/js/app.js` y se clasificó como `static-full`. La prueba usó el publicador de v2.31.176 en directorios aislados con los archivos requeridos añadidos al fixture histórico. Apache sirvió HTTP 503 durante la ventana. La alteración deliberada del JavaScript hizo fallar la comprobación del hash y la reversión recuperó el original. La publicación posterior conservó el PHP y el archivo persistente del fixture. Tras reabrir, Apache devolvió 200 con los bytes nuevos al presentar el ETag anterior, y 304 al presentar el nuevo. Candidato listo para publicación. Queda pendiente comprobar la publicación de v2.31.176 en WEB01.

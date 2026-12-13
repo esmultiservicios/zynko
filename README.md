@@ -1,3 +1,7 @@
+# ZYNKO v2.31.177 · Navegación del Dashboard
+
+Los enlaces a Salud del sistema, Monitoreo y Aprendizaje abren su sección. Los selectores de Configuración, NIVO IA y NIVO Web Chat sincronizan la sección con el historial del navegador y conservan las ediciones en memoria.
+
 # ZYNKO v2.31.176 · Publicación y mantenimiento
 
 Consulta la [política de publicación y mantenimiento](docs/CPANEL_GIT_DEPLOYMENT.md).

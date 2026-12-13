@@ -12,6 +12,19 @@ function zynkoInboxDocument(message) {
  return null;
 }
 const app=document.querySelector('.app');
+// Keep section history on the same document so unsaved form fields survive.
+const zynkoSectionHistory=(resolve,show)=>{
+  const sync=()=>show(resolve(location.hash.slice(1)));
+  window.addEventListener('hashchange',sync);
+  window.addEventListener('popstate',sync);
+  window.addEventListener('pageshow',event=>{if(event.persisted)sync();});
+  sync();
+  return key=>{
+    if(location.hash!=='#'+key)history.pushState(history.state,'','#'+key);
+    sync();
+    window.dispatchEvent(new Event('zynko:sectionchange'));
+  };
+};
 const zynkoUiLang=(es,en)=>document.documentElement.lang==='en'?en:es;
 
 // Retry only operations the server explicitly stopped at its identity gate.
@@ -331,6 +344,16 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  let anchor=null,closeTimer=0;
  const linksFor=link=>window.ZYNKO_MENUS?.[link?.dataset.menu]||[];
  const menuLink=target=>target instanceof Element?target.closest('#sidebar nav a[data-menu]'):null;
+ const syncFlyoutLocation=()=>fly?.querySelectorAll('a').forEach(item=>{
+       const target=new URL(item.href),current=new URL(location.href);
+       const queryMatches=[...target.searchParams].every(([name,value])=>current.searchParams.get(name)===value);
+       const defaultAnchor={settings:'#identity',chatbot:'#behavior',webchat:'#design'};
+       const defaultHash=defaultAnchor[current.searchParams.get('page')]||'';
+       const active=queryMatches&&(target.hash||defaultHash)===(current.hash||defaultHash);
+       if(active)item.setAttribute('aria-current','location');
+       else item.removeAttribute('aria-current');
+ });
+ for(const event of ['hashchange','popstate','zynko:sectionchange','pageshow'])window.addEventListener(event,syncFlyoutLocation);
  const clearFlyoutClose=()=>clearTimeout(closeTimer);
  const closeFlyout=(restore=false)=>{
    clearFlyoutClose();
@@ -384,6 +407,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
      item.append(glyph,caption);
      return item;
    }));
+   syncFlyoutLocation();
    anchor=link;
    link.setAttribute('aria-expanded','true');
    fly.style.cssText='';
@@ -451,7 +475,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    window.visualViewport?.addEventListener('scroll',positionFlyout,{passive:true});
  }
  // deep links del menú lateral: Experiencia y otras secciones deben abrir y enfocarse realmente
- const focusHashSection=()=>{if(!location.hash)return;const target=document.querySelector(location.hash);if(!target)return;requestAnimationFrame(()=>{target.scrollIntoView({behavior:'smooth',block:'start'});target.classList.add('hash-focus');setTimeout(()=>target.classList.remove('hash-focus'),1400)});};
+ const focusHashSection=()=>{if(!location.hash)return;const target=document.getElementById(location.hash.slice(1));if(!target)return;requestAnimationFrame(()=>{target.scrollIntoView({behavior:'smooth',block:'start'});target.classList.add('hash-focus');setTimeout(()=>target.classList.remove('hash-focus'),1400)});};
  window.addEventListener('hashchange',focusHashSection);setTimeout(focusHashSection,120);
  bindAjax('#apiProbeForm',(j,form)=>form.reset());
  bindAjax('#webchatProbeForm');
