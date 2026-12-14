@@ -10,11 +10,16 @@ require_once __DIR__.'/../app/Support/DeploymentWriterGate.php';
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 
 try {
-    $options=getopt('', ['tenant:','channel:','event-file:','signature-file:','apply','ids:','message:','from:','to:','estimate-utc:','confirm:']);
+    $options=getopt('', ['tenant:','channel:','event-file:','signature-file:','only-id:','apply','ids:','message:','from:','to:','estimate-utc:','confirm:']);
     $tenant=filter_var($options['tenant']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $channelId=filter_var($options['channel']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     if(!$tenant||!$channelId)throw new DomainException('Se requieren --tenant y --channel.');
     $root=dirname(__DIR__);
+    $only=null;
+    if(isset($options['only-id'])){
+        $only=filter_var($options['only-id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+        if(!$only||isset($options['ids'])||isset($options['message']))throw new DomainException('Use --only-id=ID únicamente con el evento firmado.');
+    }
     $apply=array_key_exists('apply',$options);
     if($apply)ZynkoDeploymentWriterGate::enter($root);
     $env=@parse_ini_file(zynkoEnvFile($root),false,INI_SCANNER_RAW);
@@ -60,6 +65,7 @@ try {
             $matches=$lookup->fetchAll(PDO::FETCH_ASSOC);
             if(count($matches)!==1){$results[]=['result'=>count($matches)?'ambiguous':'missing'];continue;}
             $match=$matches[0];$message=(int)$match['id'];
+            if($only!==null&&$message!==$only)continue;
             $utc=gmdate('Y-m-d H:i:s',$stamp);
             $result=$match['sent_utc']===null?($apply?'recovered':'eligible'):($match['sent_utc']===$utc?'verified':'conflict');
             if($result==='recovered'){

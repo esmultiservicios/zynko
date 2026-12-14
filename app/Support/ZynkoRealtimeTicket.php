@@ -55,7 +55,6 @@ final class ZynkoRealtimeTicket
         $tenant=(int)$claims['tenant_id'];
         $plan=zynkoPlanContext($db,$tenant,false);
         if ($claims['aud']==='webchat') return zynkoPlanAllowsChannel($plan,'webchat');
-        return zynkoPlanAllowsModule($plan,'inbox')
-            || (in_array($membership,['owner','admin'],true) && $tenant===zynkoPlatformTenantId($db));
+        return zynkoPlanAllowsModule($plan,'inbox');
     }
 }

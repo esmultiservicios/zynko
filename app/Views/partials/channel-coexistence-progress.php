@@ -15,6 +15,14 @@ $historyDeclined = ($rowSettings['coexistence_history_sharing'] ?? '') === 'decl
 $lifecycle = $rowSettings['coexistence_lifecycle'] ?? [];
 ?>
 <div class="channel-tile-copy">
+    <?php foreach(['smb_app_state_sync'=>$linkText('Contactos','Contacts'),'history'=>$linkText('Historial','History')] as $topic=>$caption):
+        $job=$rowSettings['coexistence_sync'][$topic]??null;if(!$job)continue;?>
+        <small><?=htmlspecialchars($caption)?> · <?=match($job['state']??''){
+            'accepted'=>$linkText('Solicitud aceptada','Request accepted'),
+            'requested'=>$linkText('En espera de confirmación','Awaiting confirmation'),
+            default=>$linkText('Sin confirmar. No repetir.','Unconfirmed. Do not retry.')
+        }?></small>
+    <?php endforeach?>
     <?php if($historyDeclined):?>
         <small><?=zynkoUiText('El negocio no compartió el historial.')?></small>
     <?php elseif($historyProgress!==false):?>
@@ -34,3 +42,23 @@ $lifecycle = $rowSettings['coexistence_lifecycle'] ?? [];
         <small><?=zynkoUiText('Revisa WhatsApp Business y valida la autorización del canal existente.')?></small>
     <?php endif;?>
 </div>
+
+<?php if(empty($zynkoPlanContext['institutional'])&&$row['status']==='connected'&&ChannelIdentity::phone((string)$row['display_address'])!==MetaCoexistence::PHONE&&($rowSettings['import_until']??0)>time()&&empty($rowSettings['import_choice'])):?>
+<form method="post" action="?action=initial_import" class="info-form">
+<input type="hidden" name="csrf" value="<?=authCsrfToken()?>"><input type="hidden" name="channel" value="<?=(int)$row['id']?>">
+<b><?=$linkText('Sincronización inicial opcional','Optional initial sync')?></b>
+<small><?=$linkText('Seleccione solo lo que autoriza. La decisión es única. Mantenga WhatsApp abierto.','Select only what you authorize. One decision only. Keep WhatsApp open.')?></small>
+<label><input type="checkbox" name="imports[]" value="smb_app_state_sync"> <?=$linkText('Importar contactos existentes','Import existing contacts')?></label>
+<?php if(!$historyDeclined):?><label><input type="checkbox" name="imports[]" value="history"> <?=$linkText('Importar conversaciones anteriores','Import past conversations')?></label><?php endif?>
+<button class="primary" name="choice" value="continue"><i class="fa-solid fa-arrow-right"></i> <?=$linkText('Continuar','Continue')?></button>
+<button class="soft" name="choice" value="start_empty"><i class="fa-solid fa-comment"></i> <?=$linkText('Comenzar desde cero','Start fresh')?></button>
+<button class="soft" name="choice" value="skip"><i class="fa-solid fa-forward"></i> <?=$linkText('Omitir importación','Skip import')?></button>
+</form>
+<?php elseif(isset($rowSettings['import_choice'])):?><small><?=$linkText('Decisión registrada','Choice saved')?> · <?=match($rowSettings['import_choice']){
+    'start_empty'=>$linkText('Comenzar desde cero','Start fresh'),
+    'skip'=>$linkText('Importación omitida','Skipped import'),
+    'history'=>$linkText('Historial','History'),
+    'smb_app_state_sync'=>$linkText('Contactos','Contacts'),
+    default=>$linkText('Contactos e historial','Contacts and history')
+}?></small>
+<?php elseif(isset($rowSettings['import_until'])):?><small><?=$linkText('Importación no disponible','Import unavailable')?></small><?php endif?>

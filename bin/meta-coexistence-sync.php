@@ -4,6 +4,7 @@ declare(strict_types=1);
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 $options=getopt('', ['account:','phone:','onboarded-at:','confirm-unrequested','recover']);
 $recover=array_key_exists('recover',$options);
+if(!$recover){fwrite(STDERR,"Importación institucional omitida. Utilice Canales para nuevos clientes.\n");exit(2);}
 $account=$options['account']??'';
 $phone=$options['phone']??'';
 $onboarded=$options['onboarded-at']??'';

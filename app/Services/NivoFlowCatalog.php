@@ -27,6 +27,9 @@ final class NivoFlowCatalog
     {
         $flows=$this->query('SELECT f.id,f.name,f.revision,(SELECT MAX(v.number) FROM nivo_flow_versions v WHERE v.tenant_id=f.tenant_id AND v.flow_id=f.id) latest FROM nivo_flows f WHERE f.tenant_id=? AND f.archived_at IS NULL ORDER BY f.name,f.id')->fetchAll(PDO::FETCH_ASSOC);
         $channels=$this->query("SELECT c.id,c.name,c.type,c.status,c.settings_json,x.flow_id,x.version FROM channels c LEFT JOIN nivo_flow_channels x ON x.tenant_id=c.tenant_id AND x.channel_id=c.id WHERE c.tenant_id=? AND c.type IN ('webchat','whatsapp','messenger','instagram','telegram','x') ORDER BY c.name")->fetchAll(PDO::FETCH_ASSOC);
+        require_once __DIR__.'/../Support/Plan.php';
+        $plan=zynkoPlanContext($this->db,$this->tenant);
+        $channels=array_values(array_filter($channels,fn($channel)=>zynkoPlanAllowsChannel($plan,$channel['type'])));
         $policy=$this->query('SELECT channel_policy_json FROM bot_profiles WHERE tenant_id=?')->fetchColumn();
         $rules=json_decode((string)$policy,true)?:[];
         foreach($channels as &$channel){

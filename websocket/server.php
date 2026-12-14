@@ -484,7 +484,7 @@ while (true) {
                 "SELECT e.id,e.tenant_id,e.event_type,e.entity_type,e.entity_id,e.payload_json,e.created_at,
                     COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.conversation_id')),
                         IF(e.entity_type='conversation',e.entity_id,NULL)) AS scoped_conversation,
-                    c.id AS visible_conversation,c.deleted_at
+                    c.id AS visible_conversation,c.deleted_at,(SELECT ch.type FROM channels ch WHERE ch.tenant_id=c.tenant_id AND ch.id=c.channel_id) AS authorized_type
                  FROM realtime_events e LEFT JOIN conversations c ON c.tenant_id=e.tenant_id AND c.api_only=0
                     AND c.id=CAST(COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.conversation_id')),
                         IF(e.entity_type='conversation',e.entity_id,NULL)) AS UNSIGNED)
@@ -494,6 +494,7 @@ while (true) {
 
             foreach ($statement as $event) {
                 $lastEvent = max($lastEvent, (int) $event['id']);
+                if($event['visible_conversation']&&!zynkoPlanAllowsChannel(zynkoPlanContext($pdo,(int)$event['tenant_id']),(string)$event['authorized_type']))continue;
                 if ((int)$event['scoped_conversation'] > 0 && (!$event['visible_conversation']
                     || ($event['deleted_at'] !== null && $event['event_type'] !== 'conversation.deleted'))) continue;
                 $data = json_decode((string) $event['payload_json'], true);

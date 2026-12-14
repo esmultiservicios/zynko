@@ -24,17 +24,17 @@ $whGroups=['received'=>['Recibidos','Received'],'processed'=>['Procesados','Proc
     'ignored'=>['Ignorados y motivo','Ignored and reason'],'rejected'=>['Rechazados y motivo','Rejected and reason'],
     'routing'=>['Destino de mensajes y ecos','Message and echo destination']];
 try{
-    $whQuery=appDb()->prepare("SELECT ch.id AS bound_channel_id,ch.name,ch.status,h.*,
+    $whQuery=appDb()->prepare("SELECT ch.id AS bound_channel_id,ch.name,ch.type AS bound_type,ch.token_expires_at,ch.status,h.*,
         (SELECT MAX(m.created_at) FROM conversations c JOIN messages m ON m.tenant_id=c.tenant_id AND m.conversation_id=c.id
           WHERE c.tenant_id=ch.tenant_id AND c.channel_id=ch.id AND m.direction='in') AS inbound_at,
         (SELECT MAX(m.sent_at) FROM conversations c JOIN messages m ON m.tenant_id=c.tenant_id AND m.conversation_id=c.id
           WHERE c.tenant_id=ch.tenant_id AND c.channel_id=ch.id AND m.direction='out' AND m.status IN ('sent','delivered','read')) AS outbound_at
         FROM channels ch LEFT JOIN channel_webhook_health h ON h.tenant_id=ch.tenant_id AND h.channel_id=ch.id
-        WHERE ch.tenant_id=? AND ch.type='whatsapp' AND ch.status<>'disconnected'
+        WHERE ch.tenant_id=? AND ch.type IN ('whatsapp','messenger') AND ch.status<>'disconnected'
           AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(ch.settings_json,'$.provider_mode')),'meta_cloud')<>'qr_bridge'
         ORDER BY ch.id DESC LIMIT 30");
     $whQuery->execute([(int)$_SESSION['user']['tenant_id']]);
-    $whRows=$whQuery->fetchAll(PDO::FETCH_ASSOC);
+    $whRows=array_filter($whQuery->fetchAll(PDO::FETCH_ASSOC),fn($wh)=>zynkoPlanAllowsChannel($zynkoPlanContext,$wh['bound_type']));
     $batches=appDb()->prepare('SELECT received_at,http_status,reason,details_json FROM channel_webhook_batches
         WHERE tenant_id=? AND channel_id=? ORDER BY id DESC LIMIT 10');
     foreach($whRows as &$channel){
@@ -48,7 +48,7 @@ try{
 <section class="panel spaced" id="channelWebhookHealth">
     <div class="panel-head premium-card-head">
         <span class="premium-card-head-icon"><i class="fa-brands fa-whatsapp" aria-hidden="true"></i></span>
-        <div><b><?=$whText('Recepción de WhatsApp','WhatsApp inbound diagnostics')?></b>
+        <div><b><?=$whText('Recepción de WhatsApp y Messenger','WhatsApp and Messenger inbound diagnostics')?></b>
             <small><?=$whText('Eventos autorizados y actividad de cada conexión.','Authorized events and activity for each connection.')?></small></div>
     </div>
     <div class="record-detail-grid">
@@ -67,6 +67,11 @@ try{
       <article class="record-detail-section">
         <h3><?=$whEscape($wh['name'])?></h3><p><?=$whEscape($whReason)?></p>
         <dl>
+            <dt><?=$whText('Acceso comercial','Commercial access')?></dt><dd><?=zynkoPlanAllowsChannel($zynkoPlanContext,$wh['bound_type'])?$whText('Autorizado','Authorized'):$whText('Excluido · channel_plan','Excluded · channel_plan')?></dd>
+            <dt><?=$whText('Proveedor','Provider')?></dt><dd><?=$wh['token_expires_at']&&strtotime($wh['token_expires_at'])<=time()?$whText('Credencial vencida. Reconecte.','Expired credential. Reconnect.'):$whEscape($wh['status'])?></dd>
+            <dt><?=$whText('Extremo a extremo','End to end')?></dt><dd><?=$whText('Confirme entrada y respuesta entregada en Bandeja. Si hay rechazo, revise permisos y suscripción de la página.','Confirm inbound and delivered reply in Inbox. Check permissions and Page subscription if rejected.')?></dd>
+            <dt><?=$whText('Conectividad entrante','Inbound connectivity')?></dt>
+            <dd><?=$wh['last_received_at']?$whText('Se recibió un evento firmado.','Signed event received.'):$whText('Sin evidencia de recepción','No receipt evidence')?></dd>
             <dt><?=$whText('Último webhook','Last webhook')?></dt><dd><?=$whEscape($wh['last_received_at']??'—')?><?=!empty($wh['last_received_at'])?' UTC':''?></dd>
             <dt><?=$whText('Último mensaje entrante','Latest incoming message')?></dt><dd><?=$whEscape($wh['inbound_at']??'—')?></dd>
             <dt><?=$whText('Último mensaje saliente','Latest outgoing message')?></dt><dd><?=$whEscape($wh['outbound_at']??'—')?></dd>
@@ -74,7 +79,7 @@ try{
             <dt>HTTP</dt><dd><?=$whEscape($wh['last_http']??'—')?></dd>
             <dt><?=$whText('Procesados / omitidos / rechazados','Processed / skipped / rejected')?></dt>
             <dd><?=(int)$wh['accepted_count']?> / <?=(int)$wh['skipped_count']?> / <?=(int)$wh['rejected_count']?></dd>
-            <dt><?=$whText('Suscripción en Meta','Meta subscription')?></dt><dd><?=$whText('Confirma en Meta el WABA suscrito y el evento messages.','Confirm the subscribed WABA and messages event in Meta.')?></dd>
+            <dt><?=$whText('Suscripción en Meta','Meta subscription')?></dt><dd><?=$wh['bound_type']==='messenger'?$whText('Compruebe la página y los eventos de mensajes, ecos, botones, entrega y lectura.','Check the Page and its message, echo, postback, delivery and read events.'):$whText('Confirma en Meta el WABA suscrito y el evento messages.','Confirm the subscribed WABA and messages event in Meta.')?></dd>
         </dl>
         <?php if(!empty($wh['batches'])):?>
         <details class="channel-webhook-batches">

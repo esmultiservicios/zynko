@@ -132,6 +132,7 @@ function zynkoRealtimePublishMessage(PDO $pdo, int $tenantId, int $messageId, ar
  */
 function zynkoInboxNotificationFeed(PDO $pdo, int $tenantId, ?int $after): array
 {
+    require_once __DIR__.'/Plan.php';
     if ($after === null) {
         $q = $pdo->prepare('SELECT COALESCE(MAX(id),0) FROM realtime_events WHERE tenant_id=?');
         $q->execute([$tenantId]);
@@ -156,6 +157,8 @@ function zynkoInboxNotificationFeed(PDO $pdo, int $tenantId, ?int $after): array
     foreach(array_slice($rows,0,50) as $row){
         $after=(int)$row['event_id'];
         unset($row['event_id']);
+        $plan??=zynkoPlanContext($pdo,$tenantId);
+        if(!zynkoPlanAllowsChannel($plan,$row['channel_type']))continue;
         $events[]=['event'=>'message.created','data'=>['contact_name'=>$row['contact_name'],'message'=>$row+['direction'=>'in']]];
     }
     return ['cursor'=>(string)$after,'events'=>$events,'more'=>count($rows)>50];
@@ -171,7 +174,10 @@ function zynkoInboxConversation(PDO $pdo, int $tenant, int $conversation): ?arra
         LEFT JOIN users u ON u.id=c.assigned_user_id
         WHERE c.tenant_id=? AND c.id=? AND c.deleted_at IS NULL AND c.api_only=0");
     $q->execute([$tenant,$conversation]);
-    return $q->fetch(PDO::FETCH_ASSOC)?:null;
+    $row=$q->fetch(PDO::FETCH_ASSOC);
+    if(!$row)return null;
+    require_once __DIR__.'/Plan.php';
+    return zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tenant),$row['channel_type'])?$row:null;
 }
 
 function zynkoInboxMessages(PDO $pdo,int $tenant,int $conversation,int $user=0,?int $message=null): array

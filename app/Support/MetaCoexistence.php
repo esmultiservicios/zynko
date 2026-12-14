@@ -62,14 +62,48 @@ final class MetaCoexistence
     }
 
     /** Start both one-shot requests only after the new channel can receive callbacks. */
-    public static function requestInitialSync(PDO $pdo, callable $graph, int $tenant, int $channel, string $phone, string $token, array $proof): array
+    public static function chooseImport(PDO $pdo,callable $graph,int $tenant,int $channel,array $cfg,array $form):string
     {
+        require_once __DIR__.'/Plan.php';
+        if(zynkoInstitutional($pdo,$tenant)||!zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tenant),'whatsapp'))throw new RuntimeException();
+        $q=$pdo->prepare("SELECT * FROM channels WHERE tenant_id=? AND id=? AND type='whatsapp' AND status='connected'");
+        $q->execute([$tenant,$channel]);$ch=$q->fetch();
+        if(!$ch||ChannelSecurity::mode($ch)!=='meta_coexistence'||ChannelIdentity::phone((string)$ch['display_address'])===self::PHONE)throw new RuntimeException();
+        $s=ChannelSecurity::settings($ch);
+        $choice=$form['choice']??'';
+        $types=$choice==='continue'?array_values(array_intersect(['smb_app_state_sync','history'],(array)($form['imports']??[]))):[];
+        if(!in_array($choice,['start_empty','skip','continue'],true)||($choice==='continue'&&!$types))throw new RuntimeException();
+        $phone=(string)$ch['external_phone_id'];
+        if($types){
+            self::requireSyncSchema($pdo);
+            $token=ChannelSecurity::secret($ch['token_ciphertext'],$cfg);
+            if(!$token||empty($cfg['META_APP_SECRET'])||empty($s['webhook_subscribed'])||empty($s['embedded_signup'])
+                ||($s['meta_app_id']??null)!==$cfg['META_APP_ID']||!ctype_digit($phone)||!empty($s['coexistence_sync'])
+                ||($ch['token_expires_at']&&strtotime($ch['token_expires_at'])<=time())
+                ||(in_array('history',$types,true)&&($s['coexistence_history_sharing']??'')==='declined'))throw new RuntimeException();
+        }
+        $save=$pdo->prepare("UPDATE channels SET settings_json=JSON_SET(settings_json,'$.import_choice',?,'$.import_decided_at',UNIX_TIMESTAMP())
+           WHERE tenant_id=? AND id=? AND status='connected' AND external_phone_id=? AND CAST(settings_json AS CHAR)=?
+           AND JSON_EXTRACT(settings_json,'$.import_choice') IS NULL
+           AND JSON_EXTRACT(settings_json,'$.import_until')>UNIX_TIMESTAMP()");
+        $save->execute([$types?implode(',',$types):$choice,$tenant,$channel,$phone,$ch['settings_json']]);
+        if(!$save->rowCount())throw new RuntimeException();
+        if(!$types)return 'Importación omitida. Se conservan los mensajes existentes.';
+        $proof=['appsecret_proof'=>hash_hmac('sha256',$token,$cfg['META_APP_SECRET'])];
+        $states=self::requestInitialSync($pdo,$graph,$tenant,$channel,$phone,$token,$proof,$types);
+        return array_diff($states,['accepted'])?'Resultado sin confirmar. Revise el progreso antes de continuar.':'Solicitudes aceptadas. Consulte el progreso en Canales.';
+    }
+
+    public static function requestInitialSync(PDO $pdo, callable $graph, int $tenant, int $channel, string $phone, string $token, array $proof,array $types=[]): array
+    {
+        require_once __DIR__.'/Plan.php';
+        if(!$types||array_diff($types,['history','smb_app_state_sync'])||zynkoInstitutional($pdo,$tenant)||!zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tenant),'whatsapp'))throw new RuntimeException('Se requiere consentimiento en Canales.');
         if ($pdo->inTransaction()) {
             throw new LogicException('Coexistence requires a committed channel before synchronization.');
         }
         self::requireSyncSchema($pdo);
         $statuses = [];
-        foreach (['smb_app_state_sync', 'history'] as $type) {
+        foreach ($types as $type) {
             $path = '$.coexistence_sync.'.$type;
             $identity = [$channel, $tenant, $phone];
             // Claim before the network call. A crash or ambiguous response must never cause a second POST.
@@ -77,8 +111,10 @@ final class MetaCoexistence
                 WHERE id=? AND tenant_id=? AND external_phone_id=? AND type='whatsapp' AND status='connected'
                 AND JSON_UNQUOTE(JSON_EXTRACT(settings_json, '$.provider_mode'))='meta_coexistence'
                 AND JSON_TYPE(JSON_EXTRACT(settings_json, '$.coexistence_sync'))='OBJECT'
+                AND FIND_IN_SET(?,JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.import_choice')))>0
+                AND JSON_EXTRACT(settings_json,'$.import_until')>UNIX_TIMESTAMP()
                 AND JSON_EXTRACT(settings_json, ?) IS NULL");
-            $claim->execute([$path, ...$identity, $path]);
+            $claim->execute([$path, ...$identity, $type,$path]);
             if ($claim->rowCount() !== 1) {
                 $statuses[$type] = 'already_attempted';
                 continue;

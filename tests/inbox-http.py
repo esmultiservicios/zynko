@@ -65,7 +65,7 @@ def main():
         sql(schema)
         sql(f"""
             INSERT INTO tenants(id,uuid,name,slug,status) VALUES
-              (1,UUID(),'ES MULTISERVICIOS','es-multiservicios-qa','active'),(2,UUID(),'Private Tenant QA','private-qa','active');
+              (1,'db3ff951-e88a-4631-a664-0321dfa24982','ES MULTISERVICIOS','es-multiservicios-qa','active'),(2,UUID(),'Private Tenant QA','private-qa','active');
             INSERT INTO users(id,uuid,name,email,password_hash,email_verified_at)
               VALUES (1,UUID(),'Inbox QA','inbox@example.invalid','{password_hash}',NOW());
             INSERT INTO tenant_users(tenant_id,user_id,role_code) VALUES (1,1,'admin');
@@ -153,7 +153,7 @@ def main():
                 f'DB_HOST="127.0.0.1"\nDB_PORT="{args.port}"\nDB_DATABASE="{db_name}"\n'
                 f'DB_USERNAME="{db_user}"\nDB_PASSWORD="{db_pass}"\nMETA_APP_SECRET="{secret}"\n'
                 f'WS_HOST="127.0.0.1"\nWS_PORT="{ws_port}"\nWS_PUBLIC_URL="ws://127.0.0.1:{ws_port}/"\n'
-                'ZYNKO_TRUSTED_HTTPS_PROXIES="127.0.0.1"\nZYNKO_PLATFORM_TENANT_ID="1"\n',
+                'ZYNKO_TRUSTED_HTTPS_PROXIES="127.0.0.1"\nZYNKO_PLATFORM_TENANT_ID="1"\nZYNKO_INSTITUTIONAL_TENANT_UUID="db3ff951-e88a-4631-a664-0321dfa24982"\n',
                 encoding="utf-8")
             env_file.chmod(0o600)
             router = path / "router.php"
@@ -308,6 +308,37 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
         INSERT INTO channel_verified_phones(phone,channel_id,tenant_id) VALUES('50489136844',1,1);
         UPDATE channels SET settings_json=JSON_SET(settings_json,'$.attention_mode','nivo') WHERE id=1;
     """)
+    sql("""INSERT INTO channels(id,tenant_id,uuid,type,name,status,external_account_id,settings_json)
+           VALUES(4,1,UUID(),'messenger','Messenger QA','connected','111100000',JSON_OBJECT('attention_mode','human'));""")
+    stamp=(int(time.time())-20)*1000
+    event_base={"sender":{"id":"987654321"},"recipient":{"id":"111100000"},"timestamp":stamp}
+    def messenger(event):
+        body=json.dumps({"object":"page","entry":[{"id":"111100000","messaging":[{**event_base,**event}]}]}).encode()
+        sig="sha256="+hmac.new(secret.encode(),body,hashlib.sha256).hexdigest()
+        assert deliver(body,sig)[0]==200
+    for _ in range(2):
+        messenger({"message":{"mid":"m.qa01","text":"QA Page inbound"}})
+        messenger({"timestamp":stamp+1000,"sender":event_base["recipient"],"recipient":event_base["sender"],
+                   "message":{"is_echo":True,"mid":"m.qa02","text":"QA Page echo"}})
+        messenger({"timestamp":stamp+2000,"postback":{"mid":"m.qa03","title":"QA Page choice"}})
+        messenger({"delivery":{"mids":["m.qa02"]},"timestamp":stamp+3000})
+        messenger({"read":{"watermark":stamp+4000},"timestamp":stamp+4000})
+    origins=sql("""SELECT CONCAT(m.direction,':',t.origin,':',m.status) FROM messages m
+       JOIN inbox_message_trace t ON t.message_id=m.id JOIN conversations c ON c.id=m.conversation_id
+       WHERE c.channel_id=4 AND c.tenant_id=1 AND c.api_only=0 ORDER BY t.sent_utc""")
+    assert origins.splitlines()==["in:messenger_live:received","out:messenger_echo:read","in:messenger_live:received"],origins
+    messenger({"message":{"mid":"m.qa04","text":"QA Messenger media","reply_to":{"mid":"m.qa02"},
+                          "attachments":[{"type":"image","payload":{"url":"https://qa.fbcdn.net/synthetic.jpg"}}]}})
+    messenger_cid=sql("SELECT id FROM conversations WHERE channel_id=4 LIMIT 1")
+    status,snapshot=request("?page=inbox&conversation="+messenger_cid+"&inbox_snapshot=1")
+    assert status==200 and 'qa.fbcdn.net' not in snapshot and 'channel-media.php' in snapshot
+    quoted=next(m for m in json.loads(snapshot)['data']['messages'] if m['body']=='QA Messenger media')
+    assert quoted['quote'] and 'QA Page echo' in str(quoted['quote'])
+    assert sql("SELECT COUNT(*) FROM channel_media_assets WHERE channel_id=4 AND tenant_id=1")=="1"
+    print("OK Messenger signed HTTP messages, echo, postback, delivery, read, repeated events on institutional API subscription",flush=True)
+    status,channels=request("?page=channels")
+    assert status==200 and "Messenger QA" in channels and "Todos los módulos y canales" in channels
+    print(run_qa(str(ROOT / "tests/link-qa.php")),flush=True)
     echo = message("wamid.qa_business", "QA salida WhatsApp Business", echo=True)
     echo["context"] = {"id": "wamid.qa_signed_ingress"}
     payload, signature = webhook("smb_message_echoes", "message_echoes", [echo])
@@ -366,6 +397,24 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
     sql("""UPDATE tenant_subscriptions s JOIN subscription_plans p ON p.code='pro' SET s.plan_id=p.id WHERE s.tenant_id=1;
         UPDATE channels SET settings_json=JSON_SET(settings_json,'$.attention_mode','human') WHERE id=1;""")
 
+    # Same fixture name and ID but a non-matching server binding must have commercial limits.
+    sql("""UPDATE tenants SET uuid=UUID() WHERE id=1;
+        UPDATE subscription_plans SET allowed_channels_json=JSON_ARRAY('whatsapp') WHERE code='pro';""")
+    status,limited=request("?page=channels")
+    assert status==200 and 'data-channel-type="messenger"' not in limited and 'Messenger QA' not in limited
+    page_cid=sql("SELECT id FROM conversations WHERE channel_id=4 LIMIT 1")
+    assert 'QA Page inbound' not in request("?page=inbox&conversation="+page_cid)[1]
+    assert 'QA Page inbound' not in request("?page=inbox&inbox_snapshot=1&conversation="+page_cid)[1]
+    messenger({"message":{"mid":"m.denied","text":"QA blocked"}})
+    assert sql("SELECT COUNT(*) FROM messages WHERE body='QA blocked'")=="0"
+    assert "channel_plan" in sql("SELECT details_json FROM channel_webhook_batches WHERE channel_id=4 ORDER BY id DESC LIMIT 1")
+    sql("""UPDATE subscription_plans SET allowed_channels_json=JSON_ARRAY('messenger') WHERE code='pro';""")
+    status,limited=request("?page=channels")
+    assert status==200 and 'data-channel-type="whatsapp"' not in limited and 'data-channel-type="messenger"' in limited
+    assert 'class="channel-validate" data-id="4"' in limited and 'class="channel-config" data-channel="messenger"' not in limited
+    sql("""UPDATE tenants SET uuid='db3ff951-e88a-4631-a664-0321dfa24982' WHERE id=1;
+        UPDATE subscription_plans SET allowed_channels_json=JSON_ARRAY('webchat','whatsapp','messenger','instagram') WHERE code='pro';""")
+    print("OK commercial allowlists, direct Inbox, snapshot, webhook denied and server binding restored",flush=True)
     from datetime import datetime, timezone
     epoch = int(datetime(2024, 12, 14, 3, 11, 21, tzinfo=timezone.utc).timestamp())
     payload, signature = webhook("messages", "messages", [message("wamid.qa_untraced", "QA fecha recuperable", at=epoch)])
@@ -373,6 +422,9 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
     (path / "clock-event.sig").write_text(signature, encoding="ascii")
     command = ["bin/inbox-recover-clock.php", "--tenant=1", "--channel=1",
                "--event-file=" + str(path / "clock-event.json"), "--signature-file=" + str(path / "clock-event.sig")]
+    untraced_id=sql("SELECT id FROM messages WHERE external_message_id='wamid.qa_untraced'")
+    assert json.loads(run_qa(*command,"--only-id=1","--apply"))["results"]==[]
+    command.append("--only-id="+untraced_id)
     for flags, state in [([], "eligible"), (["--apply"], "recovered"), (["--apply"], "verified")]:
         assert json.loads(run_qa(*command, *flags))["results"][0]["result"] == state
     unverified = sql("SELECT COUNT(*) FROM inbox_message_trace WHERE message_id=8;")

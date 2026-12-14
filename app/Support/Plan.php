@@ -405,9 +405,23 @@ function zynkoNamedPlatformTenantId(PDO $pdo): int {
     return (int)$query->fetchColumn();
 }
 
+// The server binding grants commercial entitlements only, never an administrative role.
+function zynkoInstitutional(PDO $db,int $tenant):bool {
+    require_once __DIR__.'/Environment.php';
+    $path=zynkoEnvFile(dirname(__DIR__,2));
+    $cfg=is_file($path)?parse_ini_file($path,false,INI_SCANNER_RAW):[];
+    $uuid=strtolower(trim((string)($cfg['ZYNKO_INSTITUTIONAL_TENANT_UUID']??'')));
+    if($tenant<1||filter_var($cfg['ZYNKO_PLATFORM_TENANT_ID']??null,FILTER_VALIDATE_INT)!==$tenant
+        ||!preg_match('/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/D',$uuid))return false;
+    $q=$db->prepare("SELECT uuid FROM tenants WHERE id=? AND status='active'");
+    $q->execute([$tenant]);
+    return hash_equals($uuid,strtolower((string)$q->fetchColumn()));
+}
+
 function zynkoPlanContext(PDO $pdo,int $tenantId,bool $platformOwner=false): array{
-    if($platformOwner)return [
-        'unrestricted'=>true,'has_plan'=>true,'plan_id'=>0,'plan_code'=>'platform','plan_name'=>'Plataforma','subscription_status'=>'active',
+    if(zynkoInstitutional($pdo,$tenantId))return [
+        'institutional'=>true,'active'=>true,
+        'unrestricted'=>true,'has_plan'=>true,'plan_id'=>0,'plan_code'=>'platform','plan_name'=>'Acceso institucional','subscription_status'=>'active',
         'max_users'=>null,'max_channels'=>null,'max_webchat_sites'=>null,'max_daily_chats'=>null,'max_monthly_chats'=>null,'allowed_channels'=>[],'modules'=>[],'is_free'=>false,'external_ai_included'=>true,'external_ai_monthly_tokens'=>null,'external_ai_channels'=>[]
     ];
     try{
@@ -440,6 +454,8 @@ function zynkoPlanAllowsModule(array $ctx,string $module): bool{
     if(($ctx['plan_code']??'')==='api_only')return !empty($ctx['active']) && in_array($module,['dashboard','channels','integrations','api','billing'],true) && !empty($ctx['modules'][$module]);
     if(empty($ctx['active']))return $module==='billing';
     if(($ctx['plan_code']??'')==='free'&&in_array($module,['chatbot','automations','integrations','api','email'],true))return false;
+    if($module==='webchat'&&!zynkoPlanAllowsChannel($ctx,'webchat'))return false;
+    if(array_key_exists($module,$ctx['modules']??[])&&!$ctx['modules'][$module]&&$module!=='billing')return false;
     if(in_array($module,['dashboard','inbox','channels','webchat','billing','onboarding','surveys','documentation','logs'],true))return true;
     $mods=$ctx['modules']??[];
     return !empty($mods[$module]);
@@ -454,6 +470,7 @@ function zynkoPlanAllowsChannel(array $ctx,string $channel): bool{
     if(empty($ctx['active']))return false;
     if(!empty($ctx['is_default_free'])||($ctx['plan_code']??'')==='free')return $channel==='webchat';
     $allowed=$ctx['allowed_channels']??[];
+    if(($ctx['plan_code']??'')==='api_only'&&$channel!=='whatsapp')return false;
     if(!$allowed)return true; // legacy paid plan without explicit channel matrix
     return in_array($channel,$allowed,true);
 }
@@ -522,6 +539,7 @@ function zynkoPlanExcessChannels(array $plan,array $rows): array {
     }return $excess;
 }
 function zynkoReconcilePlanChannels(PDO $pdo,int $tenantId,array $plan): void {
+    if(zynkoInstitutional($pdo,$tenantId))return;
      $own=!$pdo->inTransaction();if($own)$pdo->beginTransaction();try{
     $pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE')->execute([$tenantId]);
     $q=$pdo->prepare("SELECT id,type,status FROM channels WHERE tenant_id=? AND type<>'webchat' AND status<>'disconnected' ORDER BY FIELD(status,'connected','warning','pending'),id");$q->execute([$tenantId]);
@@ -565,6 +583,7 @@ function zynkoPlanCreateChat(PDO $pdo,int $tenantId,int $channelId,int $contactI
 }
 
 function zynkoApplyPlanEntitlements(PDO $pdo,int $tenantId,int $planId): void{
+    if(zynkoInstitutional($pdo,$tenantId))return;
     $q=$pdo->prepare('SELECT * FROM subscription_plans WHERE id=?');$q->execute([$planId]);$p=$q->fetch();if(!$p)return;
     $channels=zynkoDecodeList($p['allowed_channels_json']??null);
     $catalog=$pdo->query('SELECT code FROM channel_connector_catalog')->fetchAll(PDO::FETCH_COLUMN)?:[];

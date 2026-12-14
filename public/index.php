@@ -13,7 +13,7 @@ require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 require_once __DIR__.'/../app/Support/ZynkoCredentialMigration.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);
-$releaseVersion='2.31.190';
+$releaseVersion='2.31.191';
 require_once $root.'/app/Support/Language.php';
 require_once $root.'/app/Support/SecuritySessions.php';
 require_once $root.'/app/Support/LegalDocuments.php';
@@ -921,6 +921,56 @@ if(isset($_SESSION['user']) && ($_GET['action']??'')==='return_platform' && zynk
   unset($_SESSION['zynko_platform_context']);header('Location: ?page=companies');exit;
 }
 
+require_once $root.'/app/Support/MetaGraph.php';
+require_once $root.'/app/Services/MessengerLink.php';
+if(in_array($_GET['action']??'',['messenger_callback','messenger_begin','messenger_connect','initial_import'],true)){
+    header('Cache-Control: no-store');header('Referrer-Policy: no-referrer');
+    if(empty($_SESSION['user'])){header('Location: ?page=login');exit;}
+    $action=$_GET['action'];
+    try{
+        $pdo=appDb();$tid=(int)$_SESSION['user']['tenant_id'];$uid=(int)$_SESSION['user']['id'];
+        $cfg=envConfig(zynkoEnvFile($root));$graph=zynkoMetaGraph($cfg);
+        $plan=zynkoPlanContext($pdo,$tid);
+        $scope=$action==='initial_import'?'whatsapp':'messenger';
+        $role=$pdo->prepare("SELECT 1 FROM tenant_users tu JOIN users u ON u.id=tu.user_id JOIN tenants t ON t.id=tu.tenant_id
+            WHERE tu.tenant_id=? AND tu.user_id=? AND tu.role_code IN ('owner','admin') AND u.status='active' AND t.status='active'");
+        $role->execute([$tid,$uid]);
+        if(!$role->fetchColumn()||zynkoIsImpersonating()||!zynkoPlanAllowsModule($plan,'channels')||!zynkoPlanAllowsChannel($plan,$scope))throw new RuntimeException();
+        if($action!=='messenger_callback')assertAuthCsrf();
+        if($action==='initial_import'){
+            $id=(int)($_POST['channel']??0);
+            $result=MetaCoexistence::chooseImport($pdo,$graph,$tid,$id,$cfg,$_POST);
+            $notice=$result;
+        }else{
+            if(!MessengerLink::ready($cfg)||!zynkoChannelCatalogAvailable($pdo,'messenger'))throw new RuntimeException();
+            $owner=[$tid,$uid,hash('sha256',authCsrfToken())];
+            $id=(int)($_POST['channel']??0);
+            if($action==='messenger_begin'){
+                if($id){
+                    $q=$pdo->prepare("SELECT id FROM channels WHERE tenant_id=? AND id=? AND type='messenger'");
+                    $q->execute([$tid,$id]);if(!$q->fetchColumn())throw new RuntimeException();
+                }
+                zynkoPlanRequireConnection($pdo,$tid,$plan,'messenger',$id);
+                $url=MessengerLink::begin($cfg,$owner,$id);
+                header('Location: '.$url, true,303);exit;
+            }
+            if($action==='messenger_callback'){
+                MessengerLink::callback($graph,$cfg,$owner,$_GET);
+                $notice='Seleccione una página autorizada para continuar.';
+            }else{
+                $id=MessengerLink::connect($pdo,$graph,$cfg,$owner,(string)($_POST['page_id']??''));
+                $notice='Página vinculada. Compruebe la recepción y respuesta en Bandeja.';
+            }
+        }
+        zynkoPlatformAudit($pdo,$action,$tid,$uid,['channel_id'=>$id]);
+        $_SESSION['channel_oauth_notice']=['ok'=>true,'message'=>$notice];
+    }catch(Throwable $error){
+        error_log('ZYNKO '.$action.' '.get_class($error).' line '.$error->getLine());
+        $_SESSION['channel_oauth_notice']=['ok'=>false,'message'=>'No se completó la autorización. Revise permisos, vigencia, página y disponibilidad del canal.'];
+    }
+    header('Location: ?page=channels',true,303);exit;
+}
+
 if(($_GET['action']??'')==='channel_x_callback'){
   header('Cache-Control: no-store');header('Referrer-Policy: no-referrer');
   $flow=$_SESSION['channel_x_flow']??[];unset($_SESSION['channel_x_flow']);
@@ -1611,6 +1661,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
   if(in_array($action,['meta_signup_exchange','meta_signup_verify'],true)){
     $reply=function(bool $ok,string $message,array $data=[]):never{jsonOut($ok,$message,$data);};
     $cfg=envConfig(zynkoEnvFile($root));$production=(string)($_POST['production']??'')==='1';$mode=(string)($_POST['mode']??'cloud');
+    if(zynkoIsImpersonating()||!zynkoPlanAllowsModule($planCtx,'channels')||!zynkoPlanAllowsChannel($planCtx,'whatsapp'))$reply(false,'No autorizado.');
     $intent=(string)($_POST['intent']??'');$existingApp=$intent===MetaCoexistence::INTENT;
     $allowProduction=in_array(strtolower((string)($cfg['META_EMBEDDED_SIGNUP_ENABLED']??'0')),['1','true','yes'],true);
     if(!in_array($mode,['cloud','coexistence'],true)||empty($_SESSION['meta_signup_csrf'])||!hash_equals((string)$_SESSION['meta_signup_csrf'],(string)($_POST['csrf']??'')))$reply(false,'No autorizado.');
@@ -1622,13 +1673,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
     }elseif($production){if(!$allowProduction||!in_array($_SESSION['user']['role']??'',['owner','admin'],true)||!zynkoPlanAllowsChannel($planCtx,'whatsapp'))$reply(false,'Vinculación oficial todavía no habilitada.');if($mode==='coexistence'&&!in_array(strtolower((string)($cfg['META_COEXISTENCE_ENABLED']??'0')),['1','true','yes'],true))$reply(false,'Coexistence todavía no está habilitado.');}elseif(!isMainOwnerOnly())$reply(false,'No autorizado.');
     $appId=trim((string)($cfg['META_APP_ID']??'1466181682143463'));$secret=trim((string)($cfg['META_APP_SECRET']??''));
     if($secret==='')$reply(false,'Configure META_APP_SECRET en el servidor.');
-    $graph=function(string $path,array $params=[],string $token='',string $method='GET',array $body=[])use($cfg):array{
-      $url='https://graph.facebook.com/'.ChannelSecurity::version($cfg,'v27.0').'/'.$path.($params?'?'.http_build_query($params,'','&',PHP_QUERY_RFC3986):'');
-      $headers=$token!==''?['Authorization: Bearer '.$token,'Accept: application/json']:['Accept: application/json'];
-      $ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>8,CURLOPT_TIMEOUT=>20,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>$headers]);
-      if($method==='POST')curl_setopt_array($ch,[CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>json_encode((object)$body,JSON_THROW_ON_ERROR),CURLOPT_HTTPHEADER=>array_merge($headers,['Content-Type: application/json'])]);
-      $raw=curl_exec($ch);$status=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);unset($ch);$j=json_decode(is_string($raw)?$raw:'',true);if($status<200||$status>=300||!is_array($j)||isset($j['error']))throw new RuntimeException('Meta no autorizó la operación (HTTP '.$status.').');return $j;
-    };
+    $graph=zynkoMetaGraph($cfg);
     try{
       if($action==='meta_signup_exchange'){
         unset($_SESSION['meta_signup_pilot']);$code=trim((string)($_POST['code']??''));if($code===''||strlen($code)>4096)throw new RuntimeException('Código de autorización inválido.');
@@ -1689,6 +1734,11 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
             $settings['coexistence_sync']=(object)[];
           }
         }
+        if(!$existing&&$mode==='coexistence'){
+          $settings['coexistence_sync']=(object)[];
+          $settings['import_until']=$pilot['until']-300+86400;
+          if($target||zynkoInstitutional($pdo,$tid))$settings['import_choice']='start_empty';
+        }
         $exp=$expiration!==null?date('Y-m-d H:i:s',$expiration):null;$cipher=encryptSecret($token,'channel');$js=json_encode($settings,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);$display=$target?'+'.MetaCoexistence::PHONE:$data['display_phone_number'];$name=$target?'WhatsApp Business · 6844':mb_substr($data['verified_name']?:('WhatsApp '.$display),0,120);
         if($existing){$existingId=(int)$existing['id'];$pdo->prepare('UPDATE channels SET token_ciphertext=?,token_expires_at=?,settings_json=?,external_account_id=?,display_address=? WHERE id=? AND tenant_id=?')->execute([$cipher,$exp,$js,$waba,$display,$existingId,$tid]);}
         else{
@@ -1707,10 +1757,6 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
       unset($_SESSION['meta_signup_pilot']);
       if($target){
         $sync=[];
-        if(!$existing&&($cfg['META_COEXISTENCE_INITIAL_SYNC']??'0')==='1'){
-          // The browser exchange is bound to this owner and expires five minutes after receipt.
-          $sync=MetaCoexistence::requestInitialSync($pdo,$graph,$tid,$existingId,$phone,$token,$proof);
-        }
         $reply(true,'Meta verificó el número y la suscripción al webhook.',['channel_id'=>$existingId,'connected'=>true,'reconnected'=>(bool)$existing,'sync'=>$sync]);
       }
       $data['channel_id']=$existingId;$reply(true,'Cuenta autorizada. Valide el canal (Cloud puede requerir registro explícito del número).',$data);
@@ -1730,6 +1776,7 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
   }
   if($action==='channel_save'){
    $type=preg_replace('/[^a-z0-9_-]/','',strtolower($_POST['type']??''));if(!zynkoPlanAllowsChannel($planCtx,$type))throw new RuntimeException('Este canal no está incluido en tu plan actual.');
+   if(in_array($type,['messenger','instagram','whatsapp'],true)&&!isMainOwnerOnly()&&!($type==='whatsapp'&&($_POST['provider_mode']??'')==='qr_bridge'))throw new RuntimeException('Utiliza la vinculación oficial de Meta.');
    $cq=$pdo->prepare('SELECT connector_ready,visible,linkable,name catalog_name FROM channel_connector_catalog WHERE code=? LIMIT 1');$cq->execute([$type]);$connector=$cq->fetch();if(!$connector||(int)$connector['connector_ready']!==1)throw new RuntimeException('Este canal todavía no tiene un conector funcional implementado.');
    $name=trim($_POST['name']??'');if($name==='')throw new RuntimeException('Ingresa el nombre del canal.');
    $id=max(0,(int)($_POST['id']??0));$old=[];$wasExisting=$id>0;
@@ -2094,8 +2141,9 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    $enabled=isset($_POST['enabled'])?1:0;$mode=$_POST['mode']??'hybrid';if(!in_array($mode,['rules','hybrid'],true))$mode='hybrid';$min=$_POST['min_confidence']??'medium';if(!in_array($min,['low','medium','high'],true))$min='medium';$learn=$_POST['learn_mode']??'review';if(!in_array($learn,['off','review'],true))$learn='review';$tone=$_POST['tone']??'professional';if(!in_array($tone,['professional','friendly','concise'],true))$tone='professional';$maxLen=max(180,min(1500,(int)($_POST['max_response_length']??700)));$keywords=mb_substr(trim($_POST['handoff_keywords']??'agente, asesor, persona, humano, representante'),0,500);$handoff=json_encode(['min_confidence'=>$min,'auto_handoff'=>isset($_POST['auto_handoff']),'learn_mode'=>$learn,'tone'=>$tone,'max_response_length'=>$maxLen,'handoff_keywords'=>$keywords],JSON_UNESCAPED_UNICODE);
    $hours=json_encode(['enabled'=>isset($_POST['business_hours_enabled']),'start'=>preg_match('/^([01]\d|2[0-3]):[0-5]\d$/',$_POST['business_start']??'')?$_POST['business_start']:'08:00','end'=>preg_match('/^([01]\d|2[0-3]):[0-5]\d$/',$_POST['business_end']??'')?$_POST['business_end']:'17:00','saturday_start'=>preg_match('/^([01]\d|2[0-3]):[0-5]\d$/',$_POST['saturday_start']??'')?$_POST['saturday_start']:'08:00','saturday_end'=>preg_match('/^([01]\d|2[0-3]):[0-5]\d$/',$_POST['saturday_end']??'')?$_POST['saturday_end']:'12:00','days'=>array_values(array_intersect(array_map('intval',$_POST['business_days']??[]),[1,2,3,4,5,6,7])),'outside_message'=>mb_substr(trim($_POST['outside_message']??''),0,1000),'special_dates'=>(function(){ $out=[];$dates=$_POST['special_date']??[];$types=$_POST['special_type']??[];$starts=$_POST['special_start']??[];$ends=$_POST['special_end']??[];foreach($dates as $i=>$date){$date=trim((string)$date);if(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$date))continue;$type=($types[$i]??'closed')==='hours'?'hours':'closed';$start=preg_match('/^([01]\d|2[0-3]):[0-5]\d$/',$starts[$i]??'')?$starts[$i]:'';$end=preg_match('/^([01]\d|2[0-3]):[0-5]\d$/',$ends[$i]??'')?$ends[$i]:'';$out[]=['date'=>$date,'type'=>$type,'start'=>$start,'end'=>$end];}return $out;})()],JSON_UNESCAPED_UNICODE);
    $knownNivoCodes=['webchat','whatsapp','messenger','instagram','telegram','email','api'];try{$knownNivoCodes=array_values(array_unique(array_merge($knownNivoCodes,$pdo->query('SELECT code FROM channel_connector_catalog WHERE visible=1')->fetchAll(PDO::FETCH_COLUMN))));}catch(Throwable $ignore){}$channels=array_values(array_intersect(array_map('strval',(array)($_POST['nivo_channels']??[])),$knownNivoCodes));
+   foreach($channels as $code)if(!($code==='api'?zynkoPlanAllowsModule($planCtx,'api'):zynkoPlanAllowsChannel($planCtx,$code)))throw new RuntimeException('Canal no autorizado para este plan.');
    $policy=[
-    'channels'=>$channels?:['webchat','whatsapp','messenger','instagram','telegram','email','api'],
+    'channels'=>$channels?:array_values(array_filter($knownNivoCodes,fn($code)=>$code==='api'?zynkoPlanAllowsModule($planCtx,'api'):zynkoPlanAllowsChannel($planCtx,$code))),
     'identity_enabled'=>isset($_POST['identity_enabled']),
     'personalized_greeting'=>isset($_POST['personalized_greeting']),
     'language_auto'=>isset($_POST['language_auto']),

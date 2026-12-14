@@ -5,7 +5,7 @@ $docInstitutional=!$docPublic&&isMainOwnerOnly()&&!zynkoIsImpersonating();
 $docTopics=require __DIR__.'/documentation-topics.php';
 $docReleaseSource=$root.'/docs/CHANGELOG.json';
 $docReleases=is_readable($docReleaseSource)?(json_decode((string)@file_get_contents($docReleaseSource),true)?:[]):[];
-$docVersion=$docEscape((string)($docReleases[0]['version']??'2.31.190'));
+$docVersion=$docEscape((string)($docReleases[0]['version']??'2.31.191'));
 $docProducts=[
     'izzy_enterprise'=>['IZZY Empresarial','IZZY Empresarial','Piloto. Usa una instalación autorizada y una guía aprobada de Facturación para la prueba nativa.','Pilot. Use an authorized installation and an approved Billing guide for the native check.'],
     'izzy_pos'=>['IZZY POS','IZZY POS','Planificada. Todavía no admite una conexión.','Planned. Connections are not available yet.'],
@@ -75,6 +75,12 @@ $docFaq=[
                     ?></details>
                 <?php elseif($id==='canales-whatsapp'):
                     require __DIR__.'/whatsapp_own_number_help.php';?>
+                    <details class="doc-faq"><summary>Messenger · <?=$docText('Vincular una página','Link a Page')?></summary>
+                    <ol><li><?=$docText('En Canales, abra Vincular canal y elija Vincular Messenger. Se requiere un administrador o propietario con acceso a la página.','In Channels, open Link channel and choose Link Messenger. An administrator or owner with Page access is required.')?></li>
+                    <li><?=$docText('Autorice en Facebook, vuelva a ZYNKO, seleccione la página y pulse Confirmar vinculación. No comparta contraseñas ni tokens.','Authorize on Facebook, return to ZYNKO, choose the Page and confirm. Never share passwords or tokens.')?></li>
+                    <li><?=$docText('Verifique un mensaje entrante y responda desde Bandeja. Si el permiso venció, use Reconectar página en el canal original. Próximamente indica que la vinculación aún no está habilitada.','Verify an incoming message and reply from Inbox. If access expires, use Reconnect Page on the original channel. Coming soon means linking is not enabled yet.')?></li></ol></details>
+                    <details class="doc-faq"><summary>Coexistence · <?=$docText('Importación opcional','Optional import')?></summary>
+                    <p><?=$docText('Si la opción está disponible al conectar un número nuevo, seleccione contactos, historial o ambos y pulse Continuar. Comenzar desde cero u Omitir importación conserva los datos existentes. Si falta confirmación, revise el progreso con soporte antes de intentar otra operación.','When available for a new number, choose contacts, history or both and continue. Starting fresh or skipping import preserves existing data. Ask support to check progress if confirmation is missing.')?></p></details>
                     <p><?=$docText('La mensualidad de ZYNKO no incluye el consumo facturable de Meta. Tu empresa conserva su cuenta y método de pago.','The ZYNKO subscription does not include billable Meta usage. Your company retains its own account and payment method.')?></p>
                     <div class="doc-related"><a href="?page=channels#activationGuide"><?=$docText('Asistente de vinculación','Connection assistant')?></a>
                     <a href="?page=billing#commercialServices"><?=$docText('Costos y servicios','Costs and services')?></a></div>
@@ -90,7 +96,7 @@ $docFaq=[
                 <?php elseif($id==='historial-versiones'):?>
                     <?php if(!$docReleases):?><p><?=$docText('El historial no está disponible en esta instalación.','Version history is unavailable in this installation.')?></p><?php endif;?>
                     <?php foreach($docReleases as $i=>$release):
-                        $releaseVisible=$docInstitutional||in_array($release['version']??'',['2.31.190','2.31.189','2.31.188','2.31.187','2.31.186','2.31.185','2.31.184','2.31.183','2.31.182','2.31.181','2.31.180','2.31.179','2.31.178'],true);
+                        $releaseVisible=$docInstitutional||in_array($release['version']??'',['2.31.191','2.31.190','2.31.189','2.31.188','2.31.187','2.31.186','2.31.185','2.31.184','2.31.183','2.31.182','2.31.181','2.31.180','2.31.179','2.31.178'],true);
                         $releaseId=($docPublic?'public-release-':'docs-v-').$i;?>
                     <details class="doc-faq" id="<?=$releaseId?>"><summary>v<?=$docEscape($release['version'])?><?php if($releaseVisible):?> · <?=$docText($release['title'],$release['title_en']??$release['title'])?><?php endif;?></summary>
                         <?php if($releaseVisible):?>

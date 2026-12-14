@@ -1,4 +1,6 @@
 <?php
+$institutional=!empty($zynkoPlanContext['institutional']);
+if($institutional)$sidebarSubscription=['status'=>'active','name'=>zynkoLanguage()==='en'?'Institutional access':'Acceso institucional'];
 $subscriptionStatus = $sidebarSubscription['status'] ?? null;
 [$statusLabel, $statusTone, $statusIcon] = match (true) {
     $sidebarSubscription === false => ['Sin plan', 'neutral', 'fa-circle-minus'],
@@ -22,13 +24,13 @@ $subscriptionText = htmlspecialchars(zynkoUiText($statusLabel), ENT_QUOTES, 'UTF
         <div class="aside-company-heading" title="<?=$companyText?>">
             <i class="aside-company-symbol fa-solid fa-building" aria-hidden="true"></i>
             <div class="aside-company-identity">
-                <small><?=zynkoUiText('Empresa actual')?></small>
+                <small><?=$institutional?(($lang??'es')==='en'?'Institutional company':'Empresa institucional'):zynkoUiText('Empresa actual')?></small>
                 <b><?=$companyText?></b>
             </div>
         </div>
         <div class="aside-company-subscription" title="<?=$planText?> · <?=$subscriptionText?>">
             <div class="aside-company-plan">
-                <i class="fa-solid fa-layer-group" aria-hidden="true"></i>
+                <i class="fa-solid <?=$institutional?'fa-shield-halved':'fa-layer-group'?>" aria-hidden="true"></i>
                 <b><?=$planText?></b>
             </div>
             <span class="aside-company-status is-<?=$statusTone?>">
@@ -36,6 +38,7 @@ $subscriptionText = htmlspecialchars(zynkoUiText($statusLabel), ENT_QUOTES, 'UTF
                 <span><?=$subscriptionText?></span>
             </span>
         </div>
+        <?php if($institutional):?><small class="aside-institutional-note"><i class="fa-solid fa-infinity" aria-hidden="true"></i> <?=($lang??'es')==='en'?'All modules and channels':'Todos los módulos y canales'?></small><?php endif?>
     </div>
     <small class="app-version"><i class="fa-solid fa-code-branch" aria-hidden="true"></i> ZYNKO v<?=htmlspecialchars($appVersion)?></small>
 </div>

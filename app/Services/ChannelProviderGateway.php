@@ -33,6 +33,13 @@ final class ChannelProviderGateway
     {
         if(!zynkoPlanAllowsChannel(zynkoPlanContext($this->pdo,(int)$channel['tenant_id'],false),(string)$channel['type']))return [false,'Canal no incluido en el plan.'];
         if($messageId){$q=$this->pdo->prepare('SELECT m.conversation_id FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id WHERE m.id=? AND m.tenant_id=? AND c.channel_id=?');$q->execute([$messageId,(int)$channel['tenant_id'],(int)$channel['id']]);$cid=(int)$q->fetchColumn();if(!$cid)return [false,'Mensaje no pertenece al canal.'];return $this->dispatchByConversation((int)$channel['tenant_id'],$cid,$messageId);}
+        if($channel['type']==='messenger'){
+            $thread=$this->pdo->prepare("SELECT c.id FROM conversations c JOIN contact_identities ci ON ci.tenant_id=c.tenant_id AND ci.channel_id=c.channel_id AND ci.contact_id=c.contact_id
+                WHERE c.tenant_id=? AND c.channel_id=? AND ci.external_id=? AND c.deleted_at IS NULL LIMIT 1");
+            $thread->execute([$channel['tenant_id'],$channel['id'],$destination]);
+            if(InboxMessageTrace::window($this->pdo,(int)$channel['tenant_id'],(int)$thread->fetchColumn(),'messenger')['state']!=='open')
+                return [false,'Messenger requiere una interacción reciente confirmada.'];
+        }
         try{$responses=$this->sendParts($channel,$destination,$body,$media);return [true,'Mensaje aceptado por el proveedor.',end($responses)?:[]];}catch(Throwable $e){return [false,$e instanceof ChannelDispatchException?$e->getMessage():'No se pudo despachar el mensaje.',['delivery_state'=>$e instanceof ChannelDispatchException?$e->deliveryState:'uncertain']];}
     }
     public function dispatchQueued(int $tenantId,int $messageId,?int $conversationId=null): array
@@ -57,6 +64,9 @@ final class ChannelProviderGateway
             }
             $record=function(array $response)use($row,$messageId,$tenantId,&$accepted){$accepted++;$external=$this->providerId($response);if($external==='')throw new ChannelDispatchException('El proveedor no devolvió un identificador de mensaje.','uncertain');$this->rememberReceipt($row,$messageId,$external,(string)$row['destination']);};
             $official=$row['type']==='whatsapp'&&in_array(ChannelSecurity::mode($row),['meta_cloud','meta_coexistence'],true);
+            if($row['type']==='messenger'&&InboxMessageTrace::window($this->pdo,$tenantId,(int)$row['local_conversation_id'],'messenger')['state']!=='open'){
+                throw new ChannelDispatchException('Messenger requiere una interacción reciente confirmada.');
+            }
             if($official&&($payload['kind']??'')!=='template'
                 &&InboxMessageTrace::window($this->pdo,$tenantId,(int)$row['local_conversation_id'])['state']==='closed'){
                 throw new ChannelDispatchException('La ventana de atención cerró. Usa una plantilla aprobada.');
@@ -107,7 +117,10 @@ final class ChannelProviderGateway
     public function applyWatermark(array $ch,string $destination,int $watermark,string $status): void
     {
         if(($ch['type']??'')!=='messenger'||$destination===''||$watermark<1000000000000||!in_array($status,['read','delivered'],true))return;
-        $at=date('Y-m-d H:i:s',(int)floor($watermark/1000));$q=$this->pdo->prepare("SELECT provider_id FROM channel_message_receipts WHERE tenant_id=? AND channel_id=? AND destination=? AND updated_at<=? AND delivery_status IN ('sent','delivered') LIMIT 500");$q->execute([(int)$ch['tenant_id'],(int)$ch['id'],$destination,$at]);foreach($q->fetchAll(PDO::FETCH_COLUMN) as $id)$this->applyStatus($ch,(string)$id,$status,$destination);
+        $at=gmdate('Y-m-d H:i:s',intdiv($watermark,1000));
+        $q=$this->pdo->prepare("SELECT r.provider_id FROM channel_message_receipts r
+            JOIN inbox_message_trace t ON r.message_id=t.message_id AND r.tenant_id=t.tenant_id
+            WHERE r.tenant_id=? AND r.channel_id=? AND r.destination=? AND t.sent_utc<=? AND r.delivery_status IN ('sent','delivered')");$q->execute([(int)$ch['tenant_id'],(int)$ch['id'],$destination,$at]);foreach($q->fetchAll(PDO::FETCH_COLUMN) as $id)$this->applyStatus($ch,(string)$id,$status,$destination);
     }
     private function aggregateReceipts(int $tid,int $mid): void
     {
@@ -116,7 +129,7 @@ final class ChannelProviderGateway
             LEFT JOIN channel_outbox o ON o.tenant_id=m.tenant_id AND o.message_id=m.id
             LEFT JOIN inbox_message_trace t ON t.tenant_id=m.tenant_id AND t.message_id=m.id
             WHERE m.tenant_id=? AND m.id=? AND m.direction='out'
-              AND (o.state='sent' OR (o.message_id IS NULL AND t.origin='whatsapp_business'))");
+              AND (o.state='sent' OR (o.message_id IS NULL AND t.origin IN ('whatsapp_business','messenger_echo')))");
         $q->execute([$tid,$mid]);if(!$q->fetchColumn())return;
         $status=in_array('failed',$states,true)?(count(array_unique($states))===1?'failed':'partial'):(count(array_filter($states,fn($v)=>$v==='read'))===count($states)?'read':(count(array_filter($states,fn($v)=>in_array($v,['delivered','read'],true)))===count($states)?'delivered':'sent'));
         $this->pdo->prepare('UPDATE messages SET status=? WHERE tenant_id=? AND id=?')->execute([$status,$tid,$mid]);$m=zynkoRealtimeMessage($this->pdo,$tid,$mid);if($m)zynkoRealtimePublishSafe($this->pdo,$tid,'message.status',['conversation_id'=>(int)$m['conversation_id'],'message_id'=>$mid,'message'=>$m],'message',(string)$mid);
@@ -130,8 +143,7 @@ final class ChannelProviderGateway
         if(!empty(ChannelSecurity::settings($ch)['phone_conflict']))throw new ChannelDispatchException('Existe un conflicto de titularidad del número.');
         if(($ch['status']??'')!=='connected')throw new ChannelDispatchException('El canal no está conectado.');
         $q=$this->pdo->prepare('SELECT status FROM tenants WHERE id=?');$q->execute([(int)$ch['tenant_id']]);if(in_array((string)$q->fetchColumn(),['suspended','closed'],true))throw new ChannelDispatchException('La empresa no está habilitada.');
-        $main=zynkoPlatformTenantId($this->pdo);
-        if(!zynkoPlanAllowsChannel(zynkoPlanContext($this->pdo,(int)$ch['tenant_id'],(int)$ch['tenant_id']===$main),(string)$ch['type']))throw new ChannelDispatchException('Canal no incluido en el plan activo.');
+        if(!zynkoPlanAllowsChannel(zynkoPlanContext($this->pdo,(int)$ch['tenant_id']),(string)$ch['type']))throw new ChannelDispatchException('Canal no incluido en el plan activo.');
         if(ChannelSecurity::tokenExpired($ch)){$this->markWarning($ch);throw new ChannelDispatchException('La autorización venció. Vuelva a vincular o renovar el canal.');}
     }
     private function markWarning(array $ch): void {$this->pdo->prepare("UPDATE channels SET status='warning' WHERE id=? AND tenant_id=? AND status='connected'")->execute([(int)$ch['id'],(int)$ch['tenant_id']]);}
@@ -360,6 +372,9 @@ final class ChannelProviderGateway
         if(($ch['type']??'')==='whatsapp'&&$code===131030)throw new ChannelDispatchException('Meta 131030: destinatario no autorizado en la lista de prueba.');
         if(($ch['type']??'')==='whatsapp'&&$code===131047)throw new ChannelDispatchException('Meta 131047: ventana de atención de 24 horas cerrada. Use una plantilla aprobada.');
         if(($ch['type']??'')==='whatsapp'&&$code===131026)throw new ChannelDispatchException('Meta 131026: mensaje no entregable. Compruebe el número y las restricciones de WhatsApp.');
+        if(($ch['type']??'')==='messenger'&&($status===403||in_array($code,[10,200],true))){
+            $this->markWarning($ch);throw new ChannelDispatchException('Permisos de página insuficientes. Revise el acceso a Messenger.');
+        }
         if($status===401||$code===190){$this->markWarning($ch);throw new ChannelDispatchException('Autorización del proveedor vencida o revocada. Vuelva a conectar el canal.');}
         if($status===429||in_array($code,[4,17,32,613,130429,131056],true))throw new ChannelDispatchException('Límite temporal del proveedor (HTTP '.$status.').','retrying',max(60,min(3600,(int)($r['json']['parameters']['retry_after']??60))));
         if($sending&&$status>=500)throw new ChannelDispatchException('El proveedor devolvió un error temporal; el resultado del envío es desconocido.','uncertain');

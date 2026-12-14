@@ -1,5 +1,19 @@
 [
 {
+  "version": "2.31.191",
+  "date": "2026-12-14",
+  "title": "Vinculación de canales y editor plegable",
+  "title_en": "Channel linking and collapsible composer",
+  "changes": [
+    "Messenger distingue mensajes de página, ecos y recibos. La vinculación depende de la autorización de Meta y del acceso de la empresa.",
+    "Bandeja permite ocultar y restaurar el editor. La importación inicial de Coexistence es opcional en altas compatibles."
+  ],
+  "changes_en": [
+    "Messenger distinguishes Page messages, echoes and receipts. Linking requires Meta authorization and company access.",
+    "Hide or restore the Inbox composer. Initial import is optional for eligible new Coexistence connections."
+  ]
+},
+{
   "version": "2.31.190",
   "date": "2026-12-14",
   "title": "Ecos de WhatsApp Business y emojis",

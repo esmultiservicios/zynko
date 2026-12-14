@@ -15,7 +15,7 @@ final class InboxMessageTrace
                 $tenant,$message,$utc,$trace['origin']??null,
                 mb_substr(trim((string)($trace['name']??'')),0,160)?:null,
                 mb_substr(trim((string)($trace['template']??'')),0,160)?:null,
-                !empty($trace['historical'])?1:0,preg_match(self::PROVIDER_ID,$providerQuote)?$providerQuote:null,
+                !empty($trace['historical'])?1:0,(preg_match(self::PROVIDER_ID,$providerQuote)||($trace['origin']??'')==='messenger_live'&&preg_match('/^[A-Za-z0-9_+.=:\/-]{1,190}$/D',$providerQuote))?$providerQuote:null,
                 mb_substr(trim((string)($trace['inbound_name']??'')),0,160)?:null,
             ]);
     }
@@ -64,7 +64,7 @@ final class InboxMessageTrace
         return preg_match(self::PROVIDER_ID,$id)?$id:null;
     }
 
-    public static function window(PDO $db,int $tenant,int $conversation): array
+    public static function window(PDO $db,int $tenant,int $conversation,string $channel='whatsapp'): array
     {
         $q=$db->prepare("SELECT MAX(t.sent_utc) FROM conversations selected
             JOIN conversations thread ON thread.tenant_id=selected.tenant_id AND thread.channel_id=selected.channel_id
@@ -72,8 +72,8 @@ final class InboxMessageTrace
             JOIN messages m ON m.tenant_id=thread.tenant_id AND m.conversation_id=thread.id AND m.direction='in'
             JOIN inbox_message_trace t ON t.message_id=m.id AND t.tenant_id=m.tenant_id
             WHERE selected.tenant_id=? AND selected.id=? AND selected.deleted_at IS NULL
-            AND t.origin='whatsapp_live' AND t.historical=0");
-        $q->execute([$tenant,$conversation]);
+            AND t.origin=? AND t.historical=0");
+        $q->execute([$tenant,$conversation,$channel.'_live']);
         $utc=$q->fetchColumn();
         $now=time();
         if(!$utc)return ['state'=>'unknown','expires_at'=>null,'server_epoch'=>$now];
@@ -103,6 +103,7 @@ final class InboxMessageTrace
         $template=trim((string)($message['template_name']??''));
         $sender=trim((string)($message['sender_name']??''));
         [$title,$detail,$icon]=match($message['origin']??null){
+            'messenger_echo'=>['Messenger',$text('Desde Messenger','From Messenger'),'fa-comments'],
             'whatsapp_business'=>['WhatsApp Business',$text('Desde WhatsApp Business','From WhatsApp Business'),'fa-mobile-screen'],
             'flow'=>['Flow'.($label!==''?' · '.$label:''),$text('Flujo automático','Automated flow'),'fa-diagram-project'],
             'nivo'=>[$text('NIVO IA','NIVO AI'),$text('Asistente automático','Automated assistant'),'fa-robot'],

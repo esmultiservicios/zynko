@@ -6,27 +6,29 @@ En Salud del webhook abre los últimos lotes. Recepción mide desde el inicio de
 
 ### Revisión privada por operador autorizado
 
-Ejecuta tras publicar, como cuenta del sitio y con respaldo privado comprobado. Antes de mover, verifica en la aplicación que 32 sea el hilo visible esperado y que no exista una gestión paralela. No copies texto de mensajes ni credenciales en los registros.
+El operador confirmó la recuperación de 257 de 30 a 32 en WEB01, con applied y después unchanged. Caso cerrado. No moverlo de nuevo.
+
+En v2.31.188 (3a686b4), ChannelIngress convertía el epoch del proveedor con date() en la zona efectiva de PHP. El envío del operador en public/index.php usaba NOW() de la sesión SQL. created_at representa el alta en la base. La diferencia entre estos relojes no prueba el instante de un mensaje. No deducir dirección ni aplicar desplazamientos masivos.
+
+Para 249, 250, 251, 253 y 254 verificar primero que la empresa y el canal corresponden. Hacer respaldo privado verificable de mensajes, trazas, recibos y auditoría antes de aplicar. Desde la raíz del sitio, con la cuenta del servicio:
 
 ~~~bash
-cd /home/esmultiservicios/public_html/zynkocloud.app || exit 1
 PHP_ZYNKO=/opt/cpanel/ea-php85/root/usr/bin/php
 revisar() { "$PHP_ZYNKO" bin/inbox-recover-clock.php --tenant=1 --channel=4 "$@"; }
-revisar --ids=249,250,251,253,254,257,258
-revisar --message=257 --from=30 --to=32
+revisar --ids=249,250,251,253,254
 ~~~
 
-Comprueba preview, empresa 1, canal 4, mensaje 257, origen 30, destino 32 y sent_utc 2026-12-14 03:48:40. El identificador de confirmación vincula la operación al registro simulado. Solo tras revisar el resultado ejecuta en la misma terminal:
+Solo con el cuerpo original firmado y su firma conservados en archivos privados, revisar una fila por vez. No solicitar otro historial. Si faltan pruebas o el resultado no es eligible para el ID esperado, detenerse.
 
 ~~~bash
-read -r -p 'confirm de la simulación revisada: ' CONFIRM
-revisar --message=257 --from=30 --to=32 --apply --confirm="$CONFIRM" &&
-revisar --message=257 --from=30 --to=32 &&
-revisar --ids=257,258
-unset CONFIRM
+read -r -p 'ID revisado: ' ID
+read -r -p 'Ruta privada del evento: ' EVENT
+read -r -p 'Ruta privada de su firma: ' SIGNATURE
+evidencia() { revisar --only-id="$ID" --event-file="$EVENT" --signature-file="$SIGNATURE" "$@"; }
+evidencia
 ~~~
 
-Espera applied y después unchanged. Comprueba ambas filas una vez en 32 y sus citas, adjuntos y entrega. Se mueve la misma fila y se recalcula la última actividad de ambos hilos. No se incrementan no leídos, se reenvían mensajes ni se reproduce un webhook. Si el hilo contiene citas dependientes, falta el recibo de evento vinculado a la identidad o existe una referencia de API, cola de salida o flujo incompatible, conserva el origen y revisa manualmente. Si falla una transacción, vuelve a consultar antes de repetir. La reversión de código no revierte movimientos ya confirmados. Concilia cualquier corrección posterior con la auditoría y el respaldo de esas filas, sin restaurar la base completa.
+Tras autorización, ejecutar `evidencia --apply && evidencia`. Exigir recovered y después verified. La auditoría registra la huella de la prueba y la transacción conserva sent_at. En caso de conflicto conservar las dos evidencias y revisar con el respaldo. El archivo firmado no se edita. Nunca registrar su contenido.
 
 ### Fechas anteriores
 

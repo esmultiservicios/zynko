@@ -6,9 +6,20 @@ require_once __DIR__.'/../../Support/Language.php';
 $lang=zynkoLanguage(); $appVersion=$releaseVersion; try{$vq=appDb()->prepare("SELECT setting_value FROM system_settings WHERE setting_key='app_version' LIMIT 1");$vq->execute();$vv=$vq->fetchColumn();if(is_string($vv)&&trim($vv)!==''&&version_compare(trim($vv),$appVersion,'>'))$appVersion=trim($vv);}catch(Throwable $e){} $brand='ZYNKO'; $bot='NIVO'; $company=$_SESSION['user']['company']??'Empresa'; $displayName=$_SESSION['user']['name']??'Usuario'; $role=$_SESSION['user']['role']??'agent'; $branding=[];$sidebarSubscription=null;$userTheme='system';$contextHelp=1;$uiPreferences=[]; try{$q=appDb()->prepare('SELECT * FROM branding_settings WHERE tenant_id=?');$q->execute([$_SESSION['user']['tenant_id']]);$branding=$q->fetch()?:[];$brand=($branding['app_title']??'')?:'ZYNKO';$q=appDb()->prepare('SELECT sp.name,ts.status FROM tenant_subscriptions ts JOIN subscription_plans sp ON sp.id=ts.plan_id WHERE ts.tenant_id=?');$q->execute([$_SESSION['user']['tenant_id']]);$sidebarSubscription=$q->fetch();$q=appDb()->prepare('SELECT theme,context_help,ui_preferences_json FROM user_preferences WHERE user_id=?');$q->execute([$_SESSION['user']['id']]);if($pref=$q->fetch()){$userTheme=$pref['theme']?:'system';$contextHelp=(int)$pref['context_help'];$decoded=json_decode((string)($pref['ui_preferences_json']??''),true);if(is_array($decoded))$uiPreferences=$decoded;}}catch(Throwable $e){}
 $initials=''; foreach(preg_split('/\s+/',trim($displayName)) as $part){if($part!=='')$initials.=mb_strtoupper(mb_substr($part,0,1)); if(mb_strlen($initials)>=2)break;} if($initials==='')$initials='U';
 $rtEnv=envConfig(zynkoEnvFile($root)); $rtToken=zynkoAdminRealtimeTicket(); $rtUrl=ZynkoTransport::realtimeUrl($_SERVER,$rtEnv);
-$channelHealth=['total'=>0,'connected'=>0,'warning'=>0]; try{$q=appDb()->prepare("SELECT COUNT(*) total,SUM(status='connected') connected,SUM(status='warning') warning,
-    SUM(type='whatsapp' AND status<>'disconnected' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.provider_mode')),'meta_cloud')<>'qr_bridge') webhook_channels FROM channels WHERE tenant_id=?");$q->execute([$_SESSION['user']['tenant_id']]);$channelHealth=array_merge($channelHealth,$q->fetch()?:[]);}catch(Throwable $e){}
 $platformOwner=isPlatformOwner();$zynkoPlanContext=zynkoPlanContext(appDb(),(int)($_SESSION['user']['tenant_id']??0),$platformOwner);$impersonating=zynkoIsImpersonating();$platformContext=$_SESSION['zynko_platform_context']??null;
+$channelHealth=['total'=>0,'connected'=>0,'warning'=>0,'webhook_channels'=>0];
+try{
+    $q=appDb()->prepare("SELECT type,status,COUNT(*) AS qty,
+        SUM(type IN ('whatsapp','messenger') AND status<>'disconnected' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.provider_mode')),'meta_cloud')<>'qr_bridge') webhook_channels
+        FROM channels WHERE tenant_id=? GROUP BY type,status");
+    $q->execute([$_SESSION['user']['tenant_id']]);
+    foreach($q as $counts){
+        if(!zynkoPlanAllowsChannel($zynkoPlanContext,$counts['type']))continue;
+        $channelHealth['total']+=(int)$counts['qty'];
+        $channelHealth['webhook_channels']+=(int)$counts['webhook_channels'];
+        if(in_array($counts['status'],['connected','warning'],true))$channelHealth[$counts['status']]+=(int)$counts['qty'];
+    }
+}catch(Throwable $e){error_log('ZYNKO channel totals: '.get_class($e));}
 $canViewWebhookHealth = in_array($role,['owner','admin'],true) && !$impersonating
     && ($platformOwner || zynkoPlanAllowsPage($zynkoPlanContext,'channels'))
     && (int)($channelHealth['webhook_channels']??0)>0;
@@ -68,6 +79,7 @@ $accountRow=static function(?string $href,string $id,string $icon,string $tone,s
     echo '<i class="fa-solid fa-chevron-right zynko-account-chevron" aria-hidden="true"></i></'.$tag.'>';
 };
 $title=zynkoUiText($title);
+if(!zynkoPlanAllowsChannel($zynkoPlanContext,'webchat'))unset($menus['webchat']);
 if(!$platformOwner&&($zynkoPlanContext['plan_code']??'')==='api_only'){foreach(array_keys($menus) as $moduleCode)if(!zynkoPlanAllowsPage($zynkoPlanContext,$moduleCode))unset($menus[$moduleCode]);}
 $sidebarParentMap=['surveys'=>'webchat','logs'=>'settings','automations'=>'chatbot','integrations'=>'channels','documentation'=>'settings','public-showcase'=>'settings'];
 $sidebarActiveMenu=$sidebarParentMap[$page]??$page

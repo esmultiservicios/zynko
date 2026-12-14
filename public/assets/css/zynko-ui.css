@@ -2342,7 +2342,7 @@ body:has(.inbox-premium-toolbar) .composer-tools button{
   min-height:36px!important;
   padding:0 11px!important;
 }
-body:has(.inbox-premium-toolbar) .composer-tools button:not(#nivoAssist){width:36px!important;min-width:36px!important;padding:0!important}
+body:has(.inbox-premium-toolbar) .composer-tools button:not(#nivoAssist,[data-fold-editor]){width:36px!important;min-width:36px!important;padding:0!important}
 body:has(.inbox-premium-toolbar) .composer-tools button i{margin:0!important;line-height:1!important}
 body:has(.inbox-premium-toolbar) #nivoAssist{gap:7px!important;min-width:84px!important}
 
@@ -8803,3 +8803,11 @@ body.page-inbox #messages .inbox-message-meta time{margin-inline-start:auto}
   outline:2px solid var(--accent2,#087b70)!important;
   outline-offset:2px;
 }
+
+#messageForm[hidden],#composerClosed[hidden]{display:none!important}
+#composerClosed{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:12px}
+body.page-inbox #messageForm .composer-tools button[data-fold-editor],#composerClosed button[data-fold-editor]{display:inline-flex!important;align-items:center;justify-content:center;gap:6px;width:auto!important;min-width:max-content;padding:6px 10px!important;color:white!important;background:#115467!important;font-size:12px!important;flex:none}
+#messageForm .composer-tools:has([data-fold-editor]){flex-wrap:wrap!important}
+#composerClosed button[data-fold-editor]{white-space:nowrap}
+.aside-company-card .aside-institutional-note{display:flex;align-items:center;gap:7px;margin-top:10px;color:#c2e8e8;font-size:11px}
+.aside-institutional-note i{color:#5edaca}

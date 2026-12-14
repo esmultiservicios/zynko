@@ -87,7 +87,7 @@ try {
         return true;
     })()`);
     await waitFor("location.search.includes('dashboard') && document.readyState === 'complete'", 'authenticated dashboard');
-    for (const [width, height, dark] of [[1440, 900, false], [820, 1024, false], [390, 844, true]]) {
+    for (const [width, height, dark] of [[1440, 900, false], [820, 1024, false], [390, 844, true],[1440,900,true],[390,844,false],[820,1024,true]]) {
         await command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width === 390 });
         await command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
         await navigate('?page=inbox&conversation=1');
@@ -98,7 +98,7 @@ try {
             document.querySelector('#messages [data-message-action="menu"]') &&
             document.querySelector('#messages').textContent.includes('QA entrada firmada') &&
             document.querySelector('#messages').textContent.includes('QA salida WhatsApp Business'))`, 'complete Inbox at ' + width);
-        if (width === 1440) {
+        if (width === 1440 && !dark) {
             await evaluate("document.querySelector('.inbox-browser-notification-toggle').click()");
             await waitFor("!document.querySelector('.inbox-browser-notification-sound').hidden", 'enabled alerts and sound control');
             await evaluate("document.querySelector('.inbox-browser-notification-sound').click()");
@@ -114,6 +114,32 @@ try {
         await evaluate(`(()=>{
             const editor=document.querySelector('#messageForm .zynko-rte-editor');
             editor.innerHTML='<b>AB</b>';editor.focus();getSelection().collapse(editor.firstChild.firstChild,1);
+        })()`);
+        for(const expanded of [false,true]){
+          if(expanded)await evaluate("document.querySelector('#chatExpandBtn').click()");
+          await delay(200);
+          await evaluate(`(()=>{
+             const f=document.querySelector('#messageForm'),box=document.querySelector('#messages');
+             const toggle=f.querySelector('[data-fold-editor]');
+             if(toggle.scrollWidth>toggle.clientWidth+1)throw Error('clipped editor control');
+             const files=new DataTransfer();files.items.add(new File(['synthetic'],'draft.txt',{type:'text/plain'}));
+             f.querySelector('#chatFile').files=files.files;
+             f.elements.quote_message_id.value='2';
+             window.beforeFold=box.clientHeight;
+             f.querySelector('[data-fold-editor]').click();
+          })()`);
+          await waitFor("document.querySelector('#composerClosed').offsetHeight>0 && !document.querySelector('#messageForm').offsetHeight && document.querySelector('#messages').clientHeight>window.beforeFold",'fold '+width);
+          if(evidence&&!expanded)await writeFile(join(evidence,'fold-'+width+'-'+dark+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+          await evaluate("document.querySelector('#composerClosed button').click()");
+          await waitFor("document.querySelector('#messageForm .zynko-rte-editor b')?.textContent==='AB' && getSelection().anchorOffset===1",'draft '+width);
+          await evaluate(`(()=>{
+            const form=document.querySelector('#messageForm');
+            if(form.elements.quote_message_id.value!=='2'||form.querySelector('#chatFile').files[0]?.name!=='draft.txt')throw Error('lost draft');
+            form.elements.quote_message_id.value='';form.querySelector('#chatFile').value='';
+          })()`);
+          if(expanded)await evaluate("document.querySelector('#chatExpandBtn').click()");
+        }
+        await evaluate(`(()=>{
             document.querySelector('#emojiBtn').click();
         })()`);
         await waitFor("!!document.querySelector('.zy-symbols [data-tone]')",'emoji catalog');
@@ -184,6 +210,13 @@ try {
     await waitFor("document.querySelector('#messageInput').value.includes('QA envío desde Edge')", 'rich editor synchronized with form');
     await click('#messageForm .composer-send-btn');
     await waitFor("document.querySelector('#messages')?.textContent.includes('QA envío desde Edge')", 'send from composer');
+    await navigate('?page=channels');
+    await waitFor("document.querySelector('[data-channel-type=messenger]')?.textContent.includes('Messenger')",'Messenger card');
+    if(evidence)await writeFile(join(evidence,'channels.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+    await click('#openChannelCatalog');
+    await waitFor("document.querySelector('#channelCatalogModal').classList.contains('open')",'link catalog');
+    await delay(300);
+    if(evidence)await writeFile(join(evidence,'link.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
     await navigate('?page=chatbot#conversation-flows');
     await waitFor("document.readyState==='complete' && !!document.querySelector('[data-flow-empty] [data-flow-action=new]')",'NIVO editor');
     await click('[data-flow-empty] [data-flow-action=new]');

@@ -1,4 +1,12 @@
-# ZYNKO v2.31.190 · Ecos de WhatsApp Business y emojis
+# ZYNKO v2.31.191 · Vinculación y acceso institucional
+
+La autorización comercial de la empresa propietaria requiere vincular su ID y UUID en el entorno privado. Sin esa coincidencia se sigue aplicando la suscripción. El acceso institucional no confiere roles ni autoriza a Meta. Messenger admite eventos de página, selección y reconexión. En Bandeja se puede plegar el editor sin desmontar el borrador.
+
+[Guía para clientes ES/EN](docs/VINCULACION-191.md) · [Preparación interna](docs/OPERACION-191.md) · [Conciliación selectiva](docs/BANDEJA-TRAZABILIDAD.md)
+
+Desde 2.31.190 no hay delta estructural. Respeta preflight, recuperación y recarga del proceso WebSocket mediante el procedimiento oficial. No iniciar importaciones institucionales.
+
+## ZYNKO v2.31.190 · Ecos de WhatsApp Business y emojis
 
 Los ecos autenticados de Coexistence se persisten antes del acuse HTTP. Con PHP-FPM el mismo procesador intenta despachar el lote después de responder. El monitor conserva la recuperación. Consulta los tiempos en Salud del webhook. El selector de Bandeja y el simulador busca en español e inglés y conserva tono y recientes en el navegador por cuenta.
 

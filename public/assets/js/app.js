@@ -2434,7 +2434,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.getElementById('runSe
    return;
  }
  delete b.dataset.metaPilotApproved;
- if(intent)window.ZynkoModal.close('#channelCatalogModal');
+ if(intent||b.closest('#channelCatalogModal'))window.ZynkoModal.close('#channelCatalogModal');
  const f={csrf:b.dataset.csrf,mode:b.dataset.metaPilot,production:b.dataset.production==='1',intent};
  const configId=b.dataset.metaConfigId||document.getElementById('metaSignupPilot')?.dataset.configId||'1658678272382670';
  const extras=intent&&b.dataset.metaSignupVersion==='v5'
@@ -2904,3 +2904,32 @@ document.querySelectorAll('.plan-promotion-form').forEach(form=>form.addEventLis
   }catch(error){showNotify('error','Promoción',error.message||'No se pudo guardar la promoción.');}
   finally{button.disabled=false;}
 }));
+
+;(()=>{
+ let caret, previous;
+ const field=f=>f.querySelector('.zynko-rte-editor')||f.querySelector('#messageInput');
+ document.addEventListener('selectionchange',()=>{
+   const f=document.querySelector('#messageForm'),s=getSelection();
+   if(f&&!f.hidden&&s.rangeCount&&field(f)?.contains(s.getRangeAt(0).commonAncestorContainer))caret=s.getRangeAt(0).cloneRange();
+ });
+ document.addEventListener('click',event=>{
+   const button=event.target.closest('[data-fold-editor]');
+   if(!button)return;
+   const form=document.querySelector('#messageForm'),bar=document.querySelector('#composerClosed'),box=document.querySelector('#messages');
+   const top=box.scrollTop,end=box.scrollHeight-top-box.clientHeight<24,hide=!form.hidden;
+   if(hide)previous={top,end};
+   bar.hidden=!hide;
+   form.hidden=hide;
+   if(hide)bar.querySelector('button').focus({preventScroll:true});
+   else{
+     const e=field(form);
+     e?.focus({preventScroll:true});
+     if(caret&&e?.contains(caret.commonAncestorContainer)){const s=getSelection();s.removeAllRanges();s.addRange(caret);}
+   }
+   box.scrollTop=!hide&&previous&&!previous.end&&top===previous.after?previous.top:end?box.scrollHeight:top;
+   if(hide)previous.after=box.scrollTop;
+ });
+ document.addEventListener('submit',event=>{
+   if(event.target.id==='messageForm'&&event.target.hidden){event.preventDefault();event.stopImmediatePropagation();}
+ },true);
+})();

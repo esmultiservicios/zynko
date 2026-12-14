@@ -1,3 +1,21 @@
+## v2.31.191 · 14/12/2026 · Vinculación, empresa institucional y Bandeja
+
+Base de trabajo 753045e. La autorización de los webhooks consultaba el plan comercial de la empresa, mientras algunas vistas dependían del rol y el ingreso de WhatsApp tenía una excepción por nombre y teléfono. Los eventos de Messenger eran rechazados antes de persistir. Ahora el servidor exige la pareja de ID y UUID de la empresa activa en el archivo privado. Ver OPERACION-191.md antes de publicar. El recuento de canales, las listas de Bandeja, el acceso directo y las notificaciones aplican la matriz de la empresa. El refresco parcial de la lista necesita resolver también los canales permitidos. Mantener los permisos de usuario por separado.
+
+| Alcance | Evidencia local |
+|---|---|
+| PHP 8.5.13, MySQL 8.0.30 y MariaDB 10.11.20 | tests/inbox-http.py con instalación limpia en MariaDB y esquema 190 más actualización oficial repetida en MySQL. Bases efímeras con dos empresas sintéticas y un único inicio de sesión. |
+| Institución y planes | Canal futuro en la decisión de acceso, Solo API, WhatsApp y Messenger, cambio de UUID sin cambiar ID o nombre, filtrado HTTP, acceso directo, snapshot y rechazo channel_plan. No se modificó el plan API comercial. |
+| Messenger | Eventos firmados mediante HTTP, postback, eco saliente, entrega, lectura, repetición, referencia de adjunto y cita en snapshot. Sin descarga del proveedor ni envíos externos. |
+| Contrato de Meta | tests/link-qa.php usa adaptador sintético sin red, cifrado real y base aislada. Alta, reconexión, denegación por token inválido, aislamiento, selección de importación independiente, omisión, alta vacía, vencimiento y respuesta incierta sin segundo POST. |
+| Edge | Autenticación normal a 1440, 820 y 390 en claro y oscuro. Plegado normal y expandido, mayor altura de mensajes, formato y cursor, conservación del FileList y campo de cita. Canales y catálogo en escritorio, avisos, sonido, segundo hilo, envío a Web Chat local, selector NIVO y WebSocket. Capturas locales fuera del repositorio en inbox191, incluidos channels.png, link.png, bandeja-1440.png y fold-390-true.png. |
+| Regresión | api-plan-smoke, api-policy-errors-smoke y meta-coexistence-smoke. Fallo SQL deliberado en la prueba HTTP, rechazo de la respuesta incompleta y recuperación tras restaurar la dependencia. |
+| Pendiente externo | Proveedor real, OAuth en navegador con página autorizada, App Review, suscripciones efectivas, multimedia remota, envío real y entrega. No se validó una API externa en red ni se ejecutó preflight en WEB01. No se pidieron importaciones. |
+
+257 cerrado por evidencia del operador. Para 249, 250, 251, 253 y 254 falta prueba individual original. Nuevo filtro --only-id para un evento firmado, comprobado con una fila ajena excluida y otra recuperada y verificada en MariaDB. Ver BANDEJA-TRAZABILIDAD.md. Sin cambios de estructura ni tareas programadas. Cargar el código del daemon actualizado con la publicación oficial. No hay aceptación de producción.
+
+Cierre de QA 191. En MySQL también pasó el filtro --only-id. Última ejecución de 20 ecos HTTP locales hasta el DOM de Edge con p50 de 406 ms y p95 de 635 ms. La excepción 42S02 corresponde a la dependencia retirada deliberadamente en la base efímera. Ambas instancias devolvieron cero esquemas ZYNKO al terminar y salieron con código 0. Se retiró la carpeta temporal zynko191qa con sus motores y descarga de prueba. Se conservaron las capturas fuera del proyecto.
+
 ## v2.31.190 · 14/12/2026 · Coexistence, recuperación y emojis
 
 - Evidencia aportada de WEB01 para 258, cola 15. De 10:16:08 UTC a 10:16:12 transcurrieron 4 s y hasta 10:17:02 otros 50 s. El webhook anterior encolaba y el monitor periódico iniciaba el procesamiento. Sin hora de adquisición del bloqueo anterior no se puede atribuir cada segundo a espera o ejecución. El 257 está en 30 según el diagnóstico aportado. No se ha aplicado ninguna corrección de datos en WEB01.
