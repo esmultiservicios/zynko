@@ -1,3 +1,9 @@
+## 2026-12-14 · 2.31.194 · Sesión expirada
+
+- Se aplicó la primera referencia al diálogo global de sesión expirada. Usa una tarjeta de 360 px, la marca local de ZYNKO y un fondo desenfocado. El componente compartido conserva el foco, el bloqueo y el reingreso autenticado. Los avisos de sesión próxima a vencer y de cambio de sesión conservan su presentación y comportamiento.
+- Edge autenticado pasó la expiración real en dos pestañas, SESSION_EXPIRED en peticiones simultáneas, suspensión de WebSocket, bloqueo por Escape y clic exterior, reingreso y recuperación del hilo y borrador cifrado. Se verificó el diseño a 1440, 820 y 390 px en ambos temas. QA con PHP 8.5.13 y MySQL 8.0.30 aislado. Se retiraron sus recursos temporales.
+- El usuario confirmó que v2.31.193 está publicada. El candidato pasa a v2.31.194 con el mismo delta de actualización. El esquema nuevo cambia únicamente el valor de versión inicial. [Ayuda y publicación](ATENCION-192.md#sesión-expirada-en-v231194).
+
 ## 2026-12-14 · 2.31.193 · Personalización de sonidos
 
 - Se conservaron los tonos originales de 620, 480 y 820 Hz como predeterminados para recibidos, enviados y atención prioritaria. El catálogo tiene seis WAV originales locales CC0. El formulario existente permite elegir, escuchar y restaurar los sonidos de forma independiente. Probar aviso conserva la prueba de sonido entrante y notificación.

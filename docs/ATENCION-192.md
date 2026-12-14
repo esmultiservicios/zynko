@@ -218,3 +218,9 @@ En Correo y notificaciones → Personalización de sonidos, seleccione un tono p
 El catálogo incorpora seis WAV originales locales con licencia CC0. Los tres primeros conservan los tonos sinusoidales de 620, 480 y 820 Hz. Los otros tres contienen dos notas. La preferencia por usuario amplía el valor inbox.alerts en el mismo JSON. Los valores anteriores siguen siendo válidos y adoptan los tonos predeterminados. Web Locks evita reproducir dos avisos a la vez entre pestañas compatibles. El motor conserva la deduplicación de eventos. No se requiere SQL adicional. Publique los WAV y su licencia con el código. Un futuro tipo de aviso puede reutilizar el catálogo sin crear otro mecanismo de reproducción.
 
 In Mail and notifications → Sound customization, choose and preview a sound for each alert type. Restore sounds selects the three original tones. Save preferences to apply changes. Test alert combines the selected incoming sound with browser notification permission. Sounds are local and require no additional migration.
+
+### Sesión expirada en v2.31.194
+
+El diálogo compacto muestra «Su sesión ha finalizado» y ofrece Iniciar sesión nuevamente. La aplicación queda bloqueada hasta el reingreso. Después de verificar la identidad y los permisos de la empresa, ZYNKO puede recuperar la conversación y el borrador elegible. En una sesión cambiada en otra pestaña se conserva el aviso correspondiente. Desde v2.31.193 completa, publique el código con el procedimiento supervisado vigente. El delta SQL permanece igual.
+
+The expired-session dialog blocks the application and prompts the user to sign in again. The previous conversation and eligible draft can be recovered after identity and company access are verified. Upgrading from a complete v2.31.193 installation requires no SQL migration.

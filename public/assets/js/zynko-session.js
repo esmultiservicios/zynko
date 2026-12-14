@@ -94,17 +94,41 @@
    const copy=document.createElement('div');
    copy.className='zynko-session-copy';
    const line=text=>{const p=document.createElement('p');p.textContent=text;copy.appendChild(p);return p;};
-   line(expired?t('Por su seguridad, su sesión ha finalizado.','For your security, your session has ended.')
-     :t('La cuenta o empresa activa cambió en otra pestaña.','The active account or company changed in another tab.'));
-   line(expired?t('Inicie sesión nuevamente para continuar trabajando.','Sign in again to keep working.')
-     :t('Abra la sesión actual para continuar.','Open the current session to continue.')).classList.add('zynko-session-instruction');
-   line(t('Sus mensajes guardados y conversaciones no se han perdido.','Your saved messages and conversations have been kept.'));
+   if(expired){
+     line(t('Por su seguridad, vuelva a iniciar sesión para continuar trabajando.','For your security, sign in again to continue working.'));
+     const notice=document.createElement('div');
+     notice.className='zynko-expiry-notice';
+     notice.innerHTML='<i class="fa-solid fa-circle-info" aria-hidden="true"></i><div><strong></strong><p></p></div>';
+     notice.querySelector('strong').textContent=t('Sus conversaciones están seguras','Your conversations are safe');
+     notice.querySelector('p').textContent=t('Podrá regresar después de verificar su identidad.','You can return after verifying your identity.');
+     copy.append(notice);
+   }else{
+     line(t('La cuenta o empresa activa cambió en otra pestaña.','The active account or company changed in another tab.'));
+     line(t('Abra la sesión actual para continuar.','Open the current session to continue.')).classList.add('zynko-session-instruction');
+     line(t('Sus mensajes guardados y conversaciones no se han perdido.','Your saved messages and conversations have been kept.'));
+   }
    Swal.close?.();
    void Swal.fire({
-     title:expired?t('Sesión expirada','Session expired'):t('La sesión cambió','Session changed'),
-     width:768,
-     workspace:{icon:'fa-solid fa-shield-halved',subtitle:t('Seguridad de ZYNKO','ZYNKO security'),closeButton:false},
-     html:copy,customClass:{popup:'zynko-session-dialog'},allowOutsideClick:false,allowEscapeKey:false,showCloseButton:false,
+     title:expired?t('Su sesión ha finalizado','Your session has ended'):t('La sesión cambió','Session changed'),
+     width:expired?360:768,
+     workspace:expired?undefined:{icon:'fa-solid fa-shield-halved',subtitle:t('Seguridad de ZYNKO','ZYNKO security'),closeButton:false},
+     html:copy,customClass:{popup:expired?'zynko-session-dialog zynko-expiry-dialog':'zynko-session-dialog'},
+     allowOutsideClick:false,allowEscapeKey:false,showCloseButton:false,
+     didOpen:expired?popup=>{
+       const header=document.createElement('div');
+       header.className='zynko-expiry-brand';
+       header.innerHTML='<span><img src="assets/img/favicon.svg" alt="" width="22" height="22">ZYNKO</span><i class="fa-solid fa-lock" aria-hidden="true"></i>';
+       const shield=document.createElement('div');
+       shield.className='zynko-expiry-shield';
+       shield.innerHTML='<i class="fa-solid fa-shield-halved" aria-hidden="true"></i>';
+       popup.prepend(header,shield);
+       const footer=document.createElement('div');
+       footer.className='zynko-expiry-footer';
+       const company=document.createElement('strong');
+       company.textContent='ES MULTISERVICIOS';
+       footer.append(t('Protegido por ','Protected by '),company);
+       popup.append(footer);
+     }:undefined,
      confirmButtonIcon:'fa-solid fa-right-to-bracket',
      confirmButtonText:expired?t('Iniciar sesión nuevamente','Sign in again'):t('Abrir sesión actual','Open current session'),
      preConfirm:expired?saveResume:undefined

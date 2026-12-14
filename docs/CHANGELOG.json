@@ -1,5 +1,13 @@
 [
 {
+  "version": "2.31.194",
+  "date": "2026-12-14",
+  "title": "Diálogo de sesión expirada",
+  "title_en": "Expired session dialog",
+  "changes": ["Nuevo diseño compacto de sesión expirada con reingreso seguro y recuperación autorizada."],
+  "changes_en": ["Compact expired session dialog with secure sign-in and authorized recovery."]
+},
+{
   "version": "2.31.193",
   "date": "2026-12-14",
   "title": "Reproducción privada y preferencias de avisos",

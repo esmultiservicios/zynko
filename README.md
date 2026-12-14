@@ -1,4 +1,6 @@
-# ZYNKO v2.31.193 · Multimedia y avisos personales
+# ZYNKO v2.31.194 · Sesión expirada
+
+Diálogo compacto con reingreso seguro y recuperación autorizada de la conversación y del borrador. La actualización desde v2.31.193 completa conserva el delta SQL.
 
 La reproducción privada distingue Play de Descargar, reconoce Ogg/Opus sin extensión e integra la vista de video. Correo y notificaciones conserva la configuración personal en un formulario compacto. Desde v2.31.192 publicada, la actualización es de código. [Publicación y comprobaciones](docs/ATENCION-192.md#publicación-de-v231193).
 

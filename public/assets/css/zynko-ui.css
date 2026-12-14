@@ -8862,6 +8862,27 @@ body.page-inbox .identity-fact [data-attention-op=resume]{background:#087a69;col
 .zynko-session-dialog .zynko-session-copy p{margin:0}
 .zynko-session-dialog .zynko-session-instruction{font-weight:700}
 .zynko-session-dialog .zynko-dialog-confirm{width:100%!important;max-width:100%;flex:1 1 auto;justify-content:center}
+/* Expiry is a dedicated presentation of the shared, blocking dialog. */
+.zynko-dialog-overlay:has(.zynko-expiry-dialog){background:#273c4c60;backdrop-filter:blur(6px)}
+.zynko-dialog.zynko-expiry-dialog{
+  --expiry-accent:#00867d;--expiry-tint:#eaf5f3;
+  padding:14px!important;border-radius:17px;max-height:calc(100dvh - 32px);overflow-y:auto;
+  text-align:center;background:var(--surface,#fff);color:var(--text,#101d29);
+}
+.theme-dark .zynko-expiry-dialog{--expiry-accent:#73ded3;--expiry-tint:#1c393e}
+.zynko-expiry-brand{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line,#dce6e8);padding-bottom:12px;color:var(--expiry-accent)}
+.zynko-expiry-brand span{display:inline-flex;align-items:center;gap:7px;font-weight:800}
+.zynko-expiry-shield{display:grid;place-items:center;margin:16px auto 10px;width:58px;height:58px;border-radius:50%;background:var(--expiry-tint);color:var(--expiry-accent);font-size:22px}
+.zynko-expiry-dialog h2{font-size:18px!important;margin:0 0 9px!important;line-height:1.3}
+.zynko-expiry-dialog .zynko-dialog-content{margin:0!important}
+.zynko-expiry-dialog .zynko-session-copy{gap:12px;text-align:center;font-size:13px;color:var(--muted,#536173)}
+.zynko-expiry-notice{background:var(--expiry-tint);border-radius:9px;text-align:start;display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;padding:9px;color:var(--text,#101d29)}
+.zynko-expiry-notice i{color:var(--expiry-accent);margin-top:3px}
+.zynko-expiry-notice strong{display:block;margin-bottom:3px}
+.zynko-expiry-notice p,.zynko-expiry-footer{color:var(--muted,#536173)}
+.zynko-expiry-dialog .zynko-dialog-actions{margin:12px 0 0!important;padding:0!important}
+.zynko-expiry-dialog .zynko-dialog-confirm{background:#087c73!important;min-height:38px!important}
+.zynko-expiry-footer{font-size:12px;margin-top:12px}
 body[data-zynko-session-ended="SESSION_CHANGED"] .app{visibility:hidden}
 
 /* Local media controls share the message bubble's foreground and theme. */

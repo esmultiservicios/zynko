@@ -289,16 +289,17 @@ try {
         await waitFor("document.querySelectorAll('.zynko-session-dialog').length===1 && peer.document.querySelectorAll('.zynko-session-dialog').length===1 && qaEnded===1",'one dialog per tab');
         await waitFor("!document.querySelector('#realtimePill').textContent.includes('Tiempo real')",'expired WebSocket stopped');
         await waitFor("!document.querySelector('.zynko-session-dialog .zynko-workspace-close') && document.querySelector('.app').inert",'locked dialog without close control');
-        if(evidence){
-            await mkdir(evidence,{recursive:true});
-            await writeFile(join(evidence,'sesion-expirada-1440.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
-        }
-        await evaluate("document.documentElement.classList.add('theme-dark');true");
-        for(const width of [820,390]){
+        await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+        await command('Input.dispatchMouseEvent',{type:'mousePressed',x:4,y:4,button:'left',clickCount:1});
+        await command('Input.dispatchMouseEvent',{type:'mouseReleased',x:4,y:4,button:'left',clickCount:1});
+        await waitFor("document.querySelectorAll('.zynko-expiry-dialog').length===1 && document.querySelector('.app').inert",'Escape and backdrop cannot dismiss expiry');
+        for(const width of [1440,820,390])for(const theme of ['light','dark']){
             await command('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width===390});
-            await waitFor("(()=>{const b=document.querySelector('.zynko-session-dialog').getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.bottom<=innerHeight})()",'expiry dialog fits '+width);
+            await evaluate("applyZynkoTheme('"+theme+"');true");
+            await waitFor("(()=>{const d=document.querySelector('.zynko-expiry-dialog'),b=d.getBoundingClientRect();return b.width>=340&&b.width<=380&&b.left>=0&&b.top>=0&&b.right<=innerWidth&&b.bottom<=innerHeight&&d.scrollHeight<=d.clientHeight+1&&d.querySelector('h2').textContent==='Su sesión ha finalizado'&&d.querySelector('.zynko-expiry-brand').getBoundingClientRect().top>=b.top&&d.querySelector('.zynko-expiry-brand').getBoundingClientRect().right<=b.right&&!!d.querySelector('.zynko-expiry-brand img').naturalWidth})()",'expiry layout '+width+' '+theme);
+            await delay(350);
+            if(evidence)await writeFile(join(evidence,'sesion-expirada-'+width+'-'+theme+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
         }
-        if(evidence)await writeFile(join(evidence,'sesion-expirada-390.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
         await evaluate("document.querySelector('.zynko-session-dialog .zynko-dialog-confirm').click();true");
         await waitFor("location.search.includes('page=login') && !!document.querySelector('[name=password]')",'real sign-in required');
         await evaluate(`(()=>{const f=document.querySelector('[name=password]').form;f.elements.email.value='inbox@example.invalid';f.elements.password.value=${JSON.stringify(password)};f.requestSubmit();return true})()`);
