@@ -49,7 +49,7 @@ final class ChannelIngress
                 rejected_count=rejected_count+VALUES(rejected_count)');
             $rejected=array_sum($details['rejected']??[]);
             if(!$rejected&&($code>=400||$reason==='ambiguous_asset'))$rejected=max(1,$received-$processed);
-            $skipped=max(0,$received-$processed-$rejected);
+            $skipped=$reason==='queued'?0:max(0,$received-$processed-$rejected);
             $tenant=(int)$channel['tenant_id'];$channelId=(int)$channel['id'];
             $q->execute([$tenant,$channelId,$processed,$code,$reason,$processed,$skipped,$rejected]);
             $batch=$this->pdo->prepare('INSERT INTO channel_webhook_batches(tenant_id,channel_id,received_at,http_status,reason,details_json)
@@ -182,7 +182,9 @@ final class ChannelIngress
                         unread_count=unread_count+?,archived_at=NULL,status=IF(?=1 AND status='resolved','open',status)
                         WHERE id=? AND tenant_id=? AND deleted_at IS NULL")->execute([$sentAt,$sentAt,$echo?0:1,(int)$reopen,$cid,$tid]);
                 }
+                $publishStart=hrtime(true);
                 zynkoRealtimePublishMessage($this->pdo,$tid,$mid,['channel'=>$type,'sender'=>$sender,'historical'=>$historical]);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$type,'reason'=>$historical?'history_import':'provider_message','message_id'=>$mid],'conversation',(string)$cid);
+                if($businessEcho)$details['timing']['publish_us']=intdiv(hrtime(true)-$publishStart,1000);
                 $this->pdo->commit();$count++;$record('processed',$eventType);
                 if(($whatsappIncoming||$businessEcho)&&!$historical){
                     $record('routing',($businessEcho?'echo_':'').($apiOnlyConversation?'api':'inbox').($conv?'_existing':'_new'));

@@ -1476,21 +1476,19 @@
       option?.focus();
     });
     showChoices.disabled=true;
-    const emojis=text('div','');emojis.className='nivo-sim-emojis';emojis.hidden=true;
-    const emoji=iconButton(t('Añadir emoji','Add emoji'),'face-smile',()=>{
-      emojis.hidden=!emojis.hidden;emoji.setAttribute('aria-expanded',String(!emojis.hidden));
-      if(!emojis.hidden)emojis.firstElementChild.focus();
+    const emoji=iconButton(t('Añadir emoji','Add emoji'),'face-smile',async()=>{
+      try{
+        const {openEmojiPicker}=await import('./emoji-picker.js?v=190');
+        await openEmojiPicker(emoji,input);
+      }catch{
+        error.textContent=t('No se pudo cargar el selector de emojis.','Unable to load emojis.');
+        error.hidden=false;
+      }
     });
     emoji.setAttribute('aria-expanded','false');
-    for(const [symbol,label] of [['👋',t('Saludo','Wave')],['😊',t('Sonrisa','Smile')],['👍',t('Pulgar arriba','Thumbs up')]]){
-      const item=text('button',symbol);item.type='button';
-      item.setAttribute('aria-label',label);item.addEventListener('click',()=>{
-        input.setRangeText(symbol+' ',input.selectionStart,input.selectionEnd,'end');emojis.hidden=true;emoji.setAttribute('aria-expanded','false');input.focus();
-      });
-      emojis.append(item);
-    }
+    emoji.setAttribute('aria-haspopup','dialog');
     const send=iconButton(t('Enviar','Send'),'paper-plane',null,'primary');
-    send.type='submit';composeField.append(input,emoji,emojis);form.append(showChoices,composeField,send);
+    send.type='submit';composeField.append(input,emoji);form.append(showChoices,composeField,send);
     const powered=text('footer','');powered.className='nivo-sim-powered';powered.append(mark('shield','slate'),document.createTextNode(t('Con tecnología de ','Powered by ')),text('b','ZYNKO'));
     chat.append(chatHead,log,form,powered);
 
@@ -1671,7 +1669,8 @@
       selectionRequired=false;
       id='';ended=false;steps=[];decisions=[];knowledge=[];deferred=null;
       log.replaceChildren(empty);input.value='';error.hidden=true;showChoices.disabled=true;
-      emojis.hidden=true;emoji.setAttribute('aria-expanded','false');
+      const picker=document.querySelector('.zy-symbols');
+      if(picker?.trigger===emoji)picker.hidePopover();
       if(layout.classList.contains('is-chat-expanded'))expand.click();
       syncControls();tracking();initial.focus({preventScroll:true});
     };

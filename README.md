@@ -1,3 +1,9 @@
+# ZYNKO v2.31.190 · Ecos de WhatsApp Business y emojis
+
+Los ecos autenticados de Coexistence se persisten antes del acuse HTTP. Con PHP-FPM el mismo procesador intenta despachar el lote después de responder. El monitor conserva la recuperación. Consulta los tiempos en Salud del webhook. El selector de Bandeja y el simulador busca en español e inglés y conserva tono y recientes en el navegador por cuenta.
+
+Desde v2.31.189 no se requiere delta, cambio de cron, servicio nuevo ni solicitud de sincronización. Incluye los recursos locales de emojis al publicar. [Operación y conciliación](docs/BANDEJA-TRAZABILIDAD.md) · [Publicación](docs/CPANEL_GIT_DEPLOYMENT.md)
+
 # ZYNKO v2.31.189 · Bandeja y WhatsApp Coexistence
 
 - La Bandeja compara el UTC trazado y presenta la hora de la empresa. La hora civil de los mensajes anteriores se conserva cuando no hay evidencia de su zona de origen.

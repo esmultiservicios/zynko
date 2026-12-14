@@ -1,3 +1,11 @@
+## 2.31.190 · Publicación / Release
+
+1. Desde 2.31.189 conserva el esquema, PHP 8.5.13 con PHP-FPM, monitor, WSS, contrato de escritores, drenaje y allow_additive=false. Sin DDL ni tareas nuevas. El manifiesto debe incluir app/Support/InboxRecovery.php, bin/inbox-recover-clock.php, public/assets/js/emoji-picker.js, public/assets/css/emoji-picker.css y ambos directorios vendor de emojis con sus licencias. Valida el candidato con la regresión de Bandeja y mantenimiento indicada abajo.
+2. Tras autorizar el candidato, en cPanel → Git Version Control → ZYNKO → Update from Remote, revisa HEAD y pulsa Deploy HEAD Commit. Comprueba respaldo, preflight, sonda firmada HTTPS de lectura de mensajes, WSS, resultado final y SHA. El rescate automático de código se mantiene. Si falla, comprueba su resultado antes de reintentar. No reviertas datos posteriores.
+3. Comprueba la versión, el selector y un eco autorizado en la Bandeja. Correlaciona Salud del webhook y la entrega real. No cambies Meta ni inicies sincronizaciones. Solo entonces utiliza la [conciliación selectiva](BANDEJA-TRAZABILIDAD.md) si corresponde.
+
+**English.** Publish the full reviewed candidate including both local emoji datasets, glyphs and licenses. No new migrations or services. Use the existing two cPanel actions, check signed HTTPS health, WSS and deployed SHA, then check one authorized echo. Keep code recovery separate from data reconciliation.
+
 # ZYNKO · Git Deployment correcto en cPanel
 
 ## 2.31.189 · Publicación de Bandeja y Coexistence

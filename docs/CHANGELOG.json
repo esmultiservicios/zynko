@@ -1,5 +1,19 @@
 [
 {
+  "version": "2.31.190",
+  "date": "2026-12-14",
+  "title": "Ecos de WhatsApp Business y emojis",
+  "title_en": "WhatsApp Business echoes and emojis",
+  "changes": [
+    "Los ecos se procesan tras su recepción con respaldo del monitor. Salud del webhook distingue espera, procesamiento y publicación local.",
+    "El selector de emojis admite búsqueda bilingüe, tonos y recientes. La recuperación selectiva conserva el mensaje original."
+  ],
+  "changes_en": [
+    "Echo processing starts after receipt with monitor fallback. Webhook health separates queue time, processing and local publication.",
+    "The emoji picker supports bilingual search, skin tones and recent selections. Selective recovery preserves the original message."
+  ]
+},
+{
   "version": "2.31.189",
   "date": "2026-12-13",
   "title": "Continuidad de Bandeja y Coexistence",

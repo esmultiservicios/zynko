@@ -1021,17 +1021,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    group.addEventListener('click',e=>{const btn=e.target.closest('.directory-view-btn');if(btn)apply(btn.dataset.view)});
  });
  // inbox rich composer
- const emojiPicker=$('#emojiPicker'),emojiBtn=$('#emojiBtn'),messageInput=$('#messageInput');
- emojiBtn?.addEventListener('click',e=>{e.stopPropagation();if(emojiPicker)emojiPicker.hidden=!emojiPicker.hidden});
- $('#emojiClose')?.addEventListener('click',e=>{e.stopPropagation();if(emojiPicker)emojiPicker.hidden=true});
- emojiPicker?.addEventListener('click',e=>{
-   const tab=e.target.closest('[data-emoji-tab]');
-   if(tab){const name=tab.dataset.emojiTab;$$('[data-emoji-tab]',emojiPicker).forEach(x=>x.classList.toggle('active',x===tab));$$('[data-emoji-group]',emojiPicker).forEach(x=>x.classList.toggle('active',x.dataset.emojiGroup===name));return;}
-   const emoji=e.target.closest('[data-emoji]');
-   if(emoji&&messageInput){const value=emoji.dataset.emoji||emoji.textContent||'';const start=messageInput.selectionStart??messageInput.value.length,end=messageInput.selectionEnd??start;messageInput.setRangeText(value,start,end,'end');messageInput.focus();}
- });
- document.addEventListener('click',e=>{if(emojiPicker&&!emojiPicker.hidden&&!emojiPicker.contains(e.target)&&e.target!==emojiBtn)emojiPicker.hidden=true});
-document.addEventListener('pointerdown',e=>{if(emojiPicker&&!emojiPicker.hidden&&!emojiPicker.contains(e.target)&&!e.target.closest?.('#emojiBtn'))emojiPicker.hidden=true},{capture:true});
+ const messageInput=$('#messageInput');
  $('#attachBtn')?.addEventListener('click',()=>$('#chatFile')?.click());
  $('#nivoAssist')?.addEventListener('click',async()=>{const i=$('#messageInput');if(!i)return;const last=[...document.querySelectorAll('#messages p:not(.me)')].pop()?.textContent?.trim()||i.value.trim();if(!last){showNotify('warning','NIVO necesita contexto','Selecciona una conversación con un mensaje del cliente.');return;}const fd=new FormData();fd.append('action','nivo_suggest');fd.append('query',last);const j=await post(fd);if(j.ok){i.value=j.data.suggestion||'';showNotify('info','Sugerencia de NIVO',(j.data.source?'Fuente: '+j.data.source+'. ':'')+'Confianza: '+(j.data.confidence||'n/a')+'. Revisa antes de enviar.');i.focus();}else showNotify('error','NIVO',j.message);});
 })();
@@ -1978,10 +1968,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
    }
    const close=e.target.closest('.modal-shell .modal-close');
    if(close){const m=close.closest('.modal-shell');m?.classList.remove('open');m?.setAttribute('aria-hidden','true');if(!q('.modal-shell.open'))document.body.classList.remove('modal-open');return;}
-   const emojiBtn=e.target.closest('#emojiBtn');if(emojiBtn){e.stopPropagation();const p=q('#emojiPicker');if(p)p.hidden=!p.hidden;return;}
-   const emojiClose=e.target.closest('#emojiClose');if(emojiClose){e.stopPropagation();const p=q('#emojiPicker');if(p)p.hidden=true;return;}
-   const emojiTab=e.target.closest('#emojiPicker [data-emoji-tab]');if(emojiTab){const p=q('#emojiPicker'),name=emojiTab.dataset.emojiTab;qa('[data-emoji-tab]',p).forEach(x=>x.classList.toggle('active',x===emojiTab));qa('[data-emoji-group]',p).forEach(x=>x.classList.toggle('active',x.dataset.emojiGroup===name));return;}
-   const emoji=e.target.closest('#emojiPicker [data-emoji]');if(emoji){const input=q('#messageInput');if(input){const val=emoji.dataset.emoji||emoji.textContent||'',start=input.selectionStart??input.value.length,end=input.selectionEnd??start;input.setRangeText(val,start,end,'end');input.focus()}return;}
+
    if(e.target.closest('#attachBtn')){q('#chatFile')?.click();return;}
    const summary=e.target.closest('#nivoSummaryBtn');if(summary){const box=q('#nivoSummary'),msgs=qa('#messages .message-wrap').slice(-6).map(x=>x.innerText.trim()).filter(Boolean);if(box){box.hidden=false;box.innerHTML=msgs.length?`<i class="fa-solid fa-wand-magic-sparkles"></i><div><b>Resumen rápido para transferencia</b><p>${window.ZynkoInboxMedia.escape(msgs.map(x=>x.replace(/\s+/g,' ')).join(' · ').slice(0,700))}</p><small>Resumen local de los últimos mensajes; no inventa información fuera de la conversación.</small></div><button type="button" class="nivo-summary-close" aria-label="Cerrar resumen" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>`:'<div>No hay mensajes para resumir.</div><button type="button" class="nivo-summary-close" aria-label="Cerrar resumen" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>'}return;}
    if(e.target.closest('.nivo-summary-close')){const box=q('#nivoSummary');if(box){box.hidden=true;box.innerHTML=''}return;}
@@ -2348,17 +2335,20 @@ else syncSwitchVisualState();
   buttons.forEach(b=>b.addEventListener('click',()=>{if(!b.disabled)run(b.dataset.operation,b)}));
 })();
 
-// ZYNKO V2.31.112 · UX estable del selector de emojis.
-document.addEventListener('click',e=>{
-  const picker=document.querySelector('#emojiPicker');
-  if(!picker||picker.hidden)return;
-  if(e.target.closest('#emojiPicker')||e.target.closest('#emojiBtn'))return;
-  picker.hidden=true;
-});
-document.addEventListener('keydown',e=>{
-  if(e.key!=='Escape')return;
-  const picker=document.querySelector('#emojiPicker');
-  if(picker&&!picker.hidden){picker.hidden=true;e.stopPropagation();}
+// The composer is replaced during thread navigation. Bind the trigger only once.
+document.addEventListener('click',async e=>{
+  const button=e.target.closest('#emojiBtn');
+  if(!button)return;
+  const input=button.closest('form')?.querySelector('#messageInput');
+  if(!input || input.disabled || button.dataset.loading)return;
+  button.dataset.loading='1';
+  try{
+    const {openEmojiPicker}=await import('./emoji-picker.js?v=190');
+    if(button.isConnected)await openEmojiPicker(button,input,button.dataset.emojiOwner);
+  }catch(error){
+    console.error('ZYNKO emoji picker',error.name);
+    button.title=zynkoUiLang('No se pudo cargar. Reintenta.','Unable to load. Retry.');
+  }finally{delete button.dataset.loading}
 });
 
 // ZYNKO V2.31.113 · Vista previa NIVO expandible igual que el widget publicado.

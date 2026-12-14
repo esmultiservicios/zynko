@@ -10,21 +10,27 @@ require_once __DIR__.'/../app/Support/DeploymentWriterGate.php';
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 
 try {
-    $options=getopt('', ['tenant:','channel:','event-file:','signature-file:','apply']);
+    $options=getopt('', ['tenant:','channel:','event-file:','signature-file:','apply','ids:','message:','from:','to:','estimate-utc:','confirm:']);
     $tenant=filter_var($options['tenant']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
     $channelId=filter_var($options['channel']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-    if(!$tenant||!$channelId||empty($options['event-file'])||empty($options['signature-file'])){
-        throw new DomainException('Usa --tenant=ID --channel=ID --event-file=RUTA --signature-file=RUTA [--apply].');
-    }
-    $raw=@file_get_contents($options['event-file'],false,null,0,18*1024*1024+1);
-    $signature=trim((string)@file_get_contents($options['signature-file'],false,null,0,256));
-    if(!is_string($raw)||strlen($raw)>18*1024*1024)throw new DomainException('Archivo de evento inválido.');
+    if(!$tenant||!$channelId)throw new DomainException('Se requieren --tenant y --channel.');
     $root=dirname(__DIR__);
     $apply=array_key_exists('apply',$options);
     if($apply)ZynkoDeploymentWriterGate::enter($root);
     $env=@parse_ini_file(zynkoEnvFile($root),false,INI_SCANNER_RAW);
     if(!is_array($env))throw new DomainException('Configuración privada no disponible.');
     $db=ZynkoDeploymentHealth::database($env);
+    if(isset($options['ids'])||isset($options['message'])){
+        require_once $root.'/app/Support/InboxRecovery.php';
+        echo json_encode(InboxRecovery::review($db,$tenant,$channelId,$options),JSON_THROW_ON_ERROR),PHP_EOL;
+        exit;
+    }
+    if(!$tenant||!$channelId||empty($options['event-file'])||empty($options['signature-file'])){
+        throw new DomainException('Usa --tenant=ID --channel=ID --event-file=RUTA --signature-file=RUTA [--apply].');
+    }
+    $raw=@file_get_contents($options['event-file'],false,null,0,18*1024*1024+1);
+    $signature=trim((string)@file_get_contents($options['signature-file'],false,null,0,256));
+    if(!is_string($raw)||strlen($raw)>18*1024*1024)throw new DomainException('Archivo de evento inválido.');
     $q=$db->prepare("SELECT * FROM channels WHERE tenant_id=? AND id=? AND type='whatsapp'");
     $q->execute([$tenant,$channelId]);
     $channel=$q->fetch(PDO::FETCH_ASSOC);
@@ -58,6 +64,8 @@ try {
             $result=$match['sent_utc']===null?($apply?'recovered':'eligible'):($match['sent_utc']===$utc?'verified':'conflict');
             if($result==='recovered'){
                 InboxMessageTrace::record($db,$tenant,$message,['timestamp'=>$stamp,'historical'=>!empty($event['historical'])]);
+                require_once $root.'/app/Support/InboxRecovery.php';
+                InboxRecovery::audit($db,$tenant,$message,'verified',['channel'=>$channelId,'utc'=>$utc,'proof'=>hash('sha256',$raw)]);
             }
             $results[]=['message_id'=>$message,'result'=>$result,'evidence_utc'=>$utc];
         }
@@ -66,6 +74,7 @@ try {
     echo json_encode(['applied'=>$apply,'results'=>$results],JSON_THROW_ON_ERROR),PHP_EOL;
 }catch(Throwable $error){
     if(isset($db)&&$db->inTransaction())$db->rollBack();
+    fwrite(STDERR,get_class($error)." ".basename($error->getFile()).":".$error->getLine()." ".($error->errorInfo[1]??"").PHP_EOL);
     fwrite(STDERR,($error instanceof DomainException?$error->getMessage():'No se pudo verificar o aplicar la recuperación de fechas.').PHP_EOL);
     exit(1);
 }

@@ -42,15 +42,18 @@ def main():
              "-u" + db_user, "--default-character-set=utf8mb4", "--batch", "--skip-column-names"]
 
     def sql(query, database=True):
-        return subprocess.run(mysql + ([db_name] if database else []), env=mysql_env,
-                              input=query.encode(), stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+        command = mysql + ([db_name] if database else [])
+        if query.lstrip().upper().startswith("SELECT "):
+            result = subprocess.run(command+["--execute",query],env=mysql_env,stdout=subprocess.PIPE,check=True)
+        else:
+            result = subprocess.run(command,env=mysql_env,input=query.encode(),stdout=subprocess.PIPE,check=True)
+        return result.stdout.decode().strip()
 
     def revision_file(revision, file):
         return subprocess.check_output(["git", "show", f"{revision}:{file}"], cwd=ROOT).decode()
 
     password = secrets.token_urlsafe(22)
-    password_hash = subprocess.check_output([args.php, "-r", "echo password_hash($argv[1], PASSWORD_DEFAULT);",
-                                             password]).decode()
+    password_hash = subprocess.check_output([args.php, "-r", "echo password_hash(stream_get_contents(STDIN), PASSWORD_DEFAULT);"], input=password.encode()).decode()
     secret = secrets.token_hex(32)
     print("Database:", sql("SELECT VERSION();", False), flush=True)
     print("PHP:", subprocess.check_output([args.php, "-r", "echo PHP_VERSION;"]).decode(), flush=True)
@@ -316,7 +319,7 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
     for attempt in range(2):
         assert deliver(payload, signature)[0] == 200
         result = json.loads(run_qa("-r", worker))
-        assert result == {"processed": 1 - attempt, "retried": 0, "blocked": 0}, result
+        assert result == {"processed": (1 - attempt if args.expect_echo_misroute else 0), "retried": 0, "blocked": 0}, result
     destination = sql("SELECT CONCAT(conversation_id,':',direction,':',sender_type) FROM messages WHERE external_message_id='wamid.qa_business';")
     if args.expect_echo_misroute:
         assert destination == "8:out:system", destination
@@ -325,10 +328,41 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
     assert destination == "1:out:system", destination
     assert sql("SELECT COUNT(*) FROM messages WHERE conversation_id=8 OR sender_type='bot';") == "0"
     routes = sql("SELECT details_json FROM channel_webhook_batches WHERE reason='echo_processed';").splitlines()
+    assert routes and json.loads(routes[0])["worker"]=="webhook"
+    assert json.loads(routes[0])["queue_ms"] is not None
     assert sum(json.loads(route)["routing"].get("echo_inbox_existing", 0) for route in routes) == 1, routes
     statuses = [{"id": "wamid.qa_business", "status": "delivered", "timestamp": str(int(time.time()))}]
     assert deliver(*webhook("messages", "statuses", statuses))[0] == 200
     assert sql("SELECT status FROM messages WHERE external_message_id='wamid.qa_business';") == "delivered"
+    mid = sql("SELECT id FROM messages WHERE external_message_id='wamid.qa_business';")
+    sql(f"UPDATE messages SET conversation_id=8 WHERE id={mid}")
+    for params in [[f"--message={mid}","--from=8","--to=1"],["--message=8","--estimate-utc=2024-12-14 03:47:00"]]:
+        command=["bin/inbox-recover-clock.php","--tenant=1","--channel=1",*params]
+        plan=json.loads(run_qa(*command))
+        assert plan["result"]=="preview"
+        for state in ["applied","unchanged"]:
+            assert json.loads(run_qa(*command,"--apply","--confirm="+plan["confirm"]))["result"]==state
+    assert sql(f"SELECT conversation_id FROM messages WHERE id={mid}")=="1"
+    assert len(json.loads(run_qa("bin/inbox-recover-clock.php","--tenant=1","--channel=1","--ids=7,8,9")))==3
+    # A competing processor holds the actual application lock. Preserve work and resume once.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(3) as pool:
+        lock = pool.submit(sql, "SELECT GET_LOCK('zynko_meta_coexistence_inbox',0),SLEEP(3);")
+        for _ in range(20):
+            if sql("SELECT IS_USED_LOCK('zynko_meta_coexistence_inbox') IS NOT NULL;") == "1":
+                break
+        else:
+            raise AssertionError("Lock fixture unavailable")
+        retry = webhook("smb_message_echoes","message_echoes",[message("wamid.qa_retry","QA queued echo",echo=True)])
+        assert deliver(*retry)[0]==200
+        assert sql("SELECT COUNT(*) FROM meta_coexistence_inbox WHERE state='queued' AND payload_ciphertext IS NOT NULL;")=="1"
+        lock.result()
+        workers=[pool.submit(run_qa,"-r",worker) for _ in range(2)]
+        assert sum(json.loads(w.result()).get("processed",0) if w.result().strip()!="[]" else 0 for w in workers)==1
+    assert deliver(*retry)[0]==200
+    assert sql("SELECT COUNT(*) FROM messages WHERE external_message_id='wamid.qa_retry' AND direction='out';")=="1"
+    assert sql("SELECT COUNT(*) FROM meta_coexistence_inbox WHERE state<>'done' OR payload_ciphertext IS NOT NULL;")=="0"
+    print("OK concurrent lock, durable fallback, selective move, estimated evidence and replay",flush=True)
     sql("""UPDATE tenant_subscriptions s JOIN subscription_plans p ON p.code='pro' SET s.plan_id=p.id WHERE s.tenant_id=1;
         UPDATE channels SET settings_json=JSON_SET(settings_json,'$.attention_mode','human') WHERE id=1;""")
 
@@ -341,7 +375,8 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
                "--event-file=" + str(path / "clock-event.json"), "--signature-file=" + str(path / "clock-event.sig")]
     for flags, state in [([], "eligible"), (["--apply"], "recovered"), (["--apply"], "verified")]:
         assert json.loads(run_qa(*command, *flags))["results"][0]["result"] == state
-    assert sql("SELECT COUNT(*) FROM inbox_message_trace WHERE message_id=8;") == "0"
+    unverified = sql("SELECT COUNT(*) FROM inbox_message_trace WHERE message_id=8;")
+    assert unverified=="0",repr(unverified)
     assert sql("SELECT sent_at FROM messages WHERE id=9;") == "2024-12-14 03:11:21"
     status, updated = request("?page=inbox&conversation=1&inbox_snapshot=1")
     assert status == 200 and updated.count("QA entrada firmada") >= 1
@@ -353,8 +388,13 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
     print("OK authenticated HTML, quoted reply, signed ingress, deduplicated echo, delivery, historical recovery and isolation", flush=True)
     if args.edge:
         event, signature = webhook("messages", "messages", [message("wamid.qa_live_scroll", "QA entrada durante lectura")])
+        echoes = []
+        for i in range(20):
+            body, sig = webhook("smb_message_echoes", "message_echoes",
+                                [message(f"wamid.qa_speed_{i}", f"Speed QA #{i:02d}", echo=True)])
+            echoes.append({"body": body.decode(), "signature": sig})
         subprocess.run(["node", str(ROOT / "tests/inbox-edge.mjs"), args.edge, origin,
-                        str(args.evidence or "")], input=json.dumps({"password": password,
+                        str(args.evidence or "")], input=json.dumps({"password": password, "echoes": echoes,
                         "incoming": {"body": event.decode(), "signature": signature}}),
                        text=True, check=True, timeout=180)
     sql("RENAME TABLE inbox_message_stars TO qa_unavailable_stars;")

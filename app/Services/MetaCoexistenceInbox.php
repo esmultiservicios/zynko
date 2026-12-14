@@ -6,6 +6,8 @@ require_once __DIR__.'/ChannelIngress.php';
 /** Store only events already authenticated and assigned to a single channel. */
 final class MetaCoexistenceInbox
 {
+    private array $enqueuedAt=[];
+
     public function __construct(private PDO $pdo, private string $root, private array $env) {}
 
     public function enqueue(array $channel, array $batch): void
@@ -27,6 +29,9 @@ final class MetaCoexistenceInbox
                     $channel['tenant_id'], $channel['id'], $batch['account'], $channel['external_phone_id'], $batch['topic'],
                     hash('sha256', $batch['topic']."\0".$payload), ChannelSecurity::encrypt($payload, $this->env),
                 ]);
+                if($batch['topic']==='smb_message_echoes' && $q->rowCount()===1){
+                    $this->enqueuedAt[(int)$this->pdo->lastInsertId()]=hrtime(true);
+                }
             }
             $this->pdo->commit();
         } catch (Throwable $error) {
@@ -35,18 +40,26 @@ final class MetaCoexistenceInbox
         }
     }
 
-    public function run(int $budget = 100): array
+    public function run(int $budget = 100, bool $immediate = false): array
     {
-        if ((int)$this->pdo->query("SELECT GET_LOCK('zynko_meta_coexistence_inbox',0)")->fetchColumn() !== 1) {
+        if($immediate&&!$this->enqueuedAt)return [];
+        $wait=$immediate?1:0;
+        if ((int)$this->pdo->query("SELECT GET_LOCK('zynko_meta_coexistence_inbox',$wait)")->fetchColumn() !== 1) {
             return [];
         }
         $totals = ['processed'=>0,'retried'=>0,'blocked'=>0];
         try {
             $ingress = new ChannelIngress($this->pdo, $this->root);
-            $jobs = $this->pdo->query("SELECT * FROM meta_coexistence_inbox WHERE state='queued'
-                AND available_at<=UTC_TIMESTAMP() ORDER BY (topic='account_update') DESC,available_at,id LIMIT 20")->fetchAll();
+            $filter=$immediate?" AND (topic='account_update' OR (topic='smb_message_echoes' AND id IN (".
+                implode(',',array_keys($this->enqueuedAt)).")))":'';
+            $jobs = $this->pdo->query("SELECT *,TIMESTAMPDIFF(MICROSECOND,available_at,UTC_TIMESTAMP(6)) AS ready_us
+                FROM meta_coexistence_inbox WHERE state='queued' $filter
+                AND available_at<=UTC_TIMESTAMP() ORDER BY (topic='account_update') DESC,
+                (topic='smb_message_echoes') DESC,available_at,id LIMIT 20")->fetchAll();
+            $loaded=hrtime(true);
             foreach ($jobs as $job) {
-                if ($budget <= 0) break;
+                $started=hrtime(true);
+                if ($budget <= 0 || ($immediate && $started-$loaded>1000000000)) break;
                 try {
                     $channel = $this->channel($job);
                     if (!$channel) {
@@ -90,7 +103,11 @@ final class MetaCoexistenceInbox
                         $budget--;
                     }
                     if($echoDiagnostics)$ingress->recordWebhook($channel,200,'echo_processed',count($slice),$echoSaved,
-                        ['topic'=>'smb_message_echoes','queue_id'=>(int)$job['id']]+$echoDiagnostics);
+                        ['topic'=>'smb_message_echoes','queue_id'=>(int)$job['id'],
+                         'worker'=>$immediate?'webhook':'monitor',
+                         'queue_ms'=>isset($this->enqueuedAt[$job['id']])?round(($started-$this->enqueuedAt[$job['id']])/1e6,2):null,
+                         'ready_ms_approx'=>(int)round($job['ready_us']/1000+($started-$loaded)/1e6),
+                         'processing_ms'=>round((hrtime(true)-$started)/1e6,2)]+$echoDiagnostics);
                     if ($offset >= count($events)) $this->finish((int)$job['id'], 'done');
                 } catch (Throwable $error) {
                     if ($this->pdo->inTransaction()) $this->pdo->rollBack();

@@ -1,0 +1,20 @@
+.zy-symbols:popover-open{position:fixed;inset:auto;margin:0;display:flex;flex-direction:column;gap:10px;box-sizing:border-box;padding:14px;width:min(520px,100vw - 16px);height:min(450px,100dvh - 16px);border:1px solid var(--line,#dce5ed);border-radius:16px;background:var(--zy-emoji-bg,#fff);color:var(--text,#142b40);box-shadow:0 10px 38px #081d3426;font-size:13px}
+.theme-dark .zy-symbols{--zy-emoji-bg:#142434;color:#edf6ff;color-scheme:dark}
+.zy-symbols :is(header,footer,nav){display:flex;align-items:center;gap:5px;flex:none;background:transparent;position:static;padding:0;min-height:auto}
+.zy-symbols header>i{color:#0aab99;background:#11aa971a;border-radius:10px;font-size:18px;padding:10px;margin-right:6px}
+.zy-symbols strong,.zy-symbols footer span{margin-right:auto}
+.zy-symbols small{display:block;font-weight:400;font-size:12px;opacity:.82;margin:3px 0}
+.zy-symbols input[type=search]{flex:none;background:transparent;color:inherit;width:100%;height:40px;border-radius:20px;border:1px solid #8395a966;padding:0 14px}
+.zy-symbols button{display:grid;place-items:center;min-width:0;min-height:0;height:34px;line-height:1;padding:0;border:none;border-radius:7px;background:transparent;color:inherit;font-size:19px;box-shadow:none;cursor:pointer}
+.zy-symbols button:is(:hover,[aria-pressed=true]){background:#10a99328}
+.zy-symbols button:focus-visible{outline:2px solid #11998b}
+.zy-symbols header button,.zy-symbols footer button{width:30px}
+.zy-symbols nav button{flex:1;font-size:15px;background:#8297a90a}
+.zy-symbols section{overflow:auto;overscroll-behavior:contain;flex:1;min-height:0;border-block:1px solid #8195aa44;padding:8px 0;scrollbar-width:thin}
+.zy-symbols section div{display:grid;grid-template-columns:repeat(8,1fr);gap:3px;margin:6px 0}
+.zy-symbols section div:last-child button{background-color:#8098aa09}
+.zy-symbols section div button:hover{background-color:#10a99328}
+@media(max-width:480px){.zy-symbols:popover-open{padding:10px;gap:6px}.zy-symbols nav,.zy-symbols footer{gap:1px}.zy-symbols button{font-size:17px}}
+
+.zy-symbols section button{font-family:'Segoe UI Emoji','Apple Color Emoji',sans-serif}
+.zy-symbols section button img{width:1.08em;height:1.08em;object-fit:contain}

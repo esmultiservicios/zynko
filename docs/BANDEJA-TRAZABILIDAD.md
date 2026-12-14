@@ -1,3 +1,56 @@
+## 2.31.190 · Ecos y conciliación
+
+En Bandeja o el simulador, sitúa el cursor y abre la cara sonriente. Busca por nombre en español o inglés, elige categoría y tono, y pulsa el emoji. Recientes guarda hasta ocho selecciones en este navegador por empresa y usuario. El catálogo local usa emoji-picker-element-data 1.9.0 (CLDR, Apache 2.0) y gráficos Noto Emoji de Unicode 18 (Apache 2.0). La representación en otros dispositivos depende de sus fuentes.
+
+En Salud del webhook abre los últimos lotes. Recepción mide desde el inicio de PHP hasta encolar. Cola mide desde el alta hasta iniciar el trabajo inmediato con reloj monotónico. En el monitor es aproximada desde la última disponibilidad, con precisión de un segundo, sin contar el aplazamiento por reintento. Procesamiento incluye la publicación en realtime_events. Esa parte mide la escritura local, no confirma recepción en el navegador. No sumes publicación dos veces. Un HTTP 200 con queued no confirma procesamiento. Comprueba echo_processed, identificador del lote, destino y mensaje en Bandeja. El trabajador rápido tiene un presupuesto de 20 eventos y espera como máximo un segundo por el bloqueo. Lotes grandes, contención y errores pueden esperar al monitor. Sin fastcgi_finish_request el cierre de PHP puede retrasar el acuse.
+
+### Revisión privada por operador autorizado
+
+Ejecuta tras publicar, como cuenta del sitio y con respaldo privado comprobado. Antes de mover, verifica en la aplicación que 32 sea el hilo visible esperado y que no exista una gestión paralela. No copies texto de mensajes ni credenciales en los registros.
+
+~~~bash
+cd /home/esmultiservicios/public_html/zynkocloud.app || exit 1
+PHP_ZYNKO=/opt/cpanel/ea-php85/root/usr/bin/php
+revisar() { "$PHP_ZYNKO" bin/inbox-recover-clock.php --tenant=1 --channel=4 "$@"; }
+revisar --ids=249,250,251,253,254,257,258
+revisar --message=257 --from=30 --to=32
+~~~
+
+Comprueba preview, empresa 1, canal 4, mensaje 257, origen 30, destino 32 y sent_utc 2026-12-14 03:48:40. El identificador de confirmación vincula la operación al registro simulado. Solo tras revisar el resultado ejecuta en la misma terminal:
+
+~~~bash
+read -r -p 'confirm de la simulación revisada: ' CONFIRM
+revisar --message=257 --from=30 --to=32 --apply --confirm="$CONFIRM" &&
+revisar --message=257 --from=30 --to=32 &&
+revisar --ids=257,258
+unset CONFIRM
+~~~
+
+Espera applied y después unchanged. Comprueba ambas filas una vez en 32 y sus citas, adjuntos y entrega. Se mueve la misma fila y se recalcula la última actividad de ambos hilos. No se incrementan no leídos, se reenvían mensajes ni se reproduce un webhook. Si el hilo contiene citas dependientes, falta el recibo de evento vinculado a la identidad o existe una referencia de API, cola de salida o flujo incompatible, conserva el origen y revisa manualmente. Si falla una transacción, vuelve a consultar antes de repetir. La reversión de código no revierte movimientos ya confirmados. Concilia cualquier corrección posterior con la auditoría y el respaldo de esas filas, sin restaurar la base completa.
+
+### Fechas anteriores
+
+El diagnóstico separa sent_utc de sent_at y created_at, recibo de evento, recibos de entrega, primera observación, auditoría y referencia UTC del evento en tiempo real. Un recibo de destino prueba identidad, no la hora exacta del envío. Una traza replicada es una pista, no una segunda prueba independiente. Si existe el evento original firmado usa la verificación de la sección siguiente. Cuando no existe evidencia, conserva la hora civil. Para anotar una estimación administrativa con evidencia externa, usa la misma terminal y revisa primero:
+
+~~~bash
+read -r -p 'ID revisado: ' ID
+read -r -p 'Estimación UTC (AAAA-MM-DD HH:MM:SS): ' EST
+revisar --message="$ID" --estimate-utc="$EST"
+~~~
+
+Solo después de revisar la estimación:
+
+~~~bash
+read -r -p 'confirm de la estimación revisada: ' CONFIRM
+revisar --message="$ID" --estimate-utc="$EST" --apply --confirm="$CONFIRM" &&
+revisar --ids="$ID"
+unset CONFIRM EST ID
+~~~
+
+La estimación queda en audit_logs, separada de sent_utc, sin cambiar sent_at, el orden probado ni la ventana de atención. Repetir el mismo valor devuelve unchanged. No vuelvas a pedir history ni smb_app_state_sync.
+
+**English.** Place the cursor and use the smile button in Inbox or the simulator. Search in English or Spanish and choose a category or skin tone. Recent selections stay in this browser per account. In Webhook health, inspect the latest batches and check routing after queue acceptance. Local publication is part of processing, not proof of delivery to the browser. For recovery, review the scoped report and preview before confirming the exact move. An estimate is an audit annotation only. Use the original signed event for a verified time. Never replay a history request to repair one message.
+
 # Bandeja omnicanal en ZYNKO
 
 ## 2.31.189 · Fechas y ecos de Coexistence

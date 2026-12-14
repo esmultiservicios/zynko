@@ -54,6 +54,7 @@ try{
     <div class="record-detail-grid">
     <?php foreach($whRows as $wh):
         $whReason=match($wh['last_reason']??''){
+            'queued'=>$whText('Recepción registrada. Comprueba el lote y su procesamiento.','Receipt recorded. Check the batch and its processing.'),
             'processed'=>$whText('Evento procesado.','Event processed.'),
             'echo_processed'=>$whText('Lote de ecos revisado. Consulta el destino y los eventos omitidos.','Echo batch checked. Review routing and skipped events.'),
             'empty_batch'=>$whText('El webhook llegó sin mensajes.','The webhook contained no messages.'),
@@ -86,6 +87,21 @@ try{
           ?>
           <article class="channel-webhook-batch">
             <strong><?= $whEscape($batch['received_at']) ?> · HTTP <?= (int)$batch['http_status'] ?></strong>
+            <?php if(isset($detail['receipt_ms'])): ?>
+              <p><?=$whText('Recepción hasta persistencia','Ingress to persistence')?> · <?=(float)$detail['receipt_ms']?> ms</p>
+            <?php elseif(isset($detail['processing_ms'])): ?>
+              <p>#<?=(int)$detail['queue_id']?> · <?=$whEscape($detail['worker'])?> ·
+                <?php if(isset($detail['queue_ms'])): ?>
+                  <?=$whText('Cola','Queue')?> <?=(float)$detail['queue_ms']?> ms ·
+                <?php else: ?>
+                  <?=$whText('Cola desde disponibilidad','Queue since ready')?> ≈ <?=(int)$detail['ready_ms_approx']?> ms (±1 s) ·
+                <?php endif?>
+                <?=$whText('Procesamiento','Processing')?> <?=(float)$detail['processing_ms']?> ms
+                <?php if(isset($detail['timing']['publish_us'])): ?>
+                  · <?=$whText('Incluye publicación local','Includes local publication')?> <?=round($detail['timing']['publish_us']/1000,2)?> ms
+                <?php endif?>
+              </p>
+            <?php endif?>
             <p>
               <?= $whText('Recibidos','Received') ?> <?= (int)($detail['total']??0) ?> ·
               <?= $whText('Procesados','Processed') ?> <?= (int)($detail['accepted']??0) ?> ·

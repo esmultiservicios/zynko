@@ -54,6 +54,7 @@ try{
     $schemaReady=false;$matched=0;$ambiguous=0;
     require_once $root.'/app/Services/MetaCoexistenceInbox.php';
     $coexistenceInbox=new MetaCoexistenceInbox($pdo,$root,$env);
+    $wakeEcho=false;
     foreach(ChannelWebhookEvents::coexistenceLifecycle($payload) as $batch){
         $q=$pdo->prepare("SELECT ch.* FROM channels ch JOIN tenants t ON t.id=ch.tenant_id
             WHERE ch.type='whatsapp' AND ch.external_account_id=? AND t.status NOT IN ('suspended','closed')");
@@ -95,7 +96,9 @@ try{
         try{
             if(ChannelSecurity::mode($ch)==='meta_coexistence'&&in_array($batch['topic']??'',['history','smb_app_state_sync','smb_message_echoes'],true)){
                 $coexistenceInbox->enqueue($ch,$batch);
-                $ingress->recordWebhook($ch,200,'queued',count($events),0);
+                $wakeEcho=$wakeEcho||$batch['topic']==='smb_message_echoes';
+                $ingress->recordWebhook($ch,200,'queued',count($events),0,
+                    ['topic'=>$batch['topic'],'receipt_ms'=>round((microtime(true)-$_SERVER['REQUEST_TIME_FLOAT'])*1000,2)]);
                 continue;
             }
             if(ChannelSecurity::mode($ch)==='meta_coexistence'&&($batch['topic']??'')==='messages'){
@@ -116,6 +119,16 @@ try{
         }
     }
     if(!$authenticated)webhookOut(403,['ok'=>false]);
+    if($wakeEcho){
+        // Only after commit. FPM releases the caller before the bounded drain.
+        register_shutdown_function(static function() use ($coexistenceInbox){
+            if(http_response_code()!==200)return;
+            ignore_user_abort(true);
+            if(function_exists('fastcgi_finish_request'))fastcgi_finish_request();
+            try{$coexistenceInbox->run(20,true);}
+            catch(Throwable $e){error_log('ZYNKO echo wake: '.get_class($e));}
+        });
+    }
     if(!$matched&&!$ambiguous)error_log('ZYNKO Meta webhook: authorized callback without matching channel.');
     webhookOut(200,['ok'=>true,'processed'=>$processed,'matched'=>$matched,
         'result'=>$processed>0?'processed':($ambiguous?'ambiguous_asset':($matched?'no_new_events':'unmatched_asset'))]);
