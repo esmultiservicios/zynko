@@ -1,5 +1,65 @@
 # WhatsApp Business por Coexistencia · 6844
 
+## Recepción multicanal en WEB01
+
+En la configuración de Webhooks de WhatsApp de la app Meta, guarda `https://zynkocloud.app/provider-webhook.php` como URL de devolución de llamada. ZYNKO v2.31.184 ya acepta esta URL. Para validarla, usa el valor de `META_WEBHOOK_VERIFY_TOKEN` de la configuración externa de WEB01, o el de `META_VERIFY_TOKEN` si el primero está vacío. El token del callback anterior sirve si coincide con ese valor. Conserva el secreto de la app y los campos suscritos.
+
+La URL con `?channel=<uuid>` limita deliberadamente la entrega al canal indicado. Con el UUID del canal de pruebas, un evento firmado del 6844 puede recibir HTTP 200 con `unmatched_asset` y quedar sin procesar. La URL general resuelve WhatsApp por Phone Number ID y cuenta de mensajería, y Messenger por Page ID, y exige la firma de la app autorizada para el canal. Las coincidencias ambiguas quedan sin asignar.
+
+Confirma que `GET /534942759695814/subscribed_apps` incluya la App ID de ZYNKO. La suscripción de campos en la app y la suscripción de la app a la cuenta son comprobaciones distintas. Para `messages`, verifica si la suscripción de la cuenta o `webhook_configuration` del número `524420147425744` aún envían a la URL de pruebas. Corrige solo el override que aplica al activo afectado si sigue apuntando a esa URL. El callback del número tiene prioridad sobre el de la cuenta y el de la app. Conserva el callback de Messenger y cualquier override ajeno vigente. [Configuración de callbacks de Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/override).
+
+Tras guardar el callback, comprueba un mensaje nuevo del 6844 en la actividad de su propio canal y en Bandeja. Verifica también un mensaje nuevo del canal de pruebas. Si el webhook registra `api_new` o `api_existing` en el 6844 con plan institucional Solo API, el mensaje se guardó fuera de Bandeja. La corrección local de ese caso abre el hilo visible para entrantes nuevos del número institucional verificado y conserva las respuestas vinculadas a envíos API independientes. Los mensajes ya persistidos permanecen en sus conversaciones originales.
+
+## Diagnóstico y recuperación selectiva en v2.31.186
+
+El operador confirmó HTTP 200 de Graph, la suscripción de la app ZYNKO a la WABA y el callback general sin override de cuenta ni de número. La prueba de las 18:24 del 13/12/2026 en Honduras corresponde a las 00:24 UTC del 14/12/2026. Ejecuta la consulta en la base de ZYNKO para distinguir recepción y destino. Solo devuelve clasificación y recuentos.
+
+```sql
+SELECT b.received_at AS recibido_utc, b.http_status, b.reason,
+       JSON_EXTRACT(b.details_json,'$.received') AS tipos,
+       JSON_EXTRACT(b.details_json,'$.routing') AS destino,
+       JSON_EXTRACT(b.details_json,'$.ignored') AS omitidos,
+       JSON_EXTRACT(b.details_json,'$.rejected') AS rechazados
+FROM channel_webhook_batches b
+JOIN channels ch ON ch.id=b.channel_id AND ch.tenant_id=b.tenant_id
+WHERE ch.type='whatsapp' AND ch.external_phone_id='524420147425744'
+  AND b.received_at >= '2026-12-14 00:19:00'
+  AND b.received_at < '2026-12-14 00:30:00'
+ORDER BY b.received_at,b.id;
+```
+
+Si faltan filas, revisa el registro de acceso de Apache para el POST y el registro PHP para el texto fijo `ZYNKO Meta webhook: authorized callback without matching channel.` Correlaciona los relojes primero. Este mensaje PHP es global y por sí solo no atribuye la llamada al 6844. Los lotes por canal se limitan a los últimos 25. Con `inbox_new` o `inbox_existing`, revisa filtros, asignación y permisos desde Bandeja. Con `api_new` o `api_existing`, busca el hilo elegible antes de enviar una nueva prueba desde el mismo remitente.
+
+Si Apache registró HTTP 403, revisa la autenticación de la firma y la app autorizada del canal. HTTP 503 requiere revisar el error PHP del intento y el motivo del lote si existe. Si no hubo POST durante la ventana y el registro de acceso cubre ese período, busca el intento en los registros de entrega disponibles en Meta. En todos los casos conserva la URL general y evita reenviar manualmente cuerpos de webhook que contengan datos de clientes.
+
+Tras publicar el candidato y confirmar un respaldo verificable, ejecuta como `esmultiservicios` la vista previa de recuperación. El intervalo corresponde al `created_at` de la base. Las horas del ejemplo son válidas si MariaDB almacena esos campos en UTC. Verifica `SELECT NOW(), UTC_TIMESTAMP(), @@session.time_zone;` y adapta el intervalo si corresponde.
+
+```bash
+cd /home/esmultiservicios/public_html/zynkocloud.app
+PHP=/opt/cpanel/ea-php85/root/usr/bin/php
+"$PHP" -d display_errors=0 bin/recover-coexistence-inbox.php \
+  --from='2026-12-14 00:19:00' --until='2026-12-14 00:30:00'
+```
+
+Después de verificar cuál ID corresponde al incidente, repite la misma invocación agregando `--conversation=ID --apply`. Se actualiza solo la visibilidad del hilo, conservando los IDs, mensajes, adjuntos y deduplicación. El modo de aplicación exige una conversación abierta sin mensajes salientes, trabajos de envío, vínculos de API ni un hilo activo paralelo. Un caso excluido requiere revisión individual. Una segunda aplicación al mismo ID devuelve `not_eligible_or_already_visible`. Recarga Bandeja para comprobarlo.
+
+**Sincronización de Meta.** Mantén apagado `META_COEXISTENCE_INITIAL_SYNC` hasta confirmar recepción y consumo, la fecha real del onboarding y que Meta acepta las dos solicitudes únicas. Si la fecha vigente es el 13/12/2026 a las 16:23 de Honduras, el límite estimado es el 14/12 a las 16:23 de Honduras. Nunca deduzcas disponibilidad solo de la hora del mensaje de prueba ni de un estado vacío. Sigue la sección **Verificar y activar una sola vez** para leer las marcas privadas y ejecutar el disparador existente si aplica. Los estados `requested`, `accepted` o `unconfirmed` requieren conciliación antes de cualquier reintento. Si la ventana venció, mantén el canal conectado y escala a Meta.
+
+Con esos requisitos confirmados, verifica que solo haya una fila del activo esperado. La consulta devuelve la presencia de marcas y no imprime credenciales ni identificadores de solicitud.
+
+```sql
+SELECT
+  JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.coexistence_sync.smb_app_state_sync.state')) AS contactos,
+  JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.coexistence_sync.history.state')) AS historial,
+  JSON_CONTAINS_PATH(COALESCE(settings_json,JSON_OBJECT()),'one',
+    '$.coexistence_sync.smb_app_state_sync','$.coexistence_sync.history') AS tiene_marca
+FROM channels
+WHERE type='whatsapp' AND status='connected' AND external_account_id='534942759695814'
+  AND external_phone_id='524420147425744';
+```
+
+Si Meta y la evidencia local confirman disponibilidad, habilita temporalmente el interruptor externo y ejecuta una sola vez el CLI de la sección de activación con el timestamp real. Si se confirma el onboarding original, el valor de `--onboarded-at` es `2026-12-13T16:23:00-06:00` solo si esa es la hora efectiva y no una aproximación. Conserva los `request_id`, comprueba ambas aceptaciones y revisa la cola del monitor. Vuelve a dejar el interruptor apagado después de la operación.
+
 ## v2.31.184 · Procedimiento operativo en WEB01
 
 WEB01 reportó v2.31.180, cero canales para el activo real, cero marcadores de intercambio en cinco sesiones legibles de PHP-FPM y cero coincidencias en los registros revisados. Meta confirmó Coexistence en el 6844. Esta evidencia no permite demostrar que ZYNKO recibió el código ni que Meta lo intercambió. No hay credencial candidata identificada.

@@ -185,3 +185,23 @@ $dupes=$db->prepare('SELECT COUNT(*),MIN(conversation_id) FROM messages WHERE te
 $dupes->execute([$platform,$concurrent['text']]);[$copies,$thread]=$dupes->fetch(PDO::FETCH_NUM);
 $assert($processed===1&&(int)$copies===1&&(int)$thread===$platformVisible,
     'Dos procesos entregan una sola vez el mismo evento de entrada y conservan el hilo.');
+
+$institutionalChannel=$exec("INSERT INTO channels(tenant_id,uuid,type,name,status,settings_json)
+    VALUES(?,?,'whatsapp','Regression Coexistence','connected',
+        JSON_OBJECT('attention_mode','human','provider_mode','meta_coexistence'))",[$platform,$uuid()]);
+$institutionalConfig=array_replace($platformConfig,['id'=>$institutionalChannel,
+    'settings_json'=>'{"attention_mode":"human","provider_mode":"meta_coexistence"}']);
+$firstMessage=ChannelWebhookEvents::message('15555550103','First institutional message','wamid.coex.'.$uuid());
+$checkMode=$db->prepare("SELECT c.api_only FROM conversations c JOIN messages m
+    ON m.tenant_id=c.tenant_id AND m.conversation_id=c.id
+    WHERE c.tenant_id=? AND c.channel_id=? AND m.body=?");
+$ingress->handle($institutionalConfig,[$firstMessage],$details);
+$assert($details['routing']===['api_new'=>1],'Un canal Coexistence sin número institucional verificado conserva el alcance API.');
+$exec('INSERT INTO channel_verified_phones(phone,channel_id,tenant_id) VALUES(?,?,?)',
+    [MetaCoexistence::PHONE,$institutionalChannel,$platform]);
+$verifiedMessage=ChannelWebhookEvents::message('15555550104','First verified message','wamid.coex.'.$uuid());
+$ingress->handle($institutionalConfig,[$verifiedMessage,$verifiedMessage],$details);
+$checkMode->execute([$platform,$institutionalChannel,$verifiedMessage['text']]);
+$assert($checkMode->fetchAll(PDO::FETCH_COLUMN)===[0]&&$details['routing']===['inbox_new'=>1]
+    &&$details['ignored']===['duplicate'=>1],
+    'El 6844 verificado crea un solo hilo visible en Bandeja aun cuando el plan institucional sea solo API.');

@@ -9,9 +9,14 @@ require_once __DIR__ . '/../app/Support/Environment.php';
 require_once __DIR__.'/../app/Support/WebSocketProbe.php';
 require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 require_once __DIR__.'/../app/Support/WebSocketRuntime.php';
+require_once __DIR__.'/../app/Support/RecoveryMode.php';
 
 
 $root = dirname(__DIR__);
+if (ZynkoRecoveryMode::active($root)) {
+    fwrite(STDERR,"ZYNKO WebSocket está en cuarentena de recuperación.\n");
+    exit(2);
+}
 
 const WS_MAX_CLIENTS = 192;
 const WS_MAX_PENDING = 24;

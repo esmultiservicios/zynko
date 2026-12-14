@@ -215,6 +215,14 @@ final class ZynkoServiceMonitor
         $services[] = $this->service('database', 'Base de datos', (($db['status'] ?? '') === 'ok') ? 'up' : 'down', (string)($db['detail'] ?? 'Sin diagnóstico de base de datos.'));
 
         array_push($services,...$this->functionalChecks());
+        $backupReceipt=trim((string)($this->env['ZYNKO_BACKUP_RECEIPT']??''));
+        if($backupReceipt!==''){
+            require_once __DIR__.'/../Support/RecoveryBackupEvidence.php';
+            $verified=ZynkoRecoveryBackupEvidence::status($backupReceipt,$this->root,
+                (int)($this->env['ZYNKO_BACKUP_MAX_AGE_SECONDS']??90000));
+            $services[]=$this->service('recovery_backup','Respaldo de recuperación',$verified?'up':'degraded',
+                $verified?'Última copia verificada dentro de la ventana.':'Falta una copia verificada vigente.');
+        }
 
         $nivoEnabled = $this->scalar("SELECT COUNT(*) FROM bot_profiles WHERE tenant_id=? AND enabled=1", [$this->platformTenantId]) > 0;
         $services[] = $this->service('nivo_ai', 'NIVO IA', $nivoEnabled ? 'up' : 'inactive', $nivoEnabled ? 'El asistente está habilitado en la empresa principal.' : 'NIVO IA está desactivado por configuración.');

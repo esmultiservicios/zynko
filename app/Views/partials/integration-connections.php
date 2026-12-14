@@ -153,7 +153,15 @@ async function send(data,button){
   try{
     const r=await (window.zynkoAuthenticatedFetch||fetch)('?page=integrations',{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:data});
     const j=await r.json();
-    if(!j.ok||data.get('operation')==='test'){await Swal.fire({title:'ZYNKO',text:j.message,icon:j.ok&&j.data.status==='up'?'success':'warning'});if(!j.ok)return;}
+    if(!j.ok||data.get('operation')==='test'){
+      let message=j.message;
+      if(j.ok){
+        try{await refreshConnections();}
+        catch{message=(message||'')+' '+tr('No se pudieron actualizar los datos de la pantalla.','The on-screen data could not be refreshed.');}
+      }
+      window.showNotify?.(!j.ok?'error':(j.data?.status==='up'?'success':'warning'),tr('Prueba de conexión','Connection test'),message);
+      return;
+    }
     if(data.get('operation')==='save'){
       if(submittedSession===formSession)window.ZynkoModal.close('#integrationConnectionModal');
       try{
@@ -165,7 +173,7 @@ async function send(data,button){
       return;
     }
     location.reload();
-  }catch(e){await Swal.fire({title:'ZYNKO',text:<?=json_encode(zynkoLanguage()==='en'?'The request failed.':'No se pudo completar la solicitud.')?>,icon:'error'});}
+  }catch(e){window.showNotify?.('error',tr('No se pudo completar la solicitud.','The request failed.'));}
   finally{button.disabled=false;}
 }
 function operations(selected=[]){

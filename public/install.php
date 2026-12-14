@@ -57,7 +57,20 @@ if (!$receipt) {
 }
 function h($v){return htmlspecialchars((string)$v,ENT_QUOTES,'UTF-8');}
 function uuidv4(){ $d=random_bytes(16); $d[6]=chr((ord($d[6])&0x0f)|0x40); $d[8]=chr((ord($d[8])&0x3f)|0x80); return vsprintf('%s%s-%s-%s-%s-%s%s%s',str_split(bin2hex($d),4)); }
-function writeEnv($path,$data){$out=''; foreach($data as $k=>$v){$v=str_replace(["\r","\n"],'',(string)$v); $out.=$k.'="'.addcslashes($v,"\\\"")."\"\n";} if (is_file($path)) return false; $f=@fopen($path,'x'); if(!$f)return false; @chmod($path,0600); $ok=fwrite($f,$out)===strlen($out); fclose($f); if(!$ok)@unlink($path); return $ok;}
+function writeEnv($path,$data){
+    $out='';
+    foreach($data as $key=>$value){
+        $value=str_replace(["\r","\n"],'',(string)$value);
+        $out.=$key.'="'.addcslashes($value,"\\\"")."\"\n";
+    }
+    $mask=umask(0077);
+    try{$file=@fopen($path,'x');}finally{umask($mask);}
+    if(!$file)return false;
+    $ok=fwrite($file,$out)===strlen($out);
+    fclose($file);
+    if(!$ok)@unlink($path);
+    return $ok;
+}
 function appUrl(){
   $forwardedProto=trim(explode(',',(string)($_SERVER['HTTP_X_FORWARDED_PROTO']??''))[0]);
   $https=(!empty($_SERVER['HTTPS'])&&strtolower((string)$_SERVER['HTTPS'])!=='off')||strtolower($forwardedProto)==='https'||(string)($_SERVER['SERVER_PORT']??'')==='443';
@@ -153,7 +166,14 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
   }
   if($action==='install'){
     try{
+      $email=trim($_POST['email']??'');$name=trim($_POST['name']??'');$company=trim($_POST['company']??'');$pass=$_POST['password']??'';$locale=($_POST['locale']??'es')==='en'?'en':'es';
+      if($company===''||$name==='')throw new Exception('Empresa y administrador son obligatorios.');
+      if(!filter_var($email,FILTER_VALIDATE_EMAIL))throw new Exception('Usa un correo válido.');
+      ZynkoPasswords::validate($pass);
       $d=$_SESSION['install_db']??null;if(!$d)throw new Exception('Primero configura la base de datos.');$d['database']=$d['database_full']??$d['database'];$pdo=pdoDb($d,true);
+      if((int)$pdo->query('SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()')->fetchColumn()>0){
+          throw new RuntimeException('La instalación limpia requiere una base vacía. Para una base recuperada, usa el procedimiento de restauración.');
+      }
       $sql=file_get_contents($root.'/database/schema.sql');if($sql===false)throw new Exception('No se pudo leer database/schema.sql.');$sql=preg_replace('/^[ \t]*(?:CREATE DATABASE IF NOT EXISTS|USE)[ \t]+[^;\r\n]+;[ \t]*\r?$/mi','',$sql);
       $schemaResult=$pdo->query($sql);
       do { if($schemaResult->columnCount()>0)$schemaResult->fetchAll(); } while($schemaResult->nextRowset());
@@ -164,8 +184,6 @@ if($_SERVER['REQUEST_METHOD']==='POST'){
       do { if($upgradeResult->columnCount()>0)$upgradeResult->fetchAll(); } while($upgradeResult->nextRowset());
       $upgradeResult->closeCursor();
 
-      $email=trim($_POST['email']??'');$name=trim($_POST['name']??'');$company=trim($_POST['company']??'');$pass=$_POST['password']??'';$locale=($_POST['locale']??'es')==='en'?'en':'es';
-      if($company===''||$name==='')throw new Exception('Empresa y administrador son obligatorios.');if(!filter_var($email,FILTER_VALIDATE_EMAIL))throw new Exception('Usa un correo válido.');ZynkoPasswords::validate($pass);
       $pdo->beginTransaction();$st=$pdo->prepare('INSERT INTO tenants(uuid,name,slug,status,locale,bot_name) VALUES(?,?,?,?,?,?)');$slug=strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/','-',$company),'-')).'-'.substr(bin2hex(random_bytes(3)),0,6);$st->execute([uuidv4(),$company,$slug,'active',$locale,'NIVO']);$tid=(int)$pdo->lastInsertId();
       $st=$pdo->prepare('INSERT INTO users(uuid,name,email,password_hash,locale,status) VALUES(?,?,?,?,?,?)');$st->execute([uuidv4(),$name,$email,ZynkoPasswords::hash($pass),$locale,'active']);$uid=(int)$pdo->lastInsertId();$pdo->prepare("INSERT INTO tenant_users(tenant_id,user_id,role_code,is_owner) VALUES(?,?,'owner',1)")->execute([$tid,$uid]);$pdo->prepare("INSERT INTO bot_profiles(tenant_id,name,enabled,mode) VALUES(?,'NIVO',0,'hybrid')")->execute([$tid]);$pdo->prepare("INSERT INTO branding_settings(tenant_id,app_title,primary_color,secondary_color) VALUES(?,'ZYNKO','#13a88a','#0b1625')")->execute([$tid]);$pdo->commit();
       $key=bin2hex(random_bytes(32));$url=trim($_POST['app_url']??'')?:appUrl();if(!writeEnv($envFile,['APP_ENV'=>'production','ZYNKO_PLATFORM_TENANT_ID'=>(string)$tid,'APP_URL'=>$url,'APP_KEY'=>$key,'ZYNKO_TOTP_KEY'=>bin2hex(random_bytes(32)),'ZYNKO_TOTP_PREVIOUS_KEY'=>'','DB_HOST'=>$d['host'],'DB_PORT'=>$d['port'],'DB_DATABASE'=>$d['database'],'DB_USERNAME'=>$d['username'],'DB_PASSWORD'=>$d['password'],'META_APP_ID'=>'','META_APP_SECRET'=>'','META_VERIFY_TOKEN'=>'','META_GRAPH_VERSION'=>'','WS_HOST'=>'127.0.0.1','WS_PORT'=>'8080','WS_PUBLIC_HOST'=>parse_url($url,PHP_URL_HOST)?:'localhost','WS_PUBLIC_PORT'=>'8080','WS_PUBLIC_SCHEME'=>str_starts_with(strtolower($url),'https://')?'wss':'ws','WS_PUBLIC_URL'=>'']))throw new Exception('No se pudo escribir .env. Revisa permisos.');

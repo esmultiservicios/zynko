@@ -9,6 +9,7 @@ require_once __DIR__.'/NivoEngine.php';
 require_once __DIR__.'/NivoFlowRuntime.php';
 require_once __DIR__.'/../Support/ChannelSecurity.php';
 require_once __DIR__.'/../Support/ChannelIdentity.php';
+require_once __DIR__.'/../Support/MetaCoexistence.php';
 require_once __DIR__.'/../Support/AccessPolicy.php';
 
 final class ChannelIngress
@@ -71,6 +72,7 @@ final class ChannelIngress
         $count=0;$tid=(int)$ch['tenant_id'];$id=(int)$ch['id'];$type=(string)$ch['type'];$plan=zynkoPlanContext($this->pdo,$tid,false);$apiOnlyTenant=($plan['plan_code']??'')==='api_only';
         $details=['received'=>[],'processed'=>[],'ignored'=>[],'rejected'=>[],'routing'=>[]];
         $namedPlatformTenant=null;
+        $verifiedInstitutionalInbox=null;
         $record=static function(string $stage,string $key) use (&$details):void{
             $details[$stage][$key]=($details[$stage][$key]??0)+1;
         };
@@ -136,6 +138,17 @@ final class ChannelIngress
                 if($text===''){$this->pdo->commit();$record('ignored','empty_content');continue;}
                 $apiOnlyTenant=($plan['plan_code']??'')==='api_only';
                 $whatsappIncoming=$type==='whatsapp'&&!$echo;
+                if($apiOnlyTenant&&$whatsappIncoming&&!$historical&&$coexistence
+                    &&$tid===($namedPlatformTenant??=zynkoNamedPlatformTenantId($this->pdo))){
+                    if($verifiedInstitutionalInbox===null){
+                        $verified=$this->pdo->prepare('SELECT 1 FROM channel_verified_phones WHERE tenant_id=? AND channel_id=? AND phone=?');
+                        $verified->execute([$tid,$id,MetaCoexistence::PHONE]);
+                        $verifiedInstitutionalInbox=(bool)$verified->fetchColumn();
+                    }
+                    // This dedicated channel was authorized for institutional Inbox. Explicit API replies
+                    // still resolve through the same tenant/channel delivery receipts in conversation().
+                    if($verifiedInstitutionalInbox)$apiOnlyTenant=false;
+                }
                 // The named platform can operate Inbox even with a commercial API-only subscription.
                 // Reuse its Inbox thread without changing commercial admission or API-only creation.
                 $platformInbox=$apiOnlyTenant&&$whatsappIncoming&&!$historical

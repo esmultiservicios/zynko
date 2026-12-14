@@ -145,7 +145,11 @@ const applyZynkoTheme=(theme)=>{const t=theme||'system';const dark=t==='dark'||(
 applyZynkoTheme(window.ZYNKO_THEME||localStorage.getItem('zynko.theme')||'system');
 document.querySelector('#theme')?.addEventListener('click',async()=>{const current=localStorage.getItem('zynko.theme')||window.ZYNKO_THEME||'system';const next=current==='dark'?'light':'dark';applyZynkoTheme(next);try{const fd=new FormData();fd.append('action','theme_preference');fd.append('theme',next);await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd});}catch(_){}});
 if(window.matchMedia){matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',()=>{if((localStorage.getItem('zynko.theme')||'system')==='system')applyZynkoTheme('system')});}
-const sm=document.querySelector('#searchModal'); const openSearch=()=>sm?.classList.add('open'); const closeSearch=()=>sm?.classList.remove('open');
+const sm=document.querySelector('#searchModal'); const openSearch=()=>{
+  if(!sm)return;
+  sm.classList.add('open');
+  sm.querySelector('#commandSearch')?.focus();
+}; const closeSearch=()=>sm?.classList.remove('open');
 document.querySelector('#globalSearch')?.addEventListener('click',openSearch); document.querySelector('#closeSearch')?.addEventListener('click',closeSearch);
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openSearch()} if(e.key==='Escape')closeSearch()});
 document.querySelector('#language')?.addEventListener('change',e=>{location.href='?action=lang&lang='+encodeURIComponent(e.target.value)});
@@ -751,7 +755,29 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    };
    await verify();
  });
- $$('.channel-validate').forEach(b=>b.addEventListener('click',async()=>{const fd=new FormData();fd.append('action','channel_validate');fd.append('channel_csrf',channelCSRF());fd.append('id',b.dataset.id);const j=await post(fd);showNotify(j.ok?'success':'error',j.ok?'Canal conectado':'Validación fallida',j.message);if(j.ok)setTimeout(()=>location.reload(),500)}));
+ $$('[data-coexistence-progress]').forEach(b=>{
+   let notice;
+   b.addEventListener('click',()=>{
+     const progress=Number(b.dataset.coexistenceProgress),t=zynkoUiLang;
+     const title=t('Sincronización del historial','History sync');
+     const message=t('Último avance informado por Meta','Latest progress reported by Meta')+' · '+progress+'%';
+     if(notice?.classList.contains('show'))notice.update('progress',title,message,{progress});
+     else notice=showNotify('progress',title,message,{progress});
+   });
+ });
+ $$('.channel-validate').forEach(b=>b.addEventListener('click',async()=>{
+   if(b.disabled)return;
+   b.disabled=true;
+   const t=zynkoUiLang;
+   const notice=showNotify('loading',t('Validando conexión','Checking connection'));
+   try{
+     const j=await channelAction('channel_validate',b.dataset.id);
+     notice.update(j.ok?'success':'error',t('Canal','Channel'),j.message);
+     if(j.ok)notice.reload();
+   }catch(_){
+     notice.update('error',t('No se pudo validar el canal','Could not validate the channel'));
+   }finally{b.disabled=false;}
+ }));
  const channelAction=async(action,id,extra={})=>{const fd=new FormData();fd.append('action',action);fd.append('channel_csrf',channelCSRF());fd.append('id',id);Object.entries(extra).forEach(([k,v])=>fd.append(k,v));return post(fd);};
  $$('.channel-disconnect').forEach(b=>b.addEventListener('click',async()=>{const a=await Swal.fire({title:zynkoUiLang("Desconectar canal","Disconnect channel"),text:zynkoUiLang("Se conservarán credenciales e historial. Se detendrá la atención desde ZYNKO.","Credentials and history will be kept. ZYNKO will stop handling this channel."),icon:'warning',showCancelButton:true});if(!a.isConfirmed)return;const j=await channelAction('channel_disconnect',b.dataset.id);showNotify(j.ok?'success':'error','Canal',j.message);if(j.ok)location.reload();}));
  $$('.channel-register').forEach(b=>b.addEventListener('click',async()=>{const a=await Swal.fire({title:zynkoUiLang("Registrar número nuevo en Cloud API","Register a new Cloud API number"),text:zynkoUiLang("No utilizar para números que ya estén en WhatsApp Business ni para Coexistence. Ingrese un PIN de 6 dígitos.","Use only for a new number. For an existing WhatsApp Business number, use the appropriate onboarding process. Enter a 6-digit PIN."),input:'password',inputAttributes:{maxlength:6,inputmode:'numeric'},inputValidator:v=>/^\d{6}$/.test(v)?undefined:'PIN inválido',showCancelButton:true});if(!a.isConfirmed)return;const j=await channelAction('channel_cloud_register',b.dataset.id,{pin:a.value});showNotify(j.ok?'success':'error','Registro Cloud API',j.message);if(j.ok)location.reload();}));
@@ -1213,7 +1239,24 @@ $$('.user-actions').forEach(b=>b.addEventListener('click',()=>{const u=JSON.pars
  ajaxForm('#solutionForm',()=>setTimeout(()=>location.reload(),350));
  ajaxForm('#moduleForm',()=>setTimeout(()=>location.reload(),350));
  qa('.rule-delete').forEach(b=>b.addEventListener('click',async()=>{const r=await Swal.fire({title:zynkoUiLang("Eliminar regla","Delete rule"),text:zynkoUiLang("NIVO dejará de utilizar esta regla inmediatamente.","NIVO will stop using this rule immediately."),icon:'warning',showCancelButton:true,confirmButtonText:zynkoUiLang("Sí, eliminar","Yes, delete"),cancelButtonText:zynkoUiLang("Cancelar","Cancel"),allowOutsideClick:false});if(!r.isConfirmed)return;const fd=new FormData();fd.append('action','nivo_rule_delete');fd.append('rule_id',b.dataset.id);const j=await send(fd);showNotify(j.ok?'success':'error',j.ok?'Regla eliminada':'Error',j.message);if(j.ok)setTimeout(()=>location.reload(),350)}));
- q('#knowledgeFile')?.addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;const fd=new FormData();fd.append('action','knowledge_file_add');fd.append('file',file);fd.append('solution_id',q('#knowledgeFileSolution')?.value||'0');fd.append('module_id',q('#knowledgeFileModule')?.value||'0');showNotify('info','Importando conocimiento','Validando y agregando '+file.name+'…');const j=await send(fd);showNotify(j.ok?'success':'error',j.ok?'Conocimiento agregado':'No se pudo importar',j.message);if(j.ok)setTimeout(()=>location.reload(),450);else e.target.value='';});
+ q('#knowledgeFile')?.addEventListener('change',async e=>{
+   const input=e.currentTarget,file=input.files?.[0];
+   if(!file||input.disabled)return;
+   input.disabled=true;
+   const fd=new FormData(),t=zynkoUiLang;
+   fd.append('action','knowledge_file_add');
+   fd.append('file',file);
+   fd.append('solution_id',q('#knowledgeFileSolution')?.value||'0');
+   fd.append('module_id',q('#knowledgeFileModule')?.value||'0');
+   const notice=showNotify('loading',t('Importando conocimiento','Importing knowledge'),file.name);
+   try{
+     const j=await send(fd);
+     notice.update(j.ok?'success':'error',j.ok?t('Conocimiento agregado','Knowledge added'):t('No se pudo importar','Import failed'),j.message);
+     if(j.ok)notice.reload();
+   }catch(_){
+     notice.update('error',t('No se pudo importar','Import failed'));
+   }finally{input.value='';input.disabled=false;}
+ });
  qa('.add-module').forEach(b=>b.addEventListener('click',()=>{const modal=q('#moduleModal');q('#moduleSolutionId').value=b.dataset.solution||'';q('#moduleSolutionName').textContent='Organiza funcionalidades dentro de '+(b.dataset.name||'esta solución')+'.';modal?.classList.add('open');setTimeout(()=>q('#moduleForm [name=name]')?.focus(),80)}));
  qa('.knowledge-approve').forEach(b=>b.addEventListener('click',async()=>{const r=await Swal.fire({title:zynkoUiLang("Publicar conocimiento","Publish knowledge"),text:zynkoUiLang("Después de aprobarlo NIVO podrá utilizar esta fuente para responder.","NIVO can use this source in replies after approval."),icon:'question',showCancelButton:true,confirmButtonText:zynkoUiLang("Aprobar y publicar","Approve and publish"),cancelButtonText:zynkoUiLang("Cancelar","Cancel"),allowOutsideClick:false});if(!r.isConfirmed)return;const fd=new FormData();fd.append('action','knowledge_approve');fd.append('knowledge_id',b.dataset.id);const j=await send(fd);showNotify(j.ok?'success':'error',j.ok?'Conocimiento publicado':'Error',j.message);if(j.ok)setTimeout(()=>location.reload(),350)}));
 qa('.learning-answer').forEach(b=>b.addEventListener('click',async()=>{const r=await Swal.fire({title:zynkoUiLang("Responder y enseñar a NIVO","Answer and teach NIVO"),html:'<div style="text-align:left;margin-bottom:8px"><b>Pregunta:</b><br>'+String(b.dataset.question||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))+'</div>',input:'textarea',inputValue:b.dataset.answer||'',inputPlaceholder:zynkoUiLang("Escribe la respuesta correcta que NIVO debe aprender…","Enter the answer NIVO should learn…"),inputAttributes:{maxlength:'5000'},showCancelButton:true,confirmButtonText:zynkoUiLang("Guardar y enseñar","Save and teach"),cancelButtonText:zynkoUiLang("Cancelar","Cancel"),allowOutsideClick:false,preConfirm:value=>{const v=String(value||'').trim();if(v.length<3){Swal.showValidationMessage('Escribe una respuesta válida.');return false;}return v;}});if(!r.isConfirmed)return;const fd=new FormData();fd.append('action','knowledge_learning_answer');fd.append('learning_id',b.dataset.id);fd.append('answer',r.value);const j=await send(fd);showNotify(j.ok?'success':'error',j.ok?'NIVO aprendió esta respuesta':'Error',j.message);if(j.ok)setTimeout(()=>location.reload(),350)}));
@@ -1432,9 +1475,15 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
  const modal=document.getElementById('searchModal'), input=document.getElementById('commandSearch'), results=document.getElementById('commandResults');
  const items=[
   ['Dashboard','Resumen operativo y métricas','?page=dashboard','fa-chart-line','General'],['Bandeja','Conversaciones y atención al cliente','?page=inbox','fa-inbox','Operación'],['Sin asignar','Conversaciones pendientes de agente','?page=inbox&assignment=unassigned','fa-user-clock','Operación'],['Canales','WhatsApp, Messenger y conexiones','?page=channels','fa-comments','Configuración'],['Usuarios','Directorio, agentes y equipos','?page=users','fa-users','Administración'],['NIVO','Reglas, conocimiento y transferencia','?page=chatbot','fa-wand-magic-sparkles','IA'],['Automatizaciones','Flujos, campañas y social automation','?page=automations','fa-diagram-project','Automatización'],['Integraciones','API, webhooks y sistemas externos','?page=integrations','fa-plug','Desarrollo'],['Suscripción','Planes, límites y empresas','?page=billing','fa-credit-card','Administración'],['Correo','SMTP, Graph y notificaciones','?page=email','fa-envelope','Configuración'],['Configuración','Empresa, marca y experiencia','?page=settings','fa-gear','Configuración'],['Encuestas','Satisfacción y resultados de NIVO Web Chat','?page=surveys','fa-star','Operación'],['Documentación','API, NIVO, canales e historial de versiones','?page=documentation','fa-book','Ayuda'],['Inicio guiado','Configuración inicial de ZYNKO','?page=onboarding','fa-compass','Ayuda']
- ]; let active=0, filtered=[];
+ ];
+ if(results?.dataset.webhookHealth==='1'){
+   items.push([zynkoUiLang('Salud del webhook','Webhook health'),
+     zynkoUiLang('Recepción de WhatsApp y últimas entregas','WhatsApp inbound diagnostics and recent deliveries'),
+     '?page=channels#channelWebhookHealth','fa-heart-pulse',zynkoUiLang('Canales','Channels')]);
+ }
+ let active=0, filtered=[];
  const draw=()=>{if(!results)return;const q=(input?.value||'').trim().toLowerCase();filtered=items.filter(x=>(x[0]+' '+x[1]+' '+x[4]).toLowerCase().includes(q));active=Math.min(active,Math.max(0,filtered.length-1));results.innerHTML=filtered.length?filtered.map((x,i)=>`<button type="button" class="command-item ${i===active?'active':''}" data-url="${x[2]}"><i class="fa-solid ${x[3]}"></i><div><b>${x[0]}</b><small>${x[1]}</small></div><span>${x[4]}</span></button>`).join(''):'<div class="command-empty"><i class="fa-solid fa-magnifying-glass"></i><p>No encontramos una acción con ese nombre.</p></div>';results.querySelectorAll('.command-item').forEach(b=>b.onclick=()=>location.href=b.dataset.url);};
- document.getElementById('globalSearch')?.addEventListener('click',()=>setTimeout(()=>{input?.focus();draw()},20)); input?.addEventListener('input',()=>{active=0;draw()});
+ input?.addEventListener('input',()=>{active=0;draw()});
  input?.addEventListener('keydown',e=>{if(e.key==='ArrowDown'){e.preventDefault();active=Math.min(active+1,filtered.length-1);draw()}else if(e.key==='ArrowUp'){e.preventDefault();active=Math.max(0,active-1);draw()}else if(e.key==='Enter'&&filtered[active]){e.preventDefault();location.href=filtered[active][2]}}); draw();
  const bar=document.createElement('div');bar.id='zynkoProgress';document.body.appendChild(bar);const start=()=>{bar.classList.add('run');bar.style.width='68%'};window.addEventListener('beforeunload',start);document.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(a&&!a.closest('.conversation[href]')&&!e.defaultPrevented&&!a.target&&!a.hasAttribute('download')&&!a.href.startsWith('javascript:'))start()});window.addEventListener('pageshow',()=>{bar.style.width='100%';setTimeout(()=>{bar.classList.remove('run');bar.style.width='0'},180)});
 })();

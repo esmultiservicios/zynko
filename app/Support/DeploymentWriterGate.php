@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/RecoveryMode.php';
 
 final class ZynkoDeploymentWriterGate
 {
@@ -14,7 +15,7 @@ final class ZynkoDeploymentWriterGate
         if($handle&&flock($handle,LOCK_SH|LOCK_NB,$busy)){
             self::$handle=$handle;
             clearstatcache(true,$root.'/storage/deployment.maintenance');
-            if(!is_file($root.'/storage/deployment.maintenance'))return;
+            if(!is_file($root.'/storage/deployment.maintenance')&&!ZynkoRecoveryMode::active($root))return;
             $busy=1;
         }
         if(PHP_SAPI==='cli'){

@@ -19,6 +19,12 @@ $lifecycle = $rowSettings['coexistence_lifecycle'] ?? [];
         <small><?=zynkoUiText('El negocio no compartió el historial.')?></small>
     <?php elseif($historyProgress!==false):?>
         <small><?=zynkoUiText('Progreso de historial informado por Meta')?> · <?=$historyProgress?>%</small>
+        <?php if($historyProgress<100):?>
+        <button class="secondary-action" type="button" data-coexistence-progress="<?=$historyProgress?>">
+            <i class="fa-solid fa-chart-simple" aria-hidden="true"></i>
+            <?=zynkoLanguage()==='en'?'Show progress notification':'Ver aviso de progreso'?>
+        </button>
+        <?php endif;?>
     <?php endif;?>
     <?php if(!empty($syncJobs['queued'])||!empty($syncJobs['blocked'])):?>
         <small><?=zynkoUiText('Lotes por procesar')?> · <?=(int)($syncJobs['queued']??0)?>

@@ -64,11 +64,18 @@ while IFS='|' read -r key enabled schedule extra || [[ -n "${key:-}" ]]; do
 done < "$CONFIG"
 [[ "$MODE" == '--check' ]] && { echo 'Modo comprobación: no se modificó crontab.'; exit 0; }
 # Preservamos las tareas IZZY y el bloque actual del monitor. Eliminamos sólo nuestro bloque.
-CURRENT="$(cron_read 2>/dev/null || true)"
+if ! CURRENT="$(LC_ALL=C cron_read 2>&1)"; then
+    if [[ "$CURRENT" != 'no crontab for '* ]]; then
+        echo 'ERROR: No se pudo leer el crontab del propietario. No se aplicaron cambios.' >&2
+        exit 2
+    fi
+    CURRENT=''
+fi
 CLEAN="$(printf '%s\n' "$CURRENT" | awk -v b="$MARK_START" -v e="$MARK_END" '
-  $0==b {inside=1;next}
-  $0==e {inside=0;next}
+  $0==b {if (inside || seen++) bad=1; inside=1;next}
+  $0==e {if (!inside) bad=1; inside=0;next}
   !inside {print}
+  END {if (inside || bad) exit 1}
 ')"
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT

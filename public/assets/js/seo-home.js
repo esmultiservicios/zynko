@@ -1,20 +1,5 @@
 (()=>{
   'use strict';
-  const esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
-  if(typeof window.showNotify!=='function'){
-    const icons={success:'✓',error:'×',info:'i',warning:'!'};
-    window.showNotify=(type='info',title='',message='')=>{
-      type=['success','error','info','warning'].includes(type)?type:'info';
-      let host=document.querySelector('.zynko-notify-host');
-      if(!host){host=document.createElement('div');host.className='zynko-notify-host';host.setAttribute('aria-live','polite');document.body.appendChild(host)}
-      const el=document.createElement('div');el.className=`zynko-notify ${type}`;
-      el.innerHTML=`<span class="zynko-notify-icon">${icons[type]}</span><div><b>${esc(title||({success:'Listo',error:'Error',info:'Información',warning:'Atención'}[type]))}</b><p>${esc(message)}</p></div><button type="button" aria-label="Cerrar">×</button>`;
-      host.appendChild(el);requestAnimationFrame(()=>el.classList.add('show'));
-      const close=()=>{el.classList.remove('show');setTimeout(()=>el.remove(),180)};
-      el.querySelector('button')?.addEventListener('click',close);setTimeout(close,type==='error'?6500:4800);return el;
-    };
-  }
-
   const publicFallbackCopy=text=>{const ta=document.createElement('textarea');ta.value=text;ta.setAttribute('readonly','');ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(_){ok=false}ta.remove();return ok};
   const publicCopyText=async text=>{if(!text)return false;try{if(navigator.clipboard?.writeText){await navigator.clipboard.writeText(text);return true}}catch(_){}return publicFallbackCopy(text)};
   document.addEventListener('click',async event=>{const btn=event.target.closest('[data-copy-target]');if(!btn)return;const target=document.getElementById(btn.dataset.copyTarget||'');if(!target)return;const ok=await publicCopyText(target.textContent.trim());showNotify(ok?'success':'error',ok?'Copiado':'No se pudo copiar',ok?'El ejemplo quedó listo para pegar donde lo necesites.':'El navegador bloqueó el acceso al portapapeles.');if(ok){btn.classList.add('copied');setTimeout(()=>btn.classList.remove('copied'),900)}});

@@ -1,4 +1,12 @@
-# ZYNKO v2.31.184 · Recuperación autorizada de WhatsApp Coexistence
+# ZYNKO v2.31.186 · Recepción de WhatsApp y notificaciones Premium
+
+- El número institucional verificado de WhatsApp Coexistence recibe nuevas conversaciones de personas en Bandeja incluso si la suscripción institucional es Solo API. Los envíos independientes de API conservan su separación. El diagnóstico y la recuperación selectiva están en la [guía operativa del 6844](docs/WHATSAPP-COEXISTENCIA-6844.md#diagnóstico-y-recuperación-selectiva-en-v231186).
+- Los avisos de operaciones comparten un componente accesible de ocho variantes. El panel de Canales ofrece un acceso directo a **Salud del webhook** desde el Centro de comandos según el permiso y los canales de la empresa.
+- La recepción y los avisos no requieren un delta SQL, cambios de Cron ni reinicio manual. La actualización acumulada desde v2.31.184 incluye el control de cuarentena de WebSocket de v2.31.185. Usa la publicación completa de cPanel para que el orquestador vuelva a iniciar y verifique el daemon si estaba activo. El preflight debe seguir verificando que estén aplicados los deltas oficiales anteriores.
+
+## v2.31.185 · Instalación y recuperación ante desastres
+
+La recuperación usa los respaldos existentes de WHM, verifica las copias cifradas y mantiene los canales y procesos en cuarentena mientras se revisan los datos restaurados. Consulta la [guía de instalación y recuperación](docs/INSTALACION-Y-RECUPERACION.md).
 
 La recuperación del canal institucional admite una credencial ya autorizada para la misma app y los mismos activos de Meta. El operador la entrega por entrada estándar y ZYNKO la guarda cifrada. La recuperación no inicia el historial. cPanel comprueba el delta manual antes de publicar y conserva `allow_additive=false`. Sigue el [procedimiento ordenado de WEB01](docs/WHATSAPP-COEXISTENCIA-6844.md#v231184--procedimiento-operativo-en-web01).
 

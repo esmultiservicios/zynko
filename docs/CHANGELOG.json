@@ -1,5 +1,21 @@
 [
 {
+  "version": "2.31.186",
+  "date": "2026-12-13",
+  "title": "Recepción de WhatsApp y notificaciones Premium",
+  "title_en": "WhatsApp inbound delivery and Premium notifications",
+  "changes": ["Recepción en Bandeja del número institucional Coexistence verificado y recuperación selectiva de hilos.", "Avisos accesibles compartidos y acceso autorizado a Salud del webhook desde el Centro de comandos."],
+  "changes_en": ["Inbox delivery for the verified institutional Coexistence number and selective thread recovery.", "Shared accessible notifications and authorized access to webhook health from the command center."]
+},
+{
+  "version": "2.31.185",
+  "date": "2026-12-13",
+  "title": "Instalación y recuperación ante desastres",
+  "title_en": "Installation and disaster recovery",
+  "changes": ["Instalador protegido contra bases ocupadas, cuarentena de restauración y verificación de copias cifradas."],
+  "changes_en": ["Protection against installing into a populated database, restore quarantine and encrypted backup verification."]
+},
+{
   "version": "2.31.184",
   "date": "2026-12-13",
   "title": "Recuperación autorizada de WhatsApp Coexistence",

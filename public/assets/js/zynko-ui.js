@@ -17,17 +17,7 @@
       search:()=> 'Buscar'
     });
   }
-  const icons={success:'✓',error:'×',info:'i',warning:'!',danger:'!',question:'?'};
   const dialogIcons={success:'circle-check',error:'circle-xmark',info:'circle-info',warning:'triangle-exclamation',danger:'triangle-exclamation',question:'circle-question'};
-  window.showNotify=(type='info',title='',message='')=>{
-    type=['success','error','info','warning','danger'].includes(type)?type:'info';
-    let host=document.querySelector('.zynko-notify-host');
-    if(!host){host=document.createElement('div');host.className='zynko-notify-host';host.setAttribute('aria-live','polite');document.body.appendChild(host)}
-    const el=document.createElement('div');el.className=`zynko-notify ${type}`;
-    el.innerHTML=`<span class="zynko-notify-icon">${icons[type]}</span><div><b>${esc(title||({success:uiText('Listo','Success'),error:uiText('Error','Error'),info:uiText('Información','Information'),warning:uiText('Atención','Warning'),danger:uiText('Atención','Warning')}[type]))}</b><p>${esc(message)}</p></div><button type="button" aria-label="${uiText('Cerrar','Close')}">×</button>`;
-    host.appendChild(el); requestAnimationFrame(()=>el.classList.add('show'));
-    const close=()=>{el.classList.remove('show');setTimeout(()=>el.remove(),180)}; el.querySelector('button').onclick=close; setTimeout(close,type==='error'?6500:4500); return el;
-  };
   window.Swal=window.Swal||{};
   const dialogActionIcon=(label='',confirmed=true,kind='')=>{
     const t=String(label||'').toLowerCase();
