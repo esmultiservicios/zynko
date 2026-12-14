@@ -1,4 +1,10 @@
-# ZYNKO v2.31.186 · Recepción de WhatsApp y notificaciones Premium
+# ZYNKO v2.31.187 · Bandeja omnicanal y trazabilidad
+
+- La Bandeja presenta el origen verificable del mensaje, las citas, los cambios notificados por Coexistence, los destacados privados y el seguimiento disponible. Conserva los componentes originales del editor y del chat.
+- Los nuevos registros de trazabilidad llevan UTC. La Bandeja presenta su hora con la zona de la empresa y conserva la hora civil de registros anteriores sin zona acreditada.
+- La actualización requiere el bloque manual **Inbox message trace v1** de [upgrade-omnichannel.sql](database/upgrade-omnichannel.sql). Sigue la [guía de actualización y validación](docs/BANDEJA-TRAZABILIDAD.md) antes de publicar.
+
+## v2.31.186 · Recepción de WhatsApp y notificaciones Premium
 
 - El número institucional verificado de WhatsApp Coexistence recibe nuevas conversaciones de personas en Bandeja incluso si la suscripción institucional es Solo API. Los envíos independientes de API conservan su separación. El diagnóstico y la recuperación selectiva están en la [guía operativa del 6844](docs/WHATSAPP-COEXISTENCIA-6844.md#diagnóstico-y-recuperación-selectiva-en-v231186).
 - Los avisos de operaciones comparten un componente accesible de ocho variantes. El panel de Canales ofrece un acceso directo a **Salud del webhook** desde el Centro de comandos según el permiso y los canales de la empresa.

@@ -138,23 +138,45 @@ final class MetaCoexistenceInbox
 
     private function mutate(array $job, array $event): void
     {
-        $q=$this->pdo->prepare("SELECT DISTINCT m.id FROM messages m
+        $q=$this->pdo->prepare("SELECT DISTINCT m.id,m.conversation_id FROM messages m
             JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id
             JOIN contact_identities ci ON ci.contact_id=c.contact_id AND ci.tenant_id=c.tenant_id AND ci.channel_id=c.channel_id
-            WHERE c.channel_id=? AND m.tenant_id=? AND m.external_message_id=? AND m.direction=? AND ci.external_id=?");
-        $q->execute([$job['channel_id'],$job['tenant_id'],$event['target'],$event['echo']?'out':'in',$event['from']]);
-        $id=(int)$q->fetchColumn();
-        if(!$id)throw new RuntimeException('Original Coexistence message is not available.');
-        if($event['change']==='revoke'){
-            $q=$this->pdo->prepare("UPDATE messages SET body='[Mensaje revocado]',media_json=NULL,type='text',
-                meta_coexistence_changed_at=GREATEST(meta_coexistence_changed_at,?),meta_coexistence_revoked=1
-                WHERE id=? AND tenant_id=? AND meta_coexistence_revoked=0");
-            $q->execute([$event['timestamp'],$id,$job['tenant_id']]);
-            return;
+            WHERE c.channel_id=? AND m.tenant_id=? AND m.direction=? AND ci.external_id=?
+            AND (m.external_message_id=? OR EXISTS(SELECT 1 FROM channel_message_receipts r
+                WHERE r.tenant_id=m.tenant_id AND r.channel_id=c.channel_id AND r.message_id=m.id
+                AND r.provider_key=? AND r.provider_id=?)) LIMIT 2");
+        $q->execute([$job['channel_id'],$job['tenant_id'],$event['echo']?'out':'in',$event['from'],
+            $event['target'],hash('sha256',$event['target']),$event['target']]);
+        $matches=$q->fetchAll(PDO::FETCH_ASSOC);
+        if(count($matches)!==1)throw new RuntimeException('Original Coexistence message is not available.');
+        $original=$matches[0];
+        $id=(int)$original['id'];$tenant=(int)$job['tenant_id'];$conversation=(int)$original['conversation_id'];
+        $this->pdo->beginTransaction();
+        try{
+            $revoked=$event['change']==='revoke';
+            if($revoked){
+                $q=$this->pdo->prepare("UPDATE messages SET body='[Mensaje revocado]',media_json=NULL,type='text',
+                    meta_coexistence_changed_at=GREATEST(meta_coexistence_changed_at,?),meta_coexistence_revoked=1
+                    WHERE id=? AND tenant_id=? AND meta_coexistence_revoked=0");
+                $q->execute([$event['timestamp'],$id,$tenant]);
+            }else{
+                $q=$this->pdo->prepare("UPDATE messages SET body=?,meta_coexistence_changed_at=?
+                    WHERE id=? AND tenant_id=? AND meta_coexistence_revoked=0 AND meta_coexistence_changed_at<?");
+                $q->execute([$event['text'],$event['timestamp'],$id,$tenant,$event['timestamp']]);
+            }
+            if($q->rowCount()){
+                $reason=$revoked?'whatsapp_message_revoked':'whatsapp_message_edited';
+                $this->pdo->prepare("INSERT INTO system_event_logs(tenant_id,level,module,message,context_json)
+                    VALUES(?,'info','channel_provider',?,JSON_OBJECT('conversation_id',?,'message_id',?))")
+                    ->execute([$tenant,$reason,$conversation,$id]);
+                zynkoRealtimePublish($this->pdo,$tenant,'conversation.updated',
+                    ['conversation_id'=>$conversation,'message_id'=>$id,'reason'=>$reason],'conversation',(string)$conversation);
+            }
+            $this->pdo->commit();
+        }catch(Throwable $error){
+            if($this->pdo->inTransaction())$this->pdo->rollBack();
+            throw $error;
         }
-        $this->pdo->prepare("UPDATE messages SET body=?,meta_coexistence_changed_at=?
-            WHERE id=? AND tenant_id=? AND meta_coexistence_revoked=0 AND meta_coexistence_changed_at<?")
-            ->execute([$event['text'],$event['timestamp'],$id,$job['tenant_id'],$event['timestamp']]);
     }
 
     private function completeHistoricalMedia(array $job, array $event): bool

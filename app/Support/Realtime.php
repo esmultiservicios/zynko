@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/InboxMessageTrace.php';
 /**
  * Realtime outbox helpers.
  *
@@ -87,6 +88,8 @@ function zynkoRealtimeVisitorId(PDO $pdo, int $tenantId, int $conversationId): i
  */
 function zynkoRealtimePublishMessage(PDO $pdo, int $tenantId, int $messageId, array $extra = []): int
 {
+    InboxMessageTrace::record($pdo,$tenantId,$messageId,$extra['trace']??[]);
+    unset($extra['trace']);
     $message = zynkoRealtimeMessage($pdo, $tenantId, $messageId);
     if (!$message) {
         throw new RuntimeException('No se pudo preparar el evento realtime del mensaje.');
@@ -158,26 +161,74 @@ function zynkoInboxNotificationFeed(PDO $pdo, int $tenantId, ?int $after): array
 /** Reads scoped to the authenticated Inbox session. */
 function zynkoInboxConversation(PDO $pdo, int $tenant, int $conversation): ?array
 {
-    $q=$pdo->prepare('SELECT c.id,c.status,c.archived_at,c.unread_count,c.assigned_user_id,c.priority,ct.name contact_name,ch.name channel_name,ch.type channel_type,ch.status channel_status,u.name agent_name
+    $q=$pdo->prepare("SELECT c.id,c.status,c.archived_at,c.unread_count,c.assigned_user_id,c.priority,ct.name contact_name,ch.name channel_name,ch.type channel_type,ch.status channel_status,u.name agent_name,
+           CASE WHEN ch.type='whatsapp' THEN COALESCE(JSON_UNQUOTE(JSON_EXTRACT(ch.settings_json,'$.provider_mode')),'meta_cloud') ELSE ch.type END channel_mode
         FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id
         JOIN contacts ct ON ct.id=c.contact_id AND ct.tenant_id=c.tenant_id
         LEFT JOIN users u ON u.id=c.assigned_user_id
-        WHERE c.tenant_id=? AND c.id=? AND c.deleted_at IS NULL AND c.api_only=0');
+        WHERE c.tenant_id=? AND c.id=? AND c.deleted_at IS NULL AND c.api_only=0");
     $q->execute([$tenant,$conversation]);
     return $q->fetch(PDO::FETCH_ASSOC)?:null;
 }
 
-function zynkoInboxSnapshot(PDO $pdo, int $tenant, int $conversation): ?array
+function zynkoInboxMessages(PDO $pdo,int $tenant,int $conversation,int $user=0,?int $message=null): array
+{
+    $zone=InboxMessageTrace::zone($pdo,$tenant);
+    $projection=InboxMessageTrace::projection();
+    $where=$message===null?'':' AND m.id=?';
+    $q=$pdo->prepare("SELECT m.id,m.direction,m.sender_type,m.type,m.body,m.media_json,m.status,m.sent_at,
+            u.name sender_name,o.last_error delivery_error,o.state outbox_state,
+            k.name api_name,h.api_key_id,(s.message_id IS NOT NULL) starred,
+            (m.external_message_id LIKE 'wamid.%' OR EXISTS (SELECT 1 FROM channel_message_receipts rr
+                WHERE rr.tenant_id=m.tenant_id AND rr.message_id=m.id AND rr.provider_id LIKE 'wamid.%')) provider_replyable,
+            $projection
+        FROM messages m LEFT JOIN users u ON u.id=m.sender_user_id
+        LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id
+        LEFT JOIN inbox_message_trace tr ON tr.message_id=m.id AND tr.tenant_id=m.tenant_id
+        LEFT JOIN inbox_message_stars s ON s.message_id=m.id AND s.tenant_id=m.tenant_id AND s.user_id=?
+        LEFT JOIN api_message_history h ON h.message_id=m.id AND h.tenant_id=m.tenant_id
+        LEFT JOIN api_keys k ON k.id=h.api_key_id AND k.tenant_id=m.tenant_id
+        WHERE m.tenant_id=? AND m.conversation_id=? $where ORDER BY m.sent_at,m.id");
+    $q->execute($message===null?[$user,$tenant,$conversation]:[$user,$tenant,$conversation,$message]);
+    $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+    $english=function_exists('zynkoLanguage')&&zynkoLanguage()==='en';
+    $lookup=[];
+    foreach($rows as &$row){
+        // Legacy DATETIME rows have no proven offset. Keep their original civil time.
+        $row['sent_at']=InboxMessageTrace::format($row['sent_utc'],$zone)??$row['sent_at'];
+        $row['edited_at']=(int)$row['edited_epoch']>0?InboxMessageTrace::format(gmdate('Y-m-d H:i:s',(int)$row['edited_epoch']),$zone):null;
+        $row['starred']=(bool)$row['starred'];
+        $row['revoked']=(bool)$row['revoked'];
+        if($row['revoked']){$row['body']=null;$row['media_json']=null;}
+        if(!$row['origin']&&$row['api_key_id']){$row['origin']='api';$row['source_name']=$row['api_name'];}
+        $row['source']=InboxMessageTrace::presentation($row,$english);
+        $row['display_body']=InboxMessageTrace::displayBody($row);
+        $row['whatsapp_html']=InboxMessageTrace::whatsappHtml($row['display_body']);
+        $row['order_epoch']=$row['sent_utc']
+            ?(new DateTimeImmutable($row['sent_utc'],new DateTimeZone('UTC')))->getTimestamp()
+            :(new DateTimeImmutable($row['sent_at'],$zone))->getTimestamp();
+        unset($row['api_key_id'],$row['api_name'],$row['edited_epoch']);
+        $lookup[(int)$row['id']]=[
+            'name'=>$row['inbound_name']?:$row['source']['title'],
+            'body'=>mb_substr($row['display_body'],0,180),
+            'attachment'=>!empty($row['media_json']),'revoked'=>$row['revoked']];
+    }
+    unset($row);
+    foreach($rows as &$row)$row['quote']=$lookup[(int)$row['quote_id']]??null;
+    unset($row);
+    usort($rows,static fn(array $a,array $b):int=>($a['order_epoch']<=>$b['order_epoch'])?:((int)$a['id']<=>(int)$b['id']));
+    return $rows;
+}
+
+function zynkoInboxSnapshot(PDO $pdo, int $tenant, int $conversation, int $user=0): ?array
 {
     $chat=zynkoInboxConversation($pdo,$tenant,$conversation);
     if(!$chat)return null;
     $chat['incoming_sender_name']=zynkoInboxIncomingSenderName($pdo,$tenant,$conversation);
-    $q=$pdo->prepare('SELECT m.id,m.direction,m.sender_type,m.sender_user_id,m.type,m.body,m.media_json,m.status,m.sent_at,u.name sender_name,o.last_error delivery_error,o.state outbox_state
-        FROM messages m LEFT JOIN users u ON u.id=m.sender_user_id
-        LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id
-        WHERE m.tenant_id=? AND m.conversation_id=? ORDER BY m.sent_at,m.id');
-    $q->execute([$tenant,$conversation]);
-    return ['conversation'=>$chat,'messages'=>$q->fetchAll(PDO::FETCH_ASSOC),'today'=>date('Y-m-d'),'yesterday'=>date('Y-m-d',strtotime('-1 day'))];
+    $now=new DateTimeImmutable('now',InboxMessageTrace::zone($pdo,$tenant));
+    $window=in_array($chat['channel_mode'],['meta_cloud','meta_coexistence'],true) ? InboxMessageTrace::window($pdo,$tenant,$conversation) : null;
+    return ['conversation'=>$chat,'messages'=>zynkoInboxMessages($pdo,$tenant,$conversation,$user),'today'=>$now->format('Y-m-d'),
+        'yesterday'=>$now->modify('-1 day')->format('Y-m-d'),'window'=>$window];
 }
 
 /** Inbox threads have one external contact, independent of the assigned agent. */

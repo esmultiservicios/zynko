@@ -13,7 +13,7 @@ require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 require_once __DIR__.'/../app/Support/ZynkoCredentialMigration.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);
-$releaseVersion='2.31.186';
+$releaseVersion='2.31.187';
 require_once $root.'/app/Support/Language.php';
 require_once $root.'/app/Support/SecuritySessions.php';
 require_once $root.'/app/Support/LegalDocuments.php';
@@ -746,7 +746,7 @@ if(($_SERVER['REQUEST_METHOD']??'')==='GET'&&$page==='inbox'&&(isset($_GET['brow
     session_write_close();
     try{
         if(isset($_GET['inbox_snapshot'])){
-            $data=zynkoInboxSnapshot($db,$tenant,$cid);
+            $data=zynkoInboxSnapshot($db,$tenant,$cid,(int)($_SESSION['user']['id']??0));
             http_response_code($data?200:404);
             echo json_encode(['ok'=>(bool)$data,'data'=>$data],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
         }elseif(isset($_GET['notification_context'])){
@@ -1355,7 +1355,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
   $operationalActions=[
    'channels'=>['channel_save','channel_validate','channel_qr_start','channel_templates_list','channel_template_create','channel_template_update','channel_template_delete','channel_qr_pair','channel_qr_unlink','channel_x_start','channel_metrics','channel_cloud_register','channel_disconnect'],
    'webchat'=>['webchat_widget_save','webchat_installation_add','webchat_installation_update','webchat_installation_toggle','webchat_installation_delete'],
-   'inbox'=>['conversation_create','conversation_assign','conversation_auto_assign','conversation_bulk_action','conversation_mark_state','conversation_note_add','conversation_secure_delete','conversation_snapshot','message_send','inbox_message_retry','inbox_message_info','inbox_forward_targets','contact_update','contact_categories_save','contact_categories_list','category_add','followup_save','quick_reply_save','quick_reply_delete'],
+   'inbox'=>['conversation_create','conversation_assign','conversation_auto_assign','conversation_bulk_action','conversation_mark_state','conversation_note_add','conversation_secure_delete','conversation_snapshot','message_send','inbox_message_retry','inbox_message_info','inbox_message_star','inbox_approved_templates','inbox_forward_targets','contact_update','contact_categories_save','contact_categories_list','category_add','followup_save','quick_reply_save','quick_reply_delete'],
   ];foreach($operationalActions as $module=>$actions){if(in_array($action,$actions,true))zynkoPlanRequireModule($planCtx,$module);}
   if (($action === 'settings_save' || in_array($action,$moduleActions['automations'],true)
       || in_array($action,$operationalActions['webchat'],true))
@@ -2205,11 +2205,60 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    foreach($q->fetchAll(PDO::FETCH_ASSOC) as $r){if(!zynkoPlanAllowsChannel($planCtx,(string)$r['channel_type']))continue;$rows[]=['id'=>(int)$r['id'],'label'=>((string)($r['contact_name']?:$r['phone']?:'Contacto')).' · '.(string)$r['channel_name'].(!empty($r['phone'])?' · '.$r['phone']:'')];}
    jsonOut(true,'Destinos disponibles.',['conversations'=>$rows]);
   }
-  if($action==='inbox_message_info'){
+  if($action==='inbox_approved_templates'){
+   assertAuthCsrf();$cid=(int)($_POST['conversation_id']??0);
+   $q=$pdo->prepare("SELECT ch.* FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id
+       WHERE c.id=? AND c.tenant_id=? AND c.api_only=0 AND c.deleted_at IS NULL AND c.archived_at IS NULL
+       AND ch.type='whatsapp' AND ch.status='connected'");
+   $q->execute([$cid,$tid]);$ch=$q->fetch(PDO::FETCH_ASSOC);
+   if(!$ch||!zynkoPlanAllowsChannel($planCtx,'whatsapp')||!in_array(ChannelSecurity::mode($ch),['meta_cloud','meta_coexistence'],true))
+       throw new RuntimeException('No hay plantillas disponibles para este canal.');
+   $cursor=(string)($_POST['after']??'');
+   if(strlen($cursor)>512)throw new RuntimeException('Página de plantillas inválida.');
+   $rows=(new ChannelProviderGateway($pdo,$root))->templates($ch,$cursor);$approved=[];
+   foreach($rows['templates'] as $row){
+       if(($row['status']??'')==='APPROVED')$approved[]=['id'=>(string)$row['id'],'name'=>(string)$row['name'],'language'=>(string)$row['language']];
+   }
+   jsonOut(true,'Plantillas aprobadas.',['templates'=>$approved,'after'=>$rows['after']]);
+  }
+  if(in_array($action,['inbox_message_info','inbox_message_star'],true)){
    assertAuthCsrf();$mid=(int)($_POST['message_id']??0);$cid=(int)($_POST['conversation_id']??0);
-   $q=$pdo->prepare('SELECT m.id FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id WHERE m.id=? AND m.tenant_id=? AND c.id=? AND c.api_only=0 AND c.deleted_at IS NULL');$q->execute([$mid,$tid,$cid]);if(!$q->fetchColumn())throw new RuntimeException('Mensaje no disponible.');
-   $q=$pdo->prepare('SELECT delivery_status,updated_at FROM channel_message_receipts WHERE tenant_id=? AND message_id=? ORDER BY updated_at,provider_key');$q->execute([$tid,$mid]);
-   $r=zynkoRealtimeMessage($pdo,$tid,$mid);jsonOut(true,'Información del mensaje.',['status'=>$r['status']??null,'delivery_error'=>$r['delivery_error']??null,'receipts'=>$q->fetchAll(PDO::FETCH_ASSOC)]);
+   $uid=(int)$_SESSION['user']['id'];
+   $q=$pdo->prepare('SELECT ch.id,ch.type,ch.display_address,ch.name,ch.settings_json
+       FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id
+       JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id
+       WHERE m.id=? AND m.tenant_id=? AND c.id=? AND c.api_only=0 AND c.deleted_at IS NULL');
+   $q->execute([$mid,$tid,$cid]);$connection=$q->fetch(PDO::FETCH_ASSOC);
+   if(!$connection||!zynkoPlanAllowsChannel($planCtx,(string)$connection['type']))throw new RuntimeException('Mensaje no disponible.');
+   $audit=static function(string $name)use($pdo,$tid,$cid,$uid,$mid):void{
+     $pdo->prepare('INSERT INTO conversation_audit_logs(tenant_id,conversation_id,user_id,action,details_json)
+         VALUES(?,?,?,?,?)')->execute([$tid,$cid,$uid,$name,json_encode(['message_id'=>$mid],JSON_THROW_ON_ERROR)]);
+   };
+   if($action==='inbox_message_star'){
+     $star=$_POST['starred']??'';
+     if(!in_array($star,['0','1'],true))throw new RuntimeException('Marca inválida.');
+     $pdo->beginTransaction();
+     try{
+       $sql=$star==='1'?'INSERT IGNORE INTO inbox_message_stars(tenant_id,user_id,message_id) VALUES(?,?,?)'
+           :'DELETE FROM inbox_message_stars WHERE tenant_id=? AND user_id=? AND message_id=?';
+       $q=$pdo->prepare($sql);$q->execute([$tid,$uid,$mid]);
+       if($q->rowCount())$audit($star==='1'?'message_starred':'message_unstarred');
+       $pdo->commit();
+     }catch(Throwable $e){$pdo->rollBack();throw $e;}
+     jsonOut(true,'Marca actualizada.',['starred'=>$star==='1']);
+   }
+   $message=zynkoInboxMessages($pdo,$tid,$cid,$uid,$mid)[0]??null;
+   if(!$message)throw new RuntimeException('Mensaje no disponible.');
+   $zone=InboxMessageTrace::zone($pdo,$tid);
+   $q=$pdo->prepare('SELECT status,observed_utc FROM inbox_message_delivery WHERE tenant_id=? AND message_id=? ORDER BY observed_utc,status');
+   $q->execute([$tid,$mid]);$events=$q->fetchAll(PDO::FETCH_ASSOC);
+   foreach($events as &$event)$event['time']=InboxMessageTrace::format($event['observed_utc'],$zone);unset($event);
+   $audit('message_info');
+   jsonOut(true,'Información del mensaje.',[
+       'status'=>$message['status'],'delivery_error'=>$message['delivery_error'],
+       'channel_name'=>$connection['display_address']?:$connection['name'],'connection'=>ChannelSecurity::mode($connection),
+       'message'=>array_intersect_key($message,array_flip(['id','direction','sender_type','sender_name','type','sent_at','origin','source_name','template_name','historical','inbound_name','revoked','edited_at'])),
+       'zone'=>$message['sent_utc']?$zone->getName():null,'events'=>$events,'technical_id'=>in_array($_SESSION['user']['role']??'',['owner','admin'],true)?$mid:null]);
   }
   if($action==='inbox_message_retry'){
    assertAuthCsrf();$mid=(int)($_POST['message_id']??0);$cid=(int)($_POST['conversation_id']??0);$gateway=new ChannelProviderGateway($pdo,$root);$retryId=$mid;
@@ -2272,14 +2321,27 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
     });
     $repeat();
    }
-   $q=$pdo->prepare('SELECT ch.type,ch.status,c.status conversation_status,c.archived_at FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE c.id=? AND c.tenant_id=? AND c.deleted_at IS NULL AND c.api_only=0');$q->execute([$cid,$tid]);$sendChannel=$q->fetch();if(!$sendChannel||!zynkoPlanAllowsChannel($planCtx,(string)$sendChannel['type'])||($sendChannel['type']!=='webchat'&&$sendChannel['status']!=='connected')||(isset($noticeChat)&&(!in_array($sendChannel['conversation_status'],['open','pending'],true)||$sendChannel['archived_at']!==null)))throw new RuntimeException('Conversación o canal no disponible.');
-   $structured=null;$structuredChannel=null;
+   $q=$pdo->prepare('SELECT ch.type,ch.status,ch.settings_json,c.status conversation_status,c.archived_at FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE c.id=? AND c.tenant_id=? AND c.deleted_at IS NULL AND c.api_only=0');$q->execute([$cid,$tid]);$sendChannel=$q->fetch();if(!$sendChannel||!zynkoPlanAllowsChannel($planCtx,(string)$sendChannel['type'])||($sendChannel['type']!=='webchat'&&$sendChannel['status']!=='connected')||(isset($noticeChat)&&(!in_array($sendChannel['conversation_status'],['open','pending'],true)||$sendChannel['archived_at']!==null)))throw new RuntimeException('Conversación o canal no disponible.');
+   $structured=null;$structuredChannel=null;$templateName=null;
+   $quote=null;
+   if(!empty($_POST['quote_message_id'])){
+     if($sendChannel['type']!=='whatsapp'||!in_array(ChannelSecurity::mode(['type'=>'whatsapp','settings_json'=>$sendChannel['settings_json']??'{}']),['meta_cloud','meta_coexistence'],true)
+        ||isset($_POST['structured_json'])||!empty($_POST['forward_message_id'])){
+        throw new RuntimeException('Este envío no admite citas.');
+     }
+     $quote=InboxMessageTrace::quoteForSend($pdo,$tid,$cid,(int)$_POST['quote_message_id']);
+     if(!$quote)throw new RuntimeException('El mensaje citado no está disponible para este canal.');
+   }
    if(isset($_POST['structured_json'])){
      if(empty($_SESSION['structured_message_csrf'])||!hash_equals((string)$_SESSION['structured_message_csrf'],(string)($_POST['structured_csrf']??'')))throw new RuntimeException('Actualiza la bandeja antes de continuar.');
      $sq=$pdo->prepare('SELECT ch.* FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE c.id=? AND c.tenant_id=? AND c.deleted_at IS NULL');$sq->execute([$cid,$tid]);$structuredChannel=$sq->fetch();if(!$structuredChannel||$structuredChannel['status']!=='connected'||!zynkoPlanAllowsChannel($planCtx,(string)$structuredChannel['type']))throw new RuntimeException('Canal no autorizado o desconectado.');
      $input=json_decode((string)$_POST['structured_json'],true,32,JSON_THROW_ON_ERROR);if(!is_array($input))throw new RuntimeException('Mensaje inválido.');$structured=ChannelStructuredMessage::build($structuredChannel,$input);$body=ChannelStructuredMessage::body($structured);
-     if($structured['kind']==='template'){$t=(new ChannelProviderGateway($pdo,$root))->ownedTemplate($structuredChannel,$structured['template_id']);if(($t['status']??'')!=='APPROVED')throw new RuntimeException('La plantilla no está aprobada.');ChannelTemplateComponents::forSend($t,$structured['values']);foreach($t['components']??[] as $c)if(($c['type']??'')==='BODY'){$body=preg_replace_callback('/\{\{([1-9][0-9]*)\}\}/',fn($m)=>$structured['values'][(int)$m[1]-1]??'',(string)$c['text']);break;}}
+     if($structured['kind']==='template'){$t=(new ChannelProviderGateway($pdo,$root))->ownedTemplate($structuredChannel,$structured['template_id']);if(($t['status']??'')!=='APPROVED')throw new RuntimeException('La plantilla no está aprobada.');ChannelTemplateComponents::forSend($t,$structured['values']);$templateName=$t['name']??null;foreach($t['components']??[] as $c)if(($c['type']??'')==='BODY'){$body=preg_replace_callback('/\{\{([1-9][0-9]*)\}\}/',fn($m)=>$structured['values'][(int)$m[1]-1]??'',(string)$c['text']);break;}}
      if(!empty($_FILES)||!empty($_POST['quick_reply_id']))throw new RuntimeException('No combine este mensaje con archivos o respuestas rápidas.');
+   }
+   if($sendChannel['type']==='whatsapp'&&in_array(ChannelSecurity::mode($sendChannel),['meta_cloud','meta_coexistence'],true)
+      &&($structured['kind']??'')!=='template'&&InboxMessageTrace::window($pdo,$tid,$cid)['state']==='closed'){
+      throw new RuntimeException('La ventana de atención cerró. Usa una plantilla aprobada.');
    }
    $media=[];$quickReplyId=max(0,(int)($_POST['quick_reply_id']??0));$forwardId=(int)($_POST['forward_message_id']??0);$forwardFiles=[];
    if($forwardId){
@@ -2304,6 +2366,9 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
     $pdo->beginTransaction();
     $pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,sender_user_id,type,body,media_json,status,sent_at) VALUES(?,?,?,'out','user',?,?,?,?,?,NOW())")->execute([$tid,$cid,$requestId??uuid4(),$uid,$media?'media':'text',$body?:null,$media?json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE):null,$sendChannel['type']==='webchat'?'sent':'queued']);
     $messageId=(int)$pdo->lastInsertId();
+    InboxMessageTrace::record($pdo,$tid,$messageId,['origin'=>'agent','template'=>$templateName,'quote'=>$quote]);
+    $pdo->prepare('INSERT INTO conversation_audit_logs(tenant_id,conversation_id,user_id,action,details_json) VALUES(?,?,?,?,?)')
+       ->execute([$tid,$cid,$uid,$forwardId?'message_forward':'message_send',json_encode(['message_id'=>$messageId],JSON_THROW_ON_ERROR)]);
     if($structured!==null)$pdo->prepare('INSERT INTO channel_structured_outbox(message_id,tenant_id,channel_id,payload_json) VALUES(?,?,?,?)')->execute([$messageId,$tid,(int)$structuredChannel['id'],json_encode($structured,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
     (new ChannelProviderGateway($pdo,$root))->enqueue($tid,$cid,$messageId);
     $pdo->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$cid,$tid]);
@@ -2407,7 +2472,7 @@ if($action==='contact_categories_list'){
   if($action==='followup_save'){$cid=(int)($_POST['conversation_id']??0);$at=trim($_POST['follow_up_at']??'');$note=trim($_POST['follow_up_note']??'');if(!$cid||$at==='')throw new RuntimeException('Selecciona fecha y hora de seguimiento.');$dt=date('Y-m-d H:i:s',strtotime($at));$pdo->prepare("UPDATE conversation_followups SET status='cancelled' WHERE tenant_id=? AND conversation_id=? AND status='pending'")->execute([$tid,$cid]);$pdo->prepare('INSERT INTO conversation_followups(tenant_id,conversation_id,follow_up_at,note,created_by) VALUES(?,?,?,?,?)')->execute([$tid,$cid,$dt,$note?:null,(int)$_SESSION['user']['id']]);jsonOut(true,'Seguimiento programado.');}
   if($action==='conversation_note_add'){$cid=(int)($_POST['conversation_id']??0);$body=trim($_POST['note']??'');if($body==='')throw new RuntimeException('Escribe una nota interna.');$pdo->prepare('INSERT INTO conversation_notes(tenant_id,conversation_id,user_id,body) VALUES(?,?,?,?)')->execute([$tid,$cid,(int)$_SESSION['user']['id'],$body]);jsonOut(true,'Nota interna agregada.');}
   if($action==='conversation_snapshot'){
-   $data=zynkoInboxSnapshot($pdo,$tid,(int)($_POST['conversation_id']??0));
+   $data=zynkoInboxSnapshot($pdo,$tid,(int)($_POST['conversation_id']??0),(int)$_SESSION['user']['id']);
    header('Content-Type: application/json; charset=utf-8');
    header('Cache-Control: no-store, private');
    echo json_encode(['ok'=>(bool)$data,'data'=>$data],JSON_INVALID_UTF8_SUBSTITUTE);

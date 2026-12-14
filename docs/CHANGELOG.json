@@ -1,5 +1,13 @@
 [
 {
+  "version": "2.31.187",
+  "date": "2026-12-13",
+  "title": "Bandeja omnicanal y trazabilidad",
+  "title_en": "Omnichannel Inbox and message traceability",
+  "changes": ["Orígenes verificables, citas, destacados por usuario y seguimiento de entrega en Bandeja.", "Ventana de atención de WhatsApp, formateo seguro y acceso al último mensaje."],
+  "changes_en": ["Verifiable origins, quoted replies, per-user stars and Inbox delivery tracking.", "WhatsApp customer service window, safe formatting and a shortcut to the latest message."]
+},
+{
   "version": "2.31.186",
   "date": "2026-12-13",
   "title": "Recepción de WhatsApp y notificaciones Premium",

@@ -107,6 +107,7 @@ final class NivoFlowRuntime
                 zynkoRealtimePublish($db,$tenant,'conversation.updated',['conversation_id'=>$conversation,'reason'=>'handoff','channel'=>$channel],'conversation',(string)$conversation);
             }
             $gateway=new ChannelProviderGateway($db,$this->root);$texts=[];
+            $flowName=(string)$this->query('SELECT name FROM nivo_flows WHERE tenant_id=? AND id=?',[$tenant,$flow])->fetchColumn();
             foreach($turn['outputs'] as $output){
                 $payload=null;
                 if(isset($output['template'])){
@@ -118,7 +119,8 @@ final class NivoFlowRuntime
                 $replyId=(int)$db->lastInsertId();
                 if($payload)$this->query('INSERT INTO channel_structured_outbox(message_id,tenant_id,channel_id,payload_json) VALUES(?,?,?,?)',[$replyId,$tenant,$record['id'],NivoFlowGraph::encode($payload)]);
                 if($channel!=='webchat')$gateway->enqueue($tenant,$conversation,$replyId);
-                zynkoRealtimePublishMessage($db,$tenant,$replyId,['channel'=>$channel,'sender'=>'bot','visitor_id'=>$visitor]);
+                zynkoRealtimePublishMessage($db,$tenant,$replyId,['channel'=>$channel,'sender'=>'bot','visitor_id'=>$visitor,
+                    'trace'=>['origin'=>'flow','name'=>$flowName]]);
                 $result['outputs'][]=$replyId;$texts[]=$text;
             }
             if($texts){

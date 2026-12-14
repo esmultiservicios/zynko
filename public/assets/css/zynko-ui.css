@@ -8536,6 +8536,38 @@ html:has(body > .modal-shell[data-zynko-viewport].open) { overflow:hidden; }
 .zynko-dialog-overlay .nivo-sim-compose>button {width:auto;flex-shrink:0}
 .app :is(.form-actions,.nivo-web-source-actions):is(:not(:first-child)) {margin-block-start:var(--zynko-field-space)}
 #channelWebhookHealth {scroll-margin-top:90px}
+.page-inbox .chat{position:relative}
+.inbox-message-source{min-width:0;white-space:normal;overflow-wrap:anywhere;color:var(--muted)}
+body.page-inbox #messages .inbox-message-meta{align-self:stretch}
+body.page-inbox #messages .inbox-message-meta time{margin-inline-start:auto}
+.inbox-message-source i,.inbox-trace-heading{color:var(--accent)}
+.inbox-message-star{color:#a97214}
+.inbox-message-muted{color:var(--muted);font-size:.78rem}
+.inbox-quoted-message,.inbox-compose-quote {
+    display:grid;gap:3px;text-align:start;min-width:0;max-width:100%;padding:7px 9px;border:0;
+    border-inline-start:3px solid var(--accent);border-radius:6px;color:var(--text);background:var(--surface2);
+    overflow-wrap:anywhere
+}
+.inbox-quoted-message:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.inbox-quoted-message span{color:var(--muted)}
+.inbox-compose-quote{grid-template-columns:minmax(0,1fr) auto;align-items:center;margin-block-end:5px}
+.inbox-compose-quote[hidden],.inbox-jump-latest[hidden]{display:none!important}
+.page-inbox .inbox-jump-latest{position:absolute;inset-inline-end:14px;bottom:10px;z-index:3;flex:none}
+.inbox-care-window{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px;padding:6px 12px;background:var(--surface2);color:var(--muted);font-size:.79rem}
+.inbox-care-window[data-status=open] i{color:var(--accent)}
+.inbox-care-window[data-status=warning] i,.inbox-care-window[data-status=closed] i{color:#bd7713}
+.inbox-care-window button{margin-inline-start:auto}
+#inboxMessageContextMenu [data-message-action=reply] i,#inboxMessageContextMenu [data-message-action=download] i{color:var(--accent)}
+#inboxMessageContextMenu [data-message-action=star] i{color:#b27819}
+#inboxMessageContextMenu [data-message-action=copy] i,#inboxMessageContextMenu [data-message-action=info] i{color:#3987d1}
+#inboxMessageContextMenu button[hidden],.inbox-care-window button[hidden]{display:none!important}
+#inboxMessageInfoRows{grid-template-columns:repeat(2,minmax(0,1fr))}
+.inbox-trace-heading,.inbox-message-info-row--provider,.inbox-message-info-row--timeline{grid-column:1/-1}
+.inbox-trace-heading{font-size:.88rem;border-block-start:1px solid var(--line);padding-block-start:10px}
+.inbox-message-info-row--timeline{display:flex;justify-content:space-between;gap:8px}
+.inbox-message-info-row--timeline small::before{content:"";display:inline-block;width:7px;height:7px;margin-inline-end:8px;border-radius:50%;background:var(--accent)}
+.inbox-message-info-row--timeline[data-delivery=failed] small::before{background:#bf3545}
+@media(max-width:540px){#inboxMessageInfoRows{grid-template-columns:minmax(0,1fr)}}
 .channel-webhook-batches {margin-block-start:16px}
 .channel-webhook-batches summary {cursor:pointer;font-weight:650}
 .channel-webhook-batch {padding:12px 0;border-block-end:1px solid var(--line)}

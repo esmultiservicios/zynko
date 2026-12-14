@@ -1198,3 +1198,25 @@ PREPARE zynko_stmt FROM @zynko_ddl;
 EXECUTE zynko_stmt;
 DEALLOCATE PREPARE zynko_stmt;
 -- End WhatsApp Coexistence import queue.
+
+-- Inbox message trace v1.
+CREATE TABLE IF NOT EXISTS inbox_message_trace (
+    tenant_id BIGINT UNSIGNED NOT NULL, message_id BIGINT UNSIGNED NOT NULL,
+    sent_utc DATETIME NOT NULL, origin VARCHAR(24) NULL, source_name VARCHAR(160) NULL,
+    template_name VARCHAR(160) NULL, historical TINYINT(1) NOT NULL DEFAULT 0,
+    quoted_provider_id VARCHAR(190) CHARACTER SET ascii COLLATE ascii_bin NULL, inbound_name VARCHAR(160) NULL,
+    PRIMARY KEY(tenant_id,message_id),
+    CONSTRAINT fk_inbox_trace_message FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS inbox_message_stars (
+    tenant_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, message_id BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY(tenant_id,user_id,message_id),
+    CONSTRAINT fk_inbox_star_message FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS inbox_message_delivery (
+    tenant_id BIGINT UNSIGNED NOT NULL, message_id BIGINT UNSIGNED NOT NULL,
+    status VARCHAR(16) NOT NULL, observed_utc DATETIME NOT NULL,
+    PRIMARY KEY(tenant_id,message_id,status),
+    CONSTRAINT fk_inbox_delivery_message FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- End Inbox message trace v1.

@@ -8,6 +8,9 @@ final class ZynkoDeploymentMigrations
     private const COEXISTENCE_SECTION="\n-- WhatsApp Coexistence import queue. Payloads are sealed before acknowledgement.\n";
     private const COEXISTENCE_END="-- End WhatsApp Coexistence import queue.\n";
 
+    private const INBOX_SECTION="\n-- Inbox message trace v1.\n";
+    private const INBOX_END="-- End Inbox message trace v1.\n";
+
     public static function normalized(string $contents): string
     {
         return rtrim(str_replace("\r\n", "\n", $contents))."\n";
@@ -57,6 +60,17 @@ final class ZynkoDeploymentMigrations
             self::verifyManualCoexistence($db);
             $expectedTail=$manual.$expectedTail;
             if(str_contains($oldSql,$manual))$historicalTail=$manual.$historicalTail;
+            else ++$newSteps;
+        }
+        if(isset($manifest['manual_inbox_trace_sha256'])){
+            $start=strpos($newSql,self::INBOX_SECTION);
+            $end=$start===false?false:strpos($newSql,self::INBOX_END,$start);
+            if($end===false)throw new DomainException('Falta el delta manual de Bandeja.');
+            $manual=substr($newSql,$start,$end-$start+strlen(self::INBOX_END));
+            if(hash('sha256',$manual)!==$manifest['manual_inbox_trace_sha256'])throw new DomainException('El delta manual de Bandeja cambió.');
+            self::verifyManualInboxTrace($db);
+            $expectedTail.=$manual;
+            if(str_contains($oldSql,$manual))$historicalTail.=$manual;
             else ++$newSteps;
         }
         $baseLength=strlen($newSql)-strlen($expectedTail);
@@ -118,6 +132,30 @@ final class ZynkoDeploymentMigrations
             AND r.CONSTRAINT_NAME='fk_coexistence_inbox_channel' AND k.COLUMN_NAME='channel_id'")->fetch(PDO::FETCH_NUM);
         if($relation!==['CASCADE','channels','id']){
             throw new DomainException('La relación entre la cola y el canal no coincide con el SQL oficial.');
+        }
+    }
+
+    public static function verifyManualInboxTrace(PDO $db): void
+    {
+        $tables=[
+            'inbox_message_trace'=>['tenant_id,message_id','fk_inbox_trace_message',
+                'tenant_id,message_id,sent_utc,origin,source_name,template_name,historical,quoted_provider_id,inbound_name'],
+            'inbox_message_stars'=>['tenant_id,user_id,message_id','fk_inbox_star_message','tenant_id,user_id,message_id'],
+            'inbox_message_delivery'=>['tenant_id,message_id,status','fk_inbox_delivery_message','tenant_id,message_id,status,observed_utc'],
+        ];
+        $columns=$db->prepare('SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY ORDINAL_POSITION) FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
+        $key=$db->prepare("SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME='PRIMARY'");
+        $fk=$db->prepare("SELECT r.DELETE_RULE,k.COLUMN_NAME,k.REFERENCED_COLUMN_NAME
+            FROM information_schema.REFERENTIAL_CONSTRAINTS r JOIN information_schema.KEY_COLUMN_USAGE k
+               ON k.CONSTRAINT_SCHEMA=r.CONSTRAINT_SCHEMA AND k.TABLE_NAME=r.TABLE_NAME AND k.CONSTRAINT_NAME=r.CONSTRAINT_NAME
+            WHERE r.CONSTRAINT_SCHEMA=DATABASE() AND r.TABLE_NAME=? AND r.CONSTRAINT_NAME=? AND r.REFERENCED_TABLE_NAME='messages'");
+        foreach($tables as $table=>[$primary,$constraint,$expected]){
+            $columns->execute([$table]);$key->execute([$table]);$fk->execute([$table,$constraint]);
+            if($columns->fetchColumn()!==$expected||$key->fetchColumn()!==$primary||$fk->fetch(PDO::FETCH_NUM)!==['CASCADE','message_id','id']){
+                throw new DomainException('Aplica y verifica el delta manual de Bandeja antes de publicar.');
+            }
         }
     }
 

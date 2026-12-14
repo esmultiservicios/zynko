@@ -56,13 +56,24 @@ final class ChannelProviderGateway
                 unset($payload['api_destination']);
             }
             $record=function(array $response)use($row,$messageId,$tenantId,&$accepted){$accepted++;$external=$this->providerId($response);if($external==='')throw new ChannelDispatchException('El proveedor no devolvió un identificador de mensaje.','uncertain');$this->rememberReceipt($row,$messageId,$external,(string)$row['destination']);};
+            $official=$row['type']==='whatsapp'&&in_array(ChannelSecurity::mode($row),['meta_cloud','meta_coexistence'],true);
+            if($official&&($payload['kind']??'')!=='template'
+                &&InboxMessageTrace::window($this->pdo,$tenantId,(int)$row['local_conversation_id'])['state']==='closed'){
+                throw new ChannelDispatchException('La ventana de atención cerró. Usa una plantilla aprobada.');
+            }
             if($payload&&($payload['kind']??'')!=='api_send'){$record($this->sendStructured($row,(string)$row['destination'],$payload,$messageId));}
-            else $this->sendParts($row,(string)$row['destination'],(string)($row['body']??''),$media,$record);
+            else {
+                $ref=$this->pdo->prepare('SELECT quoted_provider_id FROM inbox_message_trace WHERE tenant_id=? AND message_id=?');
+                $ref->execute([$tenantId,$messageId]);
+                $quote=$official?(string)$ref->fetchColumn():'';
+                $this->sendParts($row,(string)$row['destination'],(string)($row['body']??''),$media,$record,$quote);
+            }
             $state='sent';$detail='Mensaje aceptado por el proveedor.';
         }catch(Throwable $e){$state=$e instanceof ChannelDispatchException?$e->deliveryState:'uncertain';$detail=$e instanceof ChannelDispatchException?$e->getMessage():'Resultado del proveedor no verificable.';$retry=$e instanceof ChannelDispatchException?$e->retryAfter:60;if($accepted>0){$state='partial';$detail='El proveedor aceptó parte del mensaje. No se reenviará automáticamente.';}elseif($state==='retrying'&&$attempts>=5){$state='failed';$detail='Se agotaron los reintentos de envío.';}}
         $this->pdo->prepare("UPDATE channel_outbox SET state=?,last_error=?,next_attempt_at=DATE_ADD(NOW(),INTERVAL ? SECOND),claimed_at=NULL WHERE message_id=? AND tenant_id=?")->execute([$state,$state==='sent'?null:mb_substr($detail,0,500),max($retry,min(900,30*(2**$attempts))),$messageId,$tenantId]);
         // Do not regress a status which a webhook has already advanced.
         $this->pdo->prepare("UPDATE messages SET status=? WHERE id=? AND tenant_id=? AND COALESCE(status,'') NOT IN ('delivered','read')")->execute([$state,$messageId,$tenantId]);
+        if(in_array($state,['sent','failed'],true))InboxMessageTrace::delivery($this->pdo,$tenantId,$messageId,$state);
         if($state==='sent')$this->aggregateReceipts($tenantId,$messageId);
         $msg=zynkoRealtimeMessage($this->pdo,$tenantId,$messageId);if($msg)zynkoRealtimePublishSafe($this->pdo,$tenantId,'message.status',['conversation_id'=>(int)$msg['conversation_id'],'message_id'=>$messageId,'message'=>$msg],'message',(string)$messageId);
         return [in_array($state,['sent','retrying'],true),$detail,['delivery_state'=>$state]];
@@ -80,11 +91,12 @@ final class ChannelProviderGateway
         $this->pdo->prepare("INSERT INTO channel_message_receipts(channel_id,tenant_id,provider_key,provider_id,destination,message_id) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE provider_id=VALUES(provider_id)")->execute([$cid,$tid,$key,$id,$destination,$mid]);
         $p=$this->pdo->prepare('SELECT delivery_status FROM channel_pending_status WHERE tenant_id=? AND channel_id=? AND provider_key=?');$p->execute([$tid,$cid,$key]);if($st=$p->fetchColumn())$this->applyStatus($ch,$id,(string)$st,$destination);
     }
-    public function applyStatus(array $ch,string $id,string $status,string $destination='',int $errorCode=0): void
+    public function applyStatus(array $ch,string $id,string $status,string $destination='',int $errorCode=0,int $timestamp=0): void
     {
         if($id===''||!in_array($status,['sent','delivered','read','failed'],true))return;$tid=(int)$ch['tenant_id'];$cid=(int)$ch['id'];$key=$this->receiptKey($ch,$id,$destination);
         $q=$this->pdo->prepare('SELECT message_id,delivery_status FROM channel_message_receipts WHERE tenant_id=? AND channel_id=? AND provider_key=?');$q->execute([$tid,$cid,$key]);$r=$q->fetch();
         if(!$r){$p=$this->pdo->prepare('SELECT delivery_status FROM channel_pending_status WHERE tenant_id=? AND channel_id=? AND provider_key=?');$p->execute([$tid,$cid,$key]);$status=ChannelSecurity::nextStatus((string)($p->fetchColumn()?:''),$status);$this->pdo->prepare('INSERT INTO channel_pending_status(channel_id,tenant_id,provider_key,delivery_status) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE delivery_status=VALUES(delivery_status)')->execute([$cid,$tid,$key,$status]);return;}
+        if($timestamp>0 || $status!==$r['delivery_status'])InboxMessageTrace::delivery($this->pdo,$tid,(int)$r['message_id'],$status,$timestamp);
         $old=(string)$r['delivery_status'];$next=ChannelSecurity::nextStatus($old,$status);$this->pdo->prepare('UPDATE channel_message_receipts SET delivery_status=? WHERE tenant_id=? AND channel_id=? AND provider_key=? AND delivery_status=?')->execute([$next,$tid,$cid,$key,$old]);$this->pdo->prepare('DELETE FROM channel_pending_status WHERE tenant_id=? AND channel_id=? AND provider_key=?')->execute([$tid,$cid,$key]);if($next==='failed'&&$errorCode>0){$detail=match($errorCode){131030=>'Destinatario no autorizado en la lista de prueba.',131047=>'Ventana de atención cerrada. Use una plantilla aprobada.',131026=>'Mensaje no entregable.',default=>'El proveedor reportó un fallo de entrega.'};$this->pdo->prepare('UPDATE channel_outbox SET last_error=? WHERE tenant_id=? AND channel_id=? AND message_id=?')->execute(['Meta '.$errorCode.': '.$detail,$tid,$cid,(int)$r['message_id']]);}$this->aggregateReceipts($tid,(int)$r['message_id']);
     }
     public function applyWatermark(array $ch,string $destination,int $watermark,string $status): void
@@ -116,20 +128,20 @@ final class ChannelProviderGateway
     private function sendStructured(array $ch,string $to,array $data,int $messageId): array
     {
         $this->requireConnected($ch);$p=ChannelStructuredMessage::build($ch,$data);$kind=$p['kind'];$token=$this->token($ch);if($to===''||$token==='')throw new ChannelDispatchException('Destino o autorización no disponible.');
-        if($kind==='template')return $this->sendApprovedTemplate($ch,$p['template_id'],$to,$p['values']);
+        if($kind==='template')return $this->sendApprovedTemplate($ch,$p['template_id'],$to,$p['values'],$messageId);
         if($ch['type']==='telegram'){$r=$this->http('POST','https://api.telegram.org/bot'.$token.'/sendLocation',['chat_id'=>$to,'latitude'=>$p['latitude'],'longitude'=>$p['longitude']]);$this->check($ch,$r);if(empty($r['json']['ok']))throw new ChannelDispatchException('Telegram no confirmó el envío.');return $r['json'];}
         $wa=['messaging_product'=>'whatsapp','to'=>$to];if($kind==='location'){$wa['type']='location';$wa['location']=['latitude'=>$p['latitude'],'longitude'=>$p['longitude']];}else{$buttons=[];foreach($p['buttons'] as $i=>$label)$buttons[]=['type'=>'reply','reply'=>['id'=>'z_'.$messageId.'_'.($i+1),'title'=>$label]];$wa['type']='interactive';$wa['interactive']=['type'=>'button','body'=>['text'=>$p['body']],'action'=>['buttons'=>$buttons]];}
         $r=$this->sendWhatsApp($ch,$wa,$token);$this->check($ch,$r);return $r['json'];
     }
-    private function sendParts(array $ch,string $to,string $body,array $media,?callable $accepted=null): array
+    private function sendParts(array $ch,string $to,string $body,array $media,?callable $accepted=null,string $quote=''): array
     {
         $type=(string)$ch['type'];if($type==='x'){require_once __DIR__.'/ChannelXOAuth.php';if(ChannelSecurity::enabled($this->env,'X_DM_ENABLED'))$ch=(new ChannelXOAuth($this->pdo,$this->root))->refresh($ch);}$this->requireConnected($ch);$s=ChannelSecurity::settings($ch);$mode=ChannelSecurity::mode($ch);$responses=[];
         if(trim($to)==='')throw new ChannelDispatchException('Destino no disponible.');
         if($media&&$type==='x')throw new ChannelDispatchException('Este conector aún no admite adjuntos.');
         $files=[];foreach($media as $f){$files[]=$this->localAttachment($ch,$f);} // validate all before sending any part
         $emit=function(array $response)use(&$responses,$accepted){$responses[]=$response;if($accepted)$accepted($response);};
-        if(trim($body)!=='')$emit($this->sendPart($ch,$s,$mode,$to,$body,null));
-        foreach($files as $f)$emit($this->sendPart($ch,$s,$mode,$to,'',$f));
+        if(trim($body)!=='')$emit($this->sendPart($ch,$s,$mode,$to,$body,null,$quote));
+        foreach($files as $f)$emit($this->sendPart($ch,$s,$mode,$to,'',$f,$responses?'':$quote));
         if(!$responses)throw new ChannelDispatchException('Escribe un mensaje o adjunta un archivo.');return $responses;
     }
     /** A remote media link is passed to Meta; ZYNKO never downloads an arbitrary URL. */
@@ -188,11 +200,11 @@ final class ChannelProviderGateway
         }
     }
 
-    private function sendPart(array $ch,array $s,string $mode,string $to,string $text,?array $f): array
+    private function sendPart(array $ch,array $s,string $mode,string $to,string $text,?array $f,string $quote=''): array
     {
         $type=(string)$ch['type'];$token=$this->token($ch);if($token==='')throw new ChannelDispatchException('Falta autorización del proveedor.');
         if($type==='whatsapp'&&$mode==='qr_bridge'){$base=$this->bridgeBase($ch);$payload=['to'=>$to,'text'=>$text];if($f)$payload['attachment']=['name'=>$f['name'],'mime'=>$f['mime'],'type'=>$f['type'],'data'=>base64_encode(file_get_contents($f['path']))];$r=$this->http('POST',$base.'/api/sessions/'.rawurlencode((string)$s['session_id']).'/send',$payload,$this->bridgeHeaders($ch));$this->check($ch,$r);if(empty($r['json']['ok']))throw new ChannelDispatchException('El bridge no confirmó el envío.','uncertain');return $r['json'];}
-        if($type==='whatsapp'){$phone=ChannelSecurity::asset($ch);if($phone==='')throw new ChannelDispatchException('Falta Phone Number ID.');$p=['messaging_product'=>'whatsapp','to'=>$to,'type'=>'text','text'=>['body'=>$text]];if($f){if(!empty($f['remote'])){$reference=['link'=>$f['url']];}else{$up=$this->http('POST',$this->graph().'/'.rawurlencode($phone).'/media',['messaging_product'=>'whatsapp','file'=>new CURLFile($f['path'],$f['mime'],$f['name'])],$this->auth($token),true);$this->check($ch,$up,false);$id=$up['json']['id']??'';if($id==='')throw new ChannelDispatchException('Meta no devolvió el ID del adjunto.');$reference=['id'=>$id];}$p=['messaging_product'=>'whatsapp','to'=>$to,'type'=>$f['type'],$f['type']=>$reference];if($f['type']==='document')$p['document']['filename']=$f['name'];}$r=$this->sendWhatsApp($ch,$p,$token);$this->check($ch,$r);return $r['json'];}
+        if($type==='whatsapp'){$phone=ChannelSecurity::asset($ch);if($phone==='')throw new ChannelDispatchException('Falta Phone Number ID.');$p=['messaging_product'=>'whatsapp','to'=>$to,'type'=>'text','text'=>['body'=>$text]];if($f){if(!empty($f['remote'])){$reference=['link'=>$f['url']];}else{$up=$this->http('POST',$this->graph().'/'.rawurlencode($phone).'/media',['messaging_product'=>'whatsapp','file'=>new CURLFile($f['path'],$f['mime'],$f['name'])],$this->auth($token),true);$this->check($ch,$up,false);$id=$up['json']['id']??'';if($id==='')throw new ChannelDispatchException('Meta no devolvió el ID del adjunto.');$reference=['id'=>$id];}$p=['messaging_product'=>'whatsapp','to'=>$to,'type'=>$f['type'],$f['type']=>$reference];if($f['type']==='document')$p['document']['filename']=$f['name'];}if($quote!=='')$p['context']=['message_id'=>$quote];$r=$this->sendWhatsApp($ch,$p,$token);$this->check($ch,$r);return $r['json'];}
         if(in_array($type,['messenger','instagram'],true)){$page=ChannelSecurity::asset($ch);if($page==='')throw new ChannelDispatchException('Falta ID de página/cuenta.');$msg=['text'=>$text];if($f){$app=rtrim((string)($this->env['APP_URL']??''),'/');if(!str_starts_with($app,'https://'))throw new ChannelDispatchException('Se necesita APP_URL HTTPS para adjuntos de Meta.');$msg=['attachment'=>['type'=>$f['type']==='document'?'file':$f['type'],'payload'=>['url'=>$app.'/'.$f['url']]]];} // URLs of existing uploaded attachments, no user arbitrary remote URLs
             $p=['recipient'=>['id'=>$to],'message'=>$msg];if($type==='messenger')$p['messaging_type']='RESPONSE';$r=$this->http('POST',$this->graph().'/'.rawurlencode($page).'/messages',$p,$this->auth($token));$this->check($ch,$r);return $r['json'];}
         if($type==='telegram'){$method='sendMessage';$p=['chat_id'=>$to,'text'=>$text];if($f){$field=['image'=>'photo','audio'=>'audio','video'=>'video','document'=>'document'][$f['type']];$method='send'.ucfirst($field);$p=['chat_id'=>$to,$field=>new CURLFile($f['path'],$f['mime'],$f['name'])];}$r=$this->http('POST','https://api.telegram.org/bot'.$token.'/'.$method,$p,[],(bool)$f);$this->check($ch,$r);if(empty($r['json']['ok']))throw new ChannelDispatchException('Telegram no confirmó el envío.');return $r['json'];}
@@ -278,11 +290,16 @@ final class ChannelProviderGateway
         $old=$this->ownedTemplate($ch,$id);$name=(string)($old['name']??'');if($name==='')throw new ChannelDispatchException('No se pudo comprobar el nombre de la plantilla.');
         $r=$this->http('DELETE',$this->graph().'/'.$this->waba($ch).'/message_templates?'.http_build_query(['hsm_id'=>$id,'name'=>$name]),null,$this->auth($this->token($ch)));$this->check($ch,$r);return $r['json'];
     }
-    public function sendApprovedTemplate(array $ch,string $id,string $to,array $values): array
+    public function sendApprovedTemplate(array $ch,string $id,string $to,array $values,?int $messageId=null): array
     {
         $this->requireConnected($ch);$t=$this->ownedTemplate($ch,$id);if(($t['status']??'')!=='APPROVED')throw new ChannelDispatchException('Meta todavía no ha aprobado la plantilla.');
         if(!preg_match('/^\+?[1-9][0-9]{6,14}$/D',$to))throw new ChannelDispatchException('Número de destino inválido.');
         $p=['name'=>$t['name'],'language'=>['code'=>$t['language']]];$components=ChannelTemplateComponents::forSend($t,$values);if($components)$p['components']=$components;
+        if($messageId!==null){
+            InboxMessageTrace::record($this->pdo,(int)$ch['tenant_id'],$messageId);
+            $this->pdo->prepare('UPDATE inbox_message_trace SET template_name=? WHERE tenant_id=? AND message_id=?')
+                ->execute([$t['name'],(int)$ch['tenant_id'],$messageId]);
+        }
         $r=$this->sendWhatsApp($ch,['messaging_product'=>'whatsapp','to'=>ltrim($to,'+'),'type'=>'template','template'=>$p],$this->token($ch));$this->check($ch,$r);return $r['json'];
     }
     public function registerCloud(array $ch,string $pin): array

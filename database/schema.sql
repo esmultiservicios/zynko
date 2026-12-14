@@ -513,7 +513,7 @@ CREATE TABLE IF NOT EXISTS whatsapp_ai_calls (
 );
 
 CREATE TABLE system_settings (setting_key VARCHAR(80) PRIMARY KEY, setting_value TEXT NOT NULL, updated_by BIGINT UNSIGNED NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
-INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES('app_version','2.31.186');
+INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES('app_version','2.31.187');
 -- Los planes incluidos ya reflejan la configuración comercial vigente; evitar migraciones históricas que los reescriban.
 INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES ('commercial_catalog_2_31_144','1'),('commercial_whatsapp_2_31_145','1'),('commercial_catalog_2_31_146','1'),('commercial_catalog_2_31_152','1'),('commercial_plan_config_2_31_154','1');
 UPDATE subscription_plans SET distinct_external_types=1 WHERE code IN ('free','starter','pro','business');
@@ -952,6 +952,28 @@ CREATE TABLE account_security_events (
     INDEX idx_account_security_user (user_id,id),
     INDEX idx_account_security_tenant (tenant_id,id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Inbox message trace v1.
+CREATE TABLE IF NOT EXISTS inbox_message_trace (
+    tenant_id BIGINT UNSIGNED NOT NULL, message_id BIGINT UNSIGNED NOT NULL,
+    sent_utc DATETIME NOT NULL, origin VARCHAR(24) NULL, source_name VARCHAR(160) NULL,
+    template_name VARCHAR(160) NULL, historical TINYINT(1) NOT NULL DEFAULT 0,
+    quoted_provider_id VARCHAR(190) CHARACTER SET ascii COLLATE ascii_bin NULL, inbound_name VARCHAR(160) NULL,
+    PRIMARY KEY(tenant_id,message_id),
+    CONSTRAINT fk_inbox_trace_message FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS inbox_message_stars (
+    tenant_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL, message_id BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY(tenant_id,user_id,message_id),
+    CONSTRAINT fk_inbox_star_message FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS inbox_message_delivery (
+    tenant_id BIGINT UNSIGNED NOT NULL, message_id BIGINT UNSIGNED NOT NULL,
+    status VARCHAR(16) NOT NULL, observed_utc DATETIME NOT NULL,
+    PRIMARY KEY(tenant_id,message_id,status),
+    CONSTRAINT fk_inbox_delivery_message FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- End Inbox message trace v1.
 
 CREATE TABLE account_auth_attempts (
     scope BINARY(32) PRIMARY KEY,

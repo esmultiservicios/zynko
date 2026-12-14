@@ -47,7 +47,7 @@ final class ChannelWebhookEvents
                         if($ev)$ev['bsuid']=self::peer('',(string)($m[$echo?'to_user_id':'from_user_id']??''));
                         $events[]=$ev?:['kind'=>(int)($m['errors'][0]['code']??0)===131060?'coexistence_unsupported':'unsupported'];
                     }
-                    if(!$echo)foreach($v['statuses']??[] as $st){$state=(string)($st['status']??'');if(in_array($state,['sent','delivered','read','failed'],true))$events[]=['kind'=>'status','external'=>(string)($st['id']??''),'status'=>$state,'from'=>(string)($st['recipient_id']??''),'error_code'=>(int)($st['errors'][0]['code']??0)];}
+                    if(!$echo)foreach($v['statuses']??[] as $st){$state=(string)($st['status']??'');if(in_array($state,['sent','delivered','read','failed'],true))$events[]=['kind'=>'status','external'=>(string)($st['id']??''),'status'=>$state,'from'=>(string)($st['recipient_id']??''),'error_code'=>(int)($st['errors'][0]['code']??0),'timestamp'=>(int)($st['timestamp']??0)];}
                 }elseif($field==='history'){
                     foreach($v['history']??[] as $h){
                         foreach($h['errors']??[] as $error){

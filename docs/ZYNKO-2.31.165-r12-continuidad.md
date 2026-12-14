@@ -1,3 +1,11 @@
+## v2.31.187 · Bandeja omnicanal y trazabilidad
+
+- Se completaron encabezados y procedencia verificable, citas de WhatsApp, destacados por usuario, descarga protegida, consulta auditada, edición y revocación de Coexistence y seguimiento de entrega. La lista y el chat reutilizan el render existente. El contador conserva la lectura del agente y la ventana usa evidencia de mensajes entrantes válidos. La selección de plantillas usa las aprobadas del canal.
+- Los eventos nuevos de trazabilidad guardan su hora en UTC y se presentan en la zona de la empresa. Los registros anteriores sin evidencia conservan la hora civil y su contexto. La procedencia de API puede recuperarse del registro de envíos existente. No se dedujeron agentes, orígenes históricos ni pasos de entrega faltantes.
+- En PHP 8.5.13 y MySQL aislado pasaron el delta sobre el esquema v2.31.186, la reejecución, conservación de filas y el preflight sin autorización aditiva automática. Pasaron 24 comprobaciones de enrutamiento y trazabilidad, 15 de Coexistence, 97 de NIVO y los smoke tests de seguridad de canales y política API.
+- Por HTTP con inicio de sesión normal se validaron el historial, la cita, el formateo escapado, los datos del modal, el destacado persistente, la ventana y el rechazo desde otra empresa. Edge validó el componente de burbujas con estilos reales a 1440, 820 y 390 px en ambos temas. La sesión autenticada no terminó de cargar la interfaz en Edge de QA. Queda pendiente el recorrido visual completo autenticado, así como la aceptación con proveedores reales de Messenger, citas salientes, plantillas y campañas.
+- El bloque SQL manual agrega tres tablas. Conserva el procedimiento de publicación de cPanel, con respaldo y verificación WSS. No se cambió Cron ni se ejecutó ninguna sincronización de Meta. [Guía de Bandeja y delta](BANDEJA-TRAZABILIDAD.md).
+
 ## v2.31.186 · Recepción Coexistence y notificaciones globales
 
 - El operador confirmó en WEB01 la suscripción efectiva de ZYNKO a la WABA, sin overrides y con callback general. La clasificación del mensaje de las 18:24 de Honduras queda pendiente del registro de WEB01. La guía incluye consulta por lote UTC y correlación con Apache y PHP para respuestas sin canal. Messenger conserva su autorización en estado Requiere atención.

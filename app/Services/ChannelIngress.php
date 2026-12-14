@@ -102,7 +102,7 @@ final class ChannelIngress
                 else $record('ignored','unsupported');
                 continue;
             }
-            if($kind==='watermark'){$this->gateway->applyWatermark($ch,(string)($ev['from']??''),(int)($ev['watermark']??0),(string)($ev['status']??'read'));$count++;$record('processed',$eventType);continue;}if($kind==='status'){$this->gateway->applyStatus($ch,(string)($ev['external']??''),(string)($ev['status']??''),(string)($ev['from']??''),(int)($ev['error_code']??0));$count++;$record('processed',$eventType);continue;}
+            if($kind==='watermark'){$this->gateway->applyWatermark($ch,(string)($ev['from']??''),(int)($ev['watermark']??0),(string)($ev['status']??'read'));$count++;$record('processed',$eventType);continue;}if($kind==='status'){$this->gateway->applyStatus($ch,(string)($ev['external']??''),(string)($ev['status']??''),(string)($ev['from']??''),(int)($ev['error_code']??0),(int)($ev['timestamp']??0));$count++;$record('processed',$eventType);continue;}
             if(!zynkoPlanAllowsChannel($plan,$type)){$record('rejected','channel_plan');continue;}
             $from=trim((string)($ev['from']??''));if($from===''||strlen($from)>190){$record('ignored','invalid_sender');continue;}$external=trim((string)($ev['external']??''));if($kind!=='contact'&&$external===''){$record('ignored','missing_event_id');continue;}
             // A single transaction serializes contact/conversation creation and receipt claim per channel.
@@ -164,6 +164,12 @@ final class ChannelIngress
                     foreach($media as $i=>&$f){$url=(string)($f['source_url']??'');unset($f['source_url']);if(!ChannelSecurity::metaMediaUrl($url))continue;$key=hash('sha256',$external.'|'.$i);$cipher=ChannelSecurity::encrypt($url,$env);$this->pdo->prepare('INSERT IGNORE INTO channel_media_assets(channel_id,tenant_id,asset_key,source_ciphertext) VALUES(?,?,?,?)')->execute([$id,$tid,$key,$cipher]);$f['provider_id']=$key;}unset($f);
                 }$sender=$echo?'system':'contact';$direction=$echo?'out':'in';$status=$echo?'sent':'received';$typeStored=$media?'media':(string)($ev['message_type']??'text');
                 $this->pdo->prepare('INSERT INTO messages(tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,type,body,media_json,status,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$tid,$cid,self::uuid(),ChannelSecurity::externalKey($ch,$external,$from),$direction,$sender,$typeStored,$text,$media?json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):null,$status,$sentAt]);$mid=(int)$this->pdo->lastInsertId();
+                $officialWhatsApp=$type==='whatsapp'&&in_array(ChannelSecurity::mode($ch),['meta_cloud','meta_coexistence'],true);
+                $origin=$echo&&$coexistence?'whatsapp_business':(!$echo&&!$historical&&$officialWhatsApp
+                    &&!in_array($ev['message_type']??'',['reaction','media_placeholder'],true)
+                    &&$stamp>0&&$stamp<=time()?'whatsapp_live':null);
+                InboxMessageTrace::record($this->pdo,$tid,$mid,['origin'=>$origin,'timestamp'=>$stamp,'historical'=>$historical,
+                    'quote'=>$ev['reply_to']??'','inbound_name'=>$echo?'':($ev['name']??'')]);
                 if($media){foreach($media as $i=>&$f){if(!empty($f['provider_id'])&&$type==='whatsapp'&&ChannelSecurity::mode($ch)!=='qr_bridge')$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;elseif(!empty($f['provider_id'])&&in_array($type,['telegram','whatsapp','messenger','instagram'],true))$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;else unset($f['url']);}unset($f);$this->pdo->prepare('UPDATE messages SET media_json=? WHERE tenant_id=? AND id=?')->execute([json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$tid,$mid]);}
                 if($historical)$this->pdo->prepare('UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?) WHERE id=? AND tenant_id=?')->execute([$sentAt,$sentAt,$cid,$tid]);
                 else{

@@ -27,11 +27,17 @@ try{
  $sessionUser=$delegated?(int)$delegated['user']['id']:$uid;
  $sessionId=$delegated?(int)$delegated['session_row_id']:$sid;
  $check=$pdo->prepare('SELECT 1 FROM user_sessions WHERE id=? AND user_id=? AND revoked_at IS NULL AND expires_at>NOW()');$check->execute([$sessionId,$sessionUser]);if(!$check->fetchColumn())throw new RuntimeException();
- $q=$pdo->prepare('SELECT ch.*,m.media_json,c.id media_conversation_id FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE m.id=? AND m.tenant_id=? AND c.api_only=0 AND c.deleted_at IS NULL');$q->execute([$mid,$tid]);$ch=$q->fetch();if(!$ch)throw new RuntimeException();
+ $q=$pdo->prepare('SELECT ch.*,m.media_json,c.id media_conversation_id FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE m.id=? AND m.tenant_id=? AND m.meta_coexistence_revoked=0 AND c.api_only=0 AND c.deleted_at IS NULL');$q->execute([$mid,$tid]);$ch=$q->fetch();if(!$ch)throw new RuntimeException();
+ if(!zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tid,$platform),(string)$ch['type']))throw new RuntimeException();
  $f=(json_decode((string)$ch['media_json'],true)?:[])[$index]??null;if(!is_array($f))throw new RuntimeException();
  if(!empty($f['provider_id'])){$r=(new ChannelProviderGateway($pdo,$root))->downloadProviderMedia($ch,(string)$f['provider_id']);}
  else{$u=(string)($f['url']??'');$path=ConversationAttachment::path($root,$u,$tid,(int)$ch['media_conversation_id']);if(!$path)throw new RuntimeException();$r=['mime'=>AttachmentMime::file($path),'bytes'=>file_get_contents($path)];}
  $mime=(string)$r['mime'];if(!preg_match('#^(image/(jpeg|png|gif|webp)|audio/[a-z0-9.+-]+|video/[a-z0-9.+-]+|application/pdf)$#iD',$mime))$mime='application/octet-stream';
  $name=preg_replace('/[^A-Za-z0-9_.-]/','_',basename((string)($f['name']??'attachment')))?:'attachment';
+ if(isset($_GET['download'])){
+    $pdo->prepare('INSERT INTO conversation_audit_logs(tenant_id,conversation_id,user_id,action,details_json)
+        VALUES(?,?,?,?,?)')->execute([$tid,$ch['media_conversation_id'],$uid,'message_attachment_download',
+        json_encode(['message_id'=>$mid,'index'=>$index],JSON_THROW_ON_ERROR)]);
+ }
  header('Content-Type: '.$mime);header('Content-Disposition: '.((str_starts_with($mime,'image/')||$mime==='application/pdf')&&!isset($_GET['download'])?'inline':'attachment').'; filename="'.$name.'"');header('Content-Length: '.strlen($r['bytes']));echo $r['bytes'];
 }catch(Throwable $e){http_response_code(404);}

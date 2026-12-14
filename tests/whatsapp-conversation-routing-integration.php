@@ -205,3 +205,29 @@ $checkMode->execute([$platform,$institutionalChannel,$verifiedMessage['text']]);
 $assert($checkMode->fetchAll(PDO::FETCH_COLUMN)===[0]&&$details['routing']===['inbox_new'=>1]
     &&$details['ignored']===['duplicate'=>1],
     'El 6844 verificado crea un solo hilo visible en Bandeja aun cuando el plan institucional sea solo API.');
+
+$q=$db->prepare('SELECT id,conversation_id,external_message_id FROM messages WHERE tenant_id=? AND body=?');
+$q->execute([$platform,$verifiedMessage['text']]);
+[$original,$thread,$providerId]=$q->fetch(PDO::FETCH_NUM);
+$assert(InboxMessageTrace::quoteForSend($db,$platform,(int)$thread,(int)$original)===$providerId
+    &&InboxMessageTrace::quoteForSend($db,$tenant,(int)$thread,(int)$original)===null,
+    'Las citas se resuelven solo dentro de la conversación y empresa autorizadas.');
+$reply=$exec("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,sent_at)
+    VALUES(?,?,?,'out','bot','text','QA quoted',NOW())",[$platform,$thread,$uuid()]);
+InboxMessageTrace::record($db,$platform,$reply,['origin'=>'flow','name'=>'QA Flow','quote'=>$providerId]);
+$exec('INSERT INTO inbox_message_stars(tenant_id,user_id,message_id) VALUES(?,?,?)',[$platform,$agent,$reply]);
+$enriched=zynkoInboxMessages($db,$platform,(int)$thread,$agent,$reply)[0];
+$assert($enriched['source_name']==='QA Flow'&&(int)$enriched['quote_id']===(int)$original&&$enriched['starred']
+    &&!zynkoInboxMessages($db,$platform,(int)$thread,$agent+1,$reply)[0]['starred'],
+    'El origen Flow y la cita sobreviven al historial. El destacado pertenece al usuario.');
+InboxMessageTrace::delivery($db,$platform,$reply,'sent',time()-3);
+InboxMessageTrace::delivery($db,$platform,$reply,'sent',time()-3);
+$assert((int)$db->query("SELECT COUNT(*) FROM inbox_message_delivery WHERE message_id=$reply")->fetchColumn()===1,
+    'Repetir el mismo estado de entrega no duplica el seguimiento.');
+$db->exec("DELETE FROM messages WHERE id=$reply");
+$assert((int)$db->query("SELECT COUNT(*) FROM inbox_message_stars WHERE message_id=$reply")->fetchColumn()===0,
+    'Eliminar una fila por retención elimina también su destacado.');
+$format=InboxMessageTrace::whatsappHtml('*hola* _sí_ ~antes~ `<img src=x onerror=alert(1)>`');
+$assert(str_contains($format,'<strong>hola</strong>')&&str_contains($format,'<em>sí</em>')
+    &&str_contains($format,'<del>antes</del>')&&str_contains($format,'<code>&lt;img')&&!str_contains($format,'<img'),
+    'El formato de WhatsApp escapa el HTML del remitente.');
