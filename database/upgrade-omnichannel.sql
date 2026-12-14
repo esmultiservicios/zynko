@@ -1256,3 +1256,22 @@ SET @inbox_ddl = IF(EXISTS(
 PREPARE inbox_index FROM @inbox_ddl;
 EXECUTE inbox_index;
 DEALLOCATE PREPARE inbox_index;
+
+-- NIVO media jobs.
+CREATE TABLE IF NOT EXISTS nivo_media_jobs (
+ tenant_id BIGINT UNSIGNED NOT NULL,
+ message_id BIGINT UNSIGNED NOT NULL,
+ asset_index INT UNSIGNED NOT NULL,
+ asset_hash CHAR(64) CHARACTER SET ascii NOT NULL,
+ requested_by BIGINT UNSIGNED NULL,
+ mode VARCHAR(16) NOT NULL,
+ tasks VARCHAR(90) NOT NULL,
+ state VARCHAR(16) NOT NULL DEFAULT 'queued',
+ stage VARCHAR(24) NULL,
+ result_cipher MEDIUMTEXT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ PRIMARY KEY(tenant_id,message_id,asset_index),
+ INDEX idx_media_pending(state,created_at),
+ CONSTRAINT fk_media_message FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

@@ -100,6 +100,7 @@ final class ChannelProviderGateway
                 $ref=$this->pdo->prepare('SELECT quoted_provider_id FROM inbox_message_trace WHERE tenant_id=? AND message_id=?');
                 $ref->execute([$tenantId,$messageId]);
                 $quote=$official?(string)$ref->fetchColumn():'';
+                $row['adapt_text']=($payload['kind']??'')!=='api_send'&&$row['origin']!=='api';
                 $this->sendParts($row,(string)$row['destination'],(string)($row['body']??''),$media,$record,$quote);
             }
             $state='sent';$detail='Mensaje aceptado por el proveedor.';
@@ -250,11 +251,17 @@ final class ChannelProviderGateway
     private function sendPart(array $ch,array $s,string $mode,string $to,string $text,?array $f,string $quote=''): array
     {
         $type=(string)$ch['type'];$token=$this->token($ch);if($token==='')throw new ChannelDispatchException('Falta autorización del proveedor.');
+        $entities=[];
+        if(!$f&&!empty($ch['adapt_text'])){
+            require_once __DIR__.'/../Support/MessageFormat.php';
+            if($type==='telegram')[$text,$entities]=MessageFormat::telegram($text);
+            else $text=MessageFormat::encode($text,$type);
+        }
         if($type==='whatsapp'&&$mode==='qr_bridge'){$base=$this->bridgeBase($ch);$payload=['to'=>$to,'text'=>$text];if($f)$payload['attachment']=['name'=>$f['name'],'mime'=>$f['mime'],'type'=>$f['type'],'data'=>base64_encode(file_get_contents($f['path']))];$r=$this->http('POST',$base.'/api/sessions/'.rawurlencode((string)$s['session_id']).'/send',$payload,$this->bridgeHeaders($ch));$this->check($ch,$r);if(empty($r['json']['ok']))throw new ChannelDispatchException('El bridge no confirmó el envío.','uncertain');return $r['json'];}
         if($type==='whatsapp'){$phone=ChannelSecurity::asset($ch);if($phone==='')throw new ChannelDispatchException('Falta Phone Number ID.');$p=['messaging_product'=>'whatsapp','to'=>$to,'type'=>'text','text'=>['body'=>$text]];if($f){if(!empty($f['remote'])){$reference=['link'=>$f['url']];}else{$up=$this->http('POST',$this->graph().'/'.rawurlencode($phone).'/media',['messaging_product'=>'whatsapp','file'=>new CURLFile($f['path'],$f['mime'],$f['name'])],$this->auth($token),true);$this->check($ch,$up,false);$id=$up['json']['id']??'';if($id==='')throw new ChannelDispatchException('Meta no devolvió el ID del adjunto.');$reference=['id'=>$id];}$p=['messaging_product'=>'whatsapp','to'=>$to,'type'=>$f['type'],$f['type']=>$reference];if($f['type']==='document')$p['document']['filename']=$f['name'];}if($quote!=='')$p['context']=['message_id'=>$quote];$r=$this->sendWhatsApp($ch,$p,$token);$this->check($ch,$r);return $r['json'];}
         if(in_array($type,['messenger','instagram'],true)){$page=ChannelSecurity::asset($ch);if($page==='')throw new ChannelDispatchException('Falta ID de página/cuenta.');$msg=['text'=>$text];if($f){$app=rtrim((string)($this->env['APP_URL']??''),'/');if(!str_starts_with($app,'https://'))throw new ChannelDispatchException('Se necesita APP_URL HTTPS para adjuntos de Meta.');$msg=['attachment'=>['type'=>$f['type']==='document'?'file':$f['type'],'payload'=>['url'=>$app.'/'.$f['url']]]];} // URLs of existing uploaded attachments, no user arbitrary remote URLs
             $p=['recipient'=>['id'=>$to],'message'=>$msg];if($type==='messenger')$p['messaging_type']='RESPONSE';$r=$this->http('POST',$this->graph().'/'.rawurlencode($page).'/messages',$p,$this->auth($token));$this->check($ch,$r);return $r['json'];}
-        if($type==='telegram'){$method='sendMessage';$p=['chat_id'=>$to,'text'=>$text];if($f){$field=['image'=>'photo','audio'=>'audio','video'=>'video','document'=>'document'][$f['type']];$method='send'.ucfirst($field);$p=['chat_id'=>$to,$field=>new CURLFile($f['path'],$f['mime'],$f['name'])];}$r=$this->http('POST','https://api.telegram.org/bot'.$token.'/'.$method,$p,[],(bool)$f);$this->check($ch,$r);if(empty($r['json']['ok']))throw new ChannelDispatchException('Telegram no confirmó el envío.');return $r['json'];}
+        if($type==='telegram'){$method='sendMessage';$p=['chat_id'=>$to,'text'=>$text];if($entities)$p['entities']=$entities;if($f){$field=['image'=>'photo','audio'=>'audio','video'=>'video','document'=>'document'][$f['type']];$method='send'.ucfirst($field);$p=['chat_id'=>$to,$field=>new CURLFile($f['path'],$f['mime'],$f['name'])];}$r=$this->http('POST','https://api.telegram.org/bot'.$token.'/'.$method,$p,[],(bool)$f);$this->check($ch,$r);if(empty($r['json']['ok']))throw new ChannelDispatchException('Telegram no confirmó el envío.');return $r['json'];}
         if($type==='x'){$r=$this->http('POST','https://api.x.com/2/dm_conversations/with/'.rawurlencode($to).'/messages',['text'=>$text],$this->auth($token));$this->check($ch,$r);return $r['json'];}
         throw new ChannelDispatchException('Este canal no tiene un despachador autorizado.');
     }

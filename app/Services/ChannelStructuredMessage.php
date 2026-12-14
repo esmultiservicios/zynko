@@ -15,7 +15,8 @@ final class ChannelStructuredMessage
             return ['kind'=>'location','latitude'=>(float)$lat,'longitude'=>(float)$lng];
         }
         if($kind==='buttons'&&$official){
-            $body=trim((string)($input['body']??''));$buttons=$input['buttons']??null;
+            require_once __DIR__.'/../Support/MessageFormat.php';
+            $body=MessageFormat::encode(trim((string)($input['body']??'')),'whatsapp');$buttons=$input['buttons']??null;
             if($body===''||ChannelTemplateComponents::length($body)>1024||!is_array($buttons)||count($buttons)<1||count($buttons)>3)throw new InvalidArgumentException('Ingrese un mensaje y uno a tres botones.');
             $titles=[];foreach($buttons as $b){if(!is_string($b))throw new InvalidArgumentException('Botón inválido.');$b=trim($b);if($b===''||ChannelTemplateComponents::length($b)>20||in_array($b,$titles,true))throw new InvalidArgumentException('Botones únicos de hasta 20 caracteres.');$titles[]=$b;}return ['kind'=>'buttons','body'=>$body,'buttons'=>$titles];
         }

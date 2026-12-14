@@ -13,7 +13,8 @@ final class ChannelTemplateComponents
     }
     public static function build(string $body,array $examples=[],string $header='',string $footer='',array $buttons=[]): array
     {
-        $body=trim($body);$header=trim($header);$footer=trim($footer);
+        require_once __DIR__.'/../Support/MessageFormat.php';
+        $body=MessageFormat::encode(trim($body),'whatsapp');$header=trim($header);$footer=trim($footer);
         if($body===''||self::length($body)>1024)throw new InvalidArgumentException('Contenido de plantilla inválido (máximo 1024 caracteres).');
         $components=[];if($header!==''){if(self::length($header)>60||self::variables($header))throw new InvalidArgumentException('Encabezado fijo de hasta 60 caracteres, sin variables.');$components[]=['type'=>'HEADER','format'=>'TEXT','text'=>$header];}
         $vars=self::variables($body);if(count($vars)!==count($examples)||in_array('',array_map('trim',$examples),true))throw new InvalidArgumentException('Es necesario indicar un ejemplo por cada variable.');

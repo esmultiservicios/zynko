@@ -37,6 +37,7 @@ def main():
     parser.add_argument("--revision", help="Serve this Git revision for reproducing a historical failure")
     parser.add_argument("--expect-failure", action="store_true")
     parser.add_argument("--expect-echo-misroute", action="store_true")
+    parser.add_argument("--media", help="FFmpeg executable for isolated synthetic AV checks")
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
@@ -186,6 +187,34 @@ def main():
                 f'WS_HOST="127.0.0.1"\nWS_PORT="{ws_port}"\nWS_PUBLIC_URL="ws://127.0.0.1:{ws_port}/"\n'
                 'ZYNKO_TRUSTED_HTTPS_PROXIES="127.0.0.1"\nZYNKO_PLATFORM_TENANT_ID="1"\nZYNKO_INSTITUTIONAL_TENANT_UUID="db3ff951-e88a-4631-a664-0321dfa24982"\n',
                 encoding="utf-8")
+            if args.media:
+                shutil.copy(ROOT / "bin/nivo-media.php", app / "bin")
+                with env_file.open("a") as cfg:
+                    cfg.write(f'ZYNKO_FFMPEG="{Path(args.media).as_posix()}"\nZYNKO_TRANSCRIBE_USD_MINUTE="0.006"\n')
+                gateway=app/"app/Services/ChannelProviderGateway.php"
+                transport=gateway.read_text(encoding="utf8")
+                start=transport.index("{",transport.index("private function http("))+1
+                gateway.write_text(transport[:start]+"""
+        if($method!=='POST')throw new LogicException();
+        return ['status'=>200,'json'=>['ok'=>true,'qa'=>$payload]];
+"""+transport[start:],encoding="utf8")
+                provider=app/"app/Services/OpenAIProviderService.php"
+                src=provider.read_text(encoding="utf8")
+                start=src.index("{",src.index("private function curlJson"))
+                end=src.index("    public function mediaReady",start)
+                # Replace the entire HTTP transport only in the throwaway installation.
+                provider.write_text(src[:start]+"""
+    {
+        if($key!=='qa-placeholder'||is_file('storage/qa-failure'))throw new RuntimeException();
+        if(isset($payload['file'])){
+            if(file_get_contents($payload['file']->getFilename(),false,null,0,4)!=='RIFF')throw new RuntimeException();
+            return ['text'=>'QA speech','segments'=>[['start'=>0,'text'=>'QA speech']]];
+        }
+        $parts=$payload['input'][0]['content'];
+        if(isset($parts[1])&&!str_starts_with($parts[1]['image_url'],'data:image/jpeg;base64,/9j/'))throw new RuntimeException();
+        return ['usage'=>['input_tokens'=>10,'output_tokens'=>5],'output'=>[['content'=>[['type'=>'output_text','text'=>json_encode(['visual'=>'QA frames','summary'=>'QA summary','language'=>'es','translation'=>'QA translation'])]]]]];
+    }
+"""+src[end:],encoding="utf8")
             env_file.chmod(0o600)
             router = path / "router.php"
             session_qa_key=secrets.token_hex(20)
@@ -199,7 +228,16 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
     if (empty($_SESSION['user'])) {http_response_code(401);exit;}
     $db=ZynkoDeploymentHealth::database($cfg);
     $mode=$_GET['mode']??'';
-    if ($mode==='change') {
+    if ($mode==='alerts') {
+        require_once getcwd().'/app/Support/Realtime.php';
+        foreach([[1,1,'in','contact',false],[1,1,'out','user',false],[1,1,'out','bot',false],
+                 [1,1,'in','contact',true],[2,3,'in','contact',false]] as [$tenant,$cid,$direction,$sender,$historical]){
+            $db->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,body,status,sent_at)
+              VALUES(?,?,UUID(),?,?,'QA event','received',NOW())")->execute([$tenant,$cid,$direction,$sender]);
+            zynkoRealtimePublishMessage($db,$tenant,(int)$db->lastInsertId(),['historical'=>$historical]);
+        }
+        zynkoRealtimePublish($db,1,'conversation.updated',['conversation_id'=>1,'reason'=>'handoff'],'conversation','1');
+    } elseif ($mode==='change') {
         $_SESSION['user']['tenant_id']=2;
     } elseif ($mode==='maintenance-on') {
         touch(getcwd().'/storage/deployment.maintenance');
@@ -239,6 +277,16 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                             env=app_env).decode()
 
                     if args.session_only:
+                        import array
+                        import math
+                        import wave
+                        audio = app / "storage/uploads/chat/1/1/qa-tone.wav"
+                        audio.parent.mkdir(parents=True, exist_ok=True)
+                        with wave.open(str(audio), "wb") as wav:
+                            wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+                            wav.writeframes(array.array('h',(round(1200*math.sin(2*math.pi*420*i/8000)) for i in range(16000))).tobytes())
+                        sql("""UPDATE messages SET media_json=JSON_ARRAY(JSON_OBJECT('mime','audio/wav','name','QA tone.wav','url','uploads/chat/1/1/qa-tone.wav')) WHERE id=6 AND tenant_id=1;""")
+                        print(run_qa(str(ROOT/"tests/policy-qa.php"),"--manifest-only"),flush=True)
                         subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
                             input=json.dumps({"password":password,"sessionKey":session_qa_key}),text=True,check=True,timeout=140)
                     else:
@@ -269,7 +317,7 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                     if not args.expect_failure and not args.expect_echo_misroute:
                         expected = [line for line in diagnostics if re.search(
                             r"ZYNKO inbox render: PDOException .*SQLSTATE 42S02 driver 1146", line)]
-                        if (completed and not args.session_only and not args.benchmark and not args.list_only and len(expected) != 1) or len(diagnostics) != len(expected):
+                        if (completed and not args.session_only and not args.benchmark and not args.list_only and not args.media and len(expected) != 1) or len(diagnostics) != len(expected):
                             raise AssertionError("Unexpected PHP diagnostics or missing injected failure")
     finally:
         sql(f"DROP DATABASE {db_name};", False)
@@ -382,6 +430,83 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
                      'id="contactProfileForm"', 'data-message-id=', 'QA mensaje previo',
                      'QA mensaje citado', 'data-inbox-window=', 'app.js', "</html>"):
         assert status == 200 and selector in body, f"Full Inbox response missing {selector}"
+    if args.media:
+        print(run_qa(str(ROOT/"tests/policy-qa.php"),"--manifest-only"),flush=True)
+        print(run_qa(str(ROOT/"tests/message-format.php")),flush=True)
+        folder=path/"app-copy/storage/uploads/chat/1/1"
+        folder.mkdir(parents=True,exist_ok=True)
+        files=[]
+        for ext, mime, codec in [('ogg','audio/ogg','libopus'),('mp3','audio/mpeg','libmp3lame'),('aac','audio/aac','aac'),('wav','audio/wav','pcm_s16le'),('mp4','video/mp4','aac'),('webm','video/webm','libopus')]:
+            target=folder/('sample.'+ext)
+            video=['-f','lavfi','-i','testsrc2=size=320x180:rate=15:duration=3','-c:v','libx264' if ext=='mp4' else 'libvpx'] if mime.startswith('video') else []
+            subprocess.run([args.media,'-v','error','-f','lavfi','-i','sine=duration=3',*video,'-threads','1','-c:a',codec,str(target)],check=True)
+            files.append(dict(url='uploads/chat/1/1/'+target.name,mime=mime,name=target.name))
+        sql("UPDATE messages SET media_json='"+json.dumps(files)+"' WHERE id=1;")
+        for i,f in enumerate(files):
+            url=origin+"channel-media.php?message_id=1&index="+str(i)
+            with client.open(urllib.request.Request(url,headers={'Range':'bytes=2-17'})) as res:
+                assert res.status==206 and res.read()==(folder/f['name']).read_bytes()[2:18],(i,res.status,res.headers['Content-Type'])
+            with client.open(url+'&download=1') as res:
+                assert 'attachment' in res.headers['Content-Disposition'] and res.read()==(folder/f['name']).read_bytes()
+        assert request("channel-media.php?message_id=1",headers={'Range':'bytes=999999999-'})[0]==416
+        assert request("channel-media.php?message_id=5")[0]==404
+        csrf=re.search(r'id="messageForm".*?name="csrf" value="([^"]+)"',body,re.S)[1]
+        def post(action,**fields):
+            status,raw=request('?page=inbox',dict(action=action,csrf=csrf,**fields),{'X-ZYNKO-AJAX':'1'})
+            data=json.loads(raw)
+            assert data['ok'],(status,data['message'])
+            return data['data']
+        post('media_policy',mode='manual',audio=1,video=1,visual=1,summary=1,translation=1,context=1)
+        def job(i,op='start'):
+            return post('inbox_media_ai',operation=op,message_id=1,index=i)
+        assert job(0)['state']=='unavailable'
+        run_qa('-r',"""require 'app/Support/DeploymentHealth.php';require 'app/Services/NivoMedia.php';
+            $db=ZynkoDeploymentHealth::database(parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW));
+            OpenAIProviderService::ensureSchema($db);
+            $ai=new OpenAIProviderService($db,getcwd());$ai->saveGlobal(['enabled'=>1,'api_key'=>'qa-placeholder'],1);
+            $ai->saveTenant(1,['enabled'=>1,'channels'=>['whatsapp']],1,zynkoPlanContext($db,1));""")
+        for i in [0,0,4]:
+            result=job(i)
+            assert result['state']=='queued',result
+        print(run_qa('bin/nivo-media.php'))
+        for i in [0,4]:
+            data=job(i)
+            assert data['state']=='done' and data['result']['text']=='QA speech' and data['result']['summary']=='QA summary',data
+        assert data['result']['visual']=='QA frames'
+        assert sql("SELECT COUNT(*) FROM ai_usage_logs;")=="5"
+        assert sql("SELECT COUNT(*) FROM nivo_media_jobs WHERE result_cipher NOT LIKE '%QA speech%';")=="2"
+        sql("UPDATE ai_provider_settings SET monthly_budget_usd=0.001 WHERE id=1;")
+        job(1)
+        assert 'blocked' in run_qa('bin/nivo-media.php')
+        sql("UPDATE ai_provider_settings SET monthly_budget_usd=NULL WHERE id=1;")
+        (path/'app-copy/storage/qa-failure').touch()
+        assert job(3)['state']=='queued'
+        assert 'review' in run_qa('bin/nivo-media.php')
+        assert job(3)['state']=='review' and run_qa('bin/nivo-media.php').strip()=='idle'
+        (path/'app-copy/storage/qa-failure').unlink()
+        sample=json.dumps([files[2]])
+        sql("UPDATE messages SET media_json='"+sample+"' WHERE id IN (2,3);")
+        dispatch="""require 'app/Support/DeploymentHealth.php';require 'app/Services/NivoMedia.php';
+           $db=ZynkoDeploymentHealth::database(parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW));
+           $service=new NivoMedia($db,getcwd());
+           foreach([2,3,3] as $id)$service->incoming(1,1,$id,json_decode($db->query("SELECT media_json FROM messages WHERE id=".$id)->fetchColumn(),true),'[audio]');"""
+        post('media_policy',mode='smart',context=1,audio=1)
+        run_qa('-r',dispatch)
+        assert sql("SELECT COUNT(*) FROM nivo_media_jobs WHERE message_id IN (2,3)")=='0'
+        post('media_policy',mode='auto',audio=1)
+        run_qa('-r',dispatch)
+        assert sql("SELECT message_id FROM nivo_media_jobs WHERE state='queued'")=='3'
+        assert 'done' in run_qa('bin/nivo-media.php')
+        post('media_policy',mode='manual',audio=1,video=1,visual=1,summary=1,translation=1,context=1)
+        print('OK provider failure without retry, smart hold, automatic dedup, outgoing excluded')
+        post("message_send",conversation_id=2,body="**Hola** _Omar_ 😊\n~pendiente~")
+        rendered=request("?page=inbox&conversation=2")[1]
+        assert '<strong>Hola</strong> <em>Omar</em> 😊' in rendered and '<del>pendiente</del>' in rendered
+        print("OK private range/download, isolation, budget, real extraction, mock provider, dedup and encrypted storage",flush=True)
+        if args.edge:
+            subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+                input=json.dumps({"password":password,"mediaOnly":True,"sample":str(folder/"sample.mp3")}),text=True,check=True,timeout=160)
+        return
     if args.list_only:
         print(run_qa(str(ROOT/"tests/policy-qa.php"),"--manifest-only"),flush=True)
         # Coordinate the SQL writer and HTTP reader without committing an intermediate state.

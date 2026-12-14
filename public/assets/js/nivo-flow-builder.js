@@ -1165,7 +1165,11 @@
     let previewMenu=()=>{};
     const input = (key,label,max,type='text',placeholder='')=>{
       const el = document.createElement(type==='textarea'?'textarea':'input');
-      if(type==='textarea'){el.dataset.noRte='1';el.rows=3;}
+      if(type==='textarea'){
+        if(key==='text'&&['message','ask','menu','handoff','end'].includes(node.type))el.dataset.messageFormat='1';
+        else el.dataset.noRte='1';
+        el.rows=3;
+      }
       else el.type=type;
       el.maxLength=max;el.value=node[key]??'';el.placeholder=placeholder;
       let started=false;
@@ -1377,7 +1381,8 @@
       if(input.value===value)continue;
       input.value=value;
       const rich=input.closest('.zynko-rte-shell');
-      if(rich){
+      if(input.zynkoRender)input.zynkoRender();
+      else if(rich){
         rich.querySelector('.zynko-rte-editor').innerText=value;
         rich.querySelector('.zynko-rte-count').textContent=new Intl.NumberFormat(en?'en':'es').format(value.length)+' '+(value.length===1?t('carácter','character'):t('caracteres','characters'));
       }

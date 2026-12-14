@@ -199,6 +199,11 @@ function webchatEvent(array $event): ?array
         $fields = ['id','uuid','conversation_id','direction','sender_type','sender_user_id',
             'sender_name','type','body','media_json','status','sent_at','created_at'];
         $public['message'] = array_intersect_key($data['message'],array_flip($fields));
+        if(($public['message']['direction']??'')==='out'){
+            require_once dirname(__DIR__).'/app/Support/MessageFormat.php';
+            require_once dirname(__DIR__).'/app/Support/InboxMessageTrace.php';
+            $public['message']['runs']=MessageFormat::runs(InboxMessageTrace::displayBody($public['message']));
+        }
     } elseif (!in_array($event['event'], ['conversation.assigned','conversation.updated',
         'conversation.resolved','conversation.closed'],true)) {
         return null;

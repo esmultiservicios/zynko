@@ -3,7 +3,7 @@
 require_once __DIR__.'/../app/Support/DeploymentWriterGate.php';
 require_once __DIR__.'/../app/Support/AdminSession.php';
 ZynkoDeploymentWriterGate::enter(dirname(__DIR__));
-require_once __DIR__.'/../app/Services/NivoAttention.php';
+require_once __DIR__.'/../app/Services/NivoMedia.php';
 require_once __DIR__.'/../app/Services/OmniIdentity.php';
 
 header("Content-Security-Policy: frame-ancestors 'self'");
@@ -92,7 +92,7 @@ function jsonOut(bool $ok,string $message,array $data=[]): never {
     $action=(string)($_POST['action']??'');
     $auditData=$action==='message_send'?array_intersect_key($data,['message_id'=>true]):$data;
     $auditMessage=$action==='message_send'?($ok?'Envío registrado.':'El envío requiere revisión.'):$message;
-    if($ok)zynkoNotifyAdministrativeAction($action,$auditMessage,$auditData);
+    if($ok&&$action!=='inbox_media_ai')zynkoNotifyAdministrativeAction($action,$auditMessage,$auditData);
     if($action==='integration_connection_change'){
       $operation=(string)($_POST['operation']??'');
       $allowed=['catalog','save','test','enable','disable','revoke','delete'];
@@ -1441,7 +1441,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
    $result=zynkoDepartmentAction($pdo,$tid,(int)$_SESSION['user']['id'],(string)($_SESSION['user']['role']??''),$action,$_POST);
    jsonOut(true,$result['message'],$result);
   }
-  $moduleActions=['users'=>['user_create','user_update','user_avatar','user_reset_password','user_sessions_list','user_revoke_sessions','user_session_revoke'],'settings'=>['settings_save','env_save','env_full_save','websocket_restart','websocket_control','service_monitor_save','service_monitor_run'],'chatbot'=>['attention_policy','bot_save','nivo_rule_add','nivo_rule_update','nivo_rule_delete','nivo_solution_add','nivo_module_add','knowledge_approve','knowledge_learning_approve','knowledge_learning_answer','knowledge_learning_reject','knowledge_file_add','nivo_suggest','knowledge_delete','knowledge_add','knowledge_site_add','knowledge_site_update','knowledge_site_sync','knowledge_site_delete'],'email'=>['email_test','email_sender_routes_save','email_activate','email_delete'],'integrations'=>['api_key_create','api_key_policy_save','api_key_rotate','api_key_revoke','integration_save'],'automations'=>['automation_flow_save','automation_flow_status','automation_flow_delete','social_rule_save','social_rule_status','social_rule_delete','campaign_save','campaign_prepare','campaign_dispatch','campaign_delete','ai_call_profile_save','ai_call_profile_status','ai_call_profile_delete']];foreach($moduleActions as $module=>$actions){if(in_array($action,$actions,true))zynkoPlanRequireModule($planCtx,$module);}
+  $moduleActions=['users'=>['user_create','user_update','user_avatar','user_reset_password','user_sessions_list','user_revoke_sessions','user_session_revoke'],'settings'=>['settings_save','env_save','env_full_save','websocket_restart','websocket_control','service_monitor_save','service_monitor_run'],'chatbot'=>['media_policy','attention_policy','bot_save','nivo_rule_add','nivo_rule_update','nivo_rule_delete','nivo_solution_add','nivo_module_add','knowledge_approve','knowledge_learning_approve','knowledge_learning_answer','knowledge_learning_reject','knowledge_file_add','nivo_suggest','knowledge_delete','knowledge_add','knowledge_site_add','knowledge_site_update','knowledge_site_sync','knowledge_site_delete'],'email'=>['email_test','email_sender_routes_save','email_activate','email_delete'],'integrations'=>['api_key_create','api_key_policy_save','api_key_rotate','api_key_revoke','integration_save'],'automations'=>['automation_flow_save','automation_flow_status','automation_flow_delete','social_rule_save','social_rule_status','social_rule_delete','campaign_save','campaign_prepare','campaign_dispatch','campaign_delete','ai_call_profile_save','ai_call_profile_status','ai_call_profile_delete']];foreach($moduleActions as $module=>$actions){if(in_array($action,$actions,true))zynkoPlanRequireModule($planCtx,$module);}
   if (in_array($action,$moduleActions['chatbot'],true) && $action !== 'nivo_suggest'
       && (!in_array($_SESSION['user']['role']??'',['owner','admin'],true) || zynkoIsImpersonating())) {
       http_response_code(403);jsonOut(false,'No autorizado.');
@@ -1449,7 +1449,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
   $operationalActions=[
    'channels'=>['channel_save','channel_validate','channel_qr_start','channel_templates_list','channel_template_create','channel_template_update','channel_template_delete','channel_qr_pair','channel_qr_unlink','channel_x_start','channel_metrics','channel_cloud_register','channel_disconnect'],
    'webchat'=>['webchat_widget_save','webchat_installation_add','webchat_installation_update','webchat_installation_toggle','webchat_installation_delete'],
-   'inbox'=>['attention_hold','identity_refresh','conversation_create','conversation_assign','conversation_auto_assign','conversation_bulk_action','conversation_mark_state','conversation_note_add','conversation_secure_delete','conversation_snapshot','message_send','inbox_message_retry','inbox_message_info','inbox_message_star','inbox_approved_templates','inbox_forward_targets','contact_update','contact_categories_save','contact_categories_list','category_add','followup_save','quick_reply_save','quick_reply_delete'],
+   'inbox'=>['inbox_media_ai','attention_hold','identity_refresh','conversation_create','conversation_assign','conversation_auto_assign','conversation_bulk_action','conversation_mark_state','conversation_note_add','conversation_secure_delete','conversation_snapshot','message_send','inbox_message_retry','inbox_message_info','inbox_message_star','inbox_approved_templates','inbox_forward_targets','contact_update','contact_categories_save','contact_categories_list','category_add','followup_save','quick_reply_save','quick_reply_delete'],
   ];foreach($operationalActions as $module=>$actions){if(in_array($action,$actions,true))zynkoPlanRequireModule($planCtx,$module);}
   if (($action === 'settings_save' || in_array($action,$moduleActions['automations'],true)
       || in_array($action,$operationalActions['webchat'],true))
@@ -1693,11 +1693,16 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
   if($action==='theme_preference'){$theme=(string)($_POST['theme']??'system');if(!in_array($theme,['system','light','dark'],true))$theme='system';$pdo->prepare("INSERT INTO user_preferences(user_id,theme) VALUES(?,?) ON DUPLICATE KEY UPDATE theme=VALUES(theme)")->execute([(int)$_SESSION['user']['id'],$theme]);jsonOut(true,'Tema guardado.',['theme'=>$theme]);}
   if($action==='ui_preference'){
     $key=trim((string)($_POST['key']??''));$value=(string)($_POST['value']??'');
-    $allowed=['sidebar.hidden','sidebar.collapsed','directory.users','directory.companies','directory.billing','inbox.enter'];
+    assertAuthCsrf();
+    $allowed=['sidebar.hidden','sidebar.collapsed','directory.users','directory.companies','directory.billing','inbox.enter','inbox.alerts'];
     if(!in_array($key,$allowed,true))throw new RuntimeException('Preferencia de interfaz no permitida.');
-    if(mb_strlen($value)>40||($key==='inbox.enter'&&!in_array($value,['send','newline'],true)))throw new RuntimeException('Valor de preferencia inválido.');
-    $uid=(int)$_SESSION['user']['id'];$q=$pdo->prepare('SELECT ui_preferences_json FROM user_preferences WHERE user_id=?');$q->execute([$uid]);$prefs=json_decode((string)($q->fetchColumn()?:''),true);if(!is_array($prefs))$prefs=[];$prefs[$key]=$value;
-    $json=json_encode($prefs,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);$pdo->prepare('INSERT INTO user_preferences(user_id,ui_preferences_json) VALUES(?,?) ON DUPLICATE KEY UPDATE ui_preferences_json=VALUES(ui_preferences_json)')->execute([$uid,$json]);
+    if(mb_strlen($value)>40||($key==='inbox.enter'&&!in_array($value,['send','newline'],true))
+        ||($key==='inbox.alerts'&&(!preg_match('/^[01]{5}:(?:100|[1-9]?[0-9])$/D',$value)||zynkoIsImpersonating())))
+        throw new RuntimeException('Valor de preferencia inválido.');
+    $uid=(int)$_SESSION['user']['id'];
+    $pdo->prepare("INSERT INTO user_preferences(user_id,ui_preferences_json) VALUES(?,JSON_OBJECT(?,?))
+        ON DUPLICATE KEY UPDATE ui_preferences_json=JSON_MERGE_PATCH(COALESCE(ui_preferences_json,JSON_OBJECT()),JSON_OBJECT(?,?))")
+        ->execute([$uid,$key,$value,$key,$value]);
     jsonOut(true,'Preferencia guardada.',['key'=>$key,'value'=>$value]);
   }
   if($action==='channel_catalog_save'){if(!isPlatformOwner())throw new RuntimeException('Solo el administrador principal puede administrar el catálogo de canales.');$code=preg_replace('/[^a-z0-9_-]/','',strtolower($_POST['code']??''));if($code==='')throw new RuntimeException('Canal inválido.');$visible=isset($_POST['visible'])?1:0;$linkable=isset($_POST['linkable'])?1:0;$q=$pdo->prepare('SELECT connector_ready FROM channel_connector_catalog WHERE code=?');$q->execute([$code]);$ready=$q->fetchColumn();if($ready===false)throw new RuntimeException('El canal no existe en el catálogo.');if($linkable && (int)$ready!==1)throw new RuntimeException('No puedes habilitar la vinculación hasta que el conector real de este canal esté implementado.');$pdo->prepare('UPDATE channel_connector_catalog SET visible=?,linkable=? WHERE code=?')->execute([$visible,$linkable,$code]);jsonOut(true,'Disponibilidad del canal actualizada.');}
@@ -2181,6 +2186,23 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    $iid=(int)($_POST['installation_id']??0);$q=$pdo->prepare('SELECT * FROM webchat_installations WHERE id=? AND tenant_id=?');$q->execute([$iid,$tid]);$row=$q->fetch();if(!$row)throw new RuntimeException('Instalación no encontrada.');if($isOfficialWebchatInstallation($row,$tid))throw new RuntimeException('El sitio principal de ZYNKO es una instalación automática y no puede eliminarse.');
    $pdo->prepare('DELETE FROM webchat_installations WHERE id=? AND tenant_id=?')->execute([$iid,$tid]);jsonOut(true,'Sitio desautorizado. El widget dejará de funcionar allí.');
   }
+  if(in_array($action,['media_policy','inbox_media_ai'],true)){
+   assertAuthCsrf();
+   zynkoPlanRequireModule($planCtx,'chatbot');
+   if(zynkoIsImpersonating()){http_response_code(403);jsonOut(false,'No autorizado.');}
+   $mediaService=new NivoMedia($pdo,dirname(__DIR__));
+   $en=zynkoUiText('Cerrar')==='Close';
+   if($action==='media_policy'){
+    if(!in_array($_SESSION['user']['role']??'',['owner','admin'],true)){http_response_code(403);jsonOut(false,'No autorizado.');}
+    try{$mediaService->save($tid,$_POST);}catch(DomainException){jsonOut(false,$en?'Check the mode and enable context for smart processing.':'Revise el modo y habilite el contexto para el procesamiento inteligente.');}
+    jsonOut(true,$en?'Media settings saved.':'Configuración multimedia guardada.');
+   }
+   header('Cache-Control: private, no-store');
+   try{
+    $data=$mediaService->access($tid,(int)($_POST['message_id']??0),(int)($_POST['index']??-1),(int)$_SESSION['user']['id'],($_POST['operation']??'')==='start');
+   }catch(DomainException $err){$data=['state'=>$err->getMessage()];}
+   jsonOut(true,'',$data);
+  }
   if($action==='attention_policy'){
    assertAuthCsrf();
    zynkoPlanRequireModule($planCtx,'chatbot');
@@ -2235,7 +2257,7 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
     'avoid_repeat_intro'=>isset($_POST['avoid_repeat_intro']),
     'strict_source_relevance'=>isset($_POST['strict_source_relevance'])
    ];
-   $pdo->prepare("INSERT INTO bot_profiles(tenant_id,name,enabled,mode,provider,system_prompt,fallback_message,handoff_rules_json,business_hours_json,channel_policy_json,knowledge_enabled) VALUES(?,?,?,?,?,?,?,?,?,?,1) ON DUPLICATE KEY UPDATE name=VALUES(name),enabled=VALUES(enabled),mode=VALUES(mode),provider=VALUES(provider),system_prompt=VALUES(system_prompt),fallback_message=VALUES(fallback_message),handoff_rules_json=VALUES(handoff_rules_json),business_hours_json=VALUES(business_hours_json),channel_policy_json=JSON_MERGE_PATCH(VALUES(channel_policy_json),JSON_OBJECT('attention',JSON_EXTRACT(channel_policy_json,'$.attention'))),knowledge_enabled=1")->execute([$tid,trim($_POST['name']??'NIVO'),$enabled,$mode,'local',trim($_POST['system_prompt']??''),trim($_POST['fallback_message']??''),$handoff,$hours,json_encode($policy,JSON_UNESCAPED_UNICODE)]);
+   $pdo->prepare("INSERT INTO bot_profiles(tenant_id,name,enabled,mode,provider,system_prompt,fallback_message,handoff_rules_json,business_hours_json,channel_policy_json,knowledge_enabled) VALUES(?,?,?,?,?,?,?,?,?,?,1) ON DUPLICATE KEY UPDATE name=VALUES(name),enabled=VALUES(enabled),mode=VALUES(mode),provider=VALUES(provider),system_prompt=VALUES(system_prompt),fallback_message=VALUES(fallback_message),handoff_rules_json=VALUES(handoff_rules_json),business_hours_json=VALUES(business_hours_json),channel_policy_json=JSON_MERGE_PATCH(VALUES(channel_policy_json),JSON_OBJECT('attention',JSON_EXTRACT(channel_policy_json,'$.attention'),'media',JSON_EXTRACT(channel_policy_json,'$.media'))),knowledge_enabled=1")->execute([$tid,trim($_POST['name']??'NIVO'),$enabled,$mode,'local',trim($_POST['system_prompt']??''),trim($_POST['fallback_message']??''),$handoff,$hours,json_encode($policy,JSON_UNESCAPED_UNICODE)]);
    jsonOut(true,'Configuración de NIVO guardada.');
   }
   if($action==='nivo_rule_add'){$pdo->exec("CREATE TABLE IF NOT EXISTS nivo_rules (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,name VARCHAR(160) NOT NULL,keywords VARCHAR(500) NOT NULL,response TEXT NOT NULL,priority INT NOT NULL DEFAULT 100,active TINYINT(1) NOT NULL DEFAULT 1,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX idx_nivo_rules_tenant(tenant_id,active,priority)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");$name=trim($_POST['name']??'');$keywords=trim($_POST['keywords']??'');$response=trim($_POST['response']??'');$priority=max(1,min(999,(int)($_POST['priority']??100)));if($name===''||$keywords===''||$response==='')throw new RuntimeException('Completa nombre, palabras clave y respuesta.');$pdo->prepare('INSERT INTO nivo_rules(tenant_id,name,keywords,response,priority,active) VALUES(?,?,?,?,?,?)')->execute([$tid,$name,$keywords,$response,$priority,isset($_POST['active'])?1:0]);jsonOut(true,'Regla de NIVO creada.');}

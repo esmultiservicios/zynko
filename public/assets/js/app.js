@@ -148,7 +148,7 @@ const zynkoUiPrefs=(()=>{
     'directory.companies':'zynko.directory.view.companies',
     'directory.billing':'zynko.directory.view.billing'
   };
-  const saveRemote=(key,value)=>{try{const fd=new FormData();fd.append('action','ui_preference');fd.append('key',key);fd.append('value',String(value));zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd}).catch(()=>{});}catch(_){}};
+  const saveRemote=(key,value)=>{try{const fd=new FormData();fd.append('action','ui_preference');fd.append('csrf',document.querySelector('meta[name=zynko-identity-csrf]')?.content||'');fd.append('key',key);fd.append('value',String(value));zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd}).catch(()=>{});}catch(_){}};
   const get=(key,fallback='')=>{
     if(Object.prototype.hasOwnProperty.call(server,key)){const v=String(server[key]);try{if(legacy[key])localStorage.setItem(legacy[key],v)}catch(_){}return v;}
     try{const lk=legacy[key];const cached=lk?localStorage.getItem(lk):null;if(cached!==null){server[key]=cached;setTimeout(()=>saveRemote(key,cached),0);return cached;}}catch(_){}
@@ -237,133 +237,6 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
   window.addEventListener('pagehide',()=>{stopped=true;clearTimeout(timer);timer=0;ws?.close();});
   window.addEventListener('pageshow',()=>{stopped=false;connect();});
   connect();
-})();
-
-// Desktop alerts use live events and a bounded HTTP catch-up while ZYNKO is open.
-// Works while a ZYNKO tab is open. It does not claim background Web Push support.
-(()=>{
- if(!('Notification' in window)||!window.isSecureContext)return;
- const key='zynko.inbox.desktopNotifications';
- const soundKey='zynko.inbox.notificationSound';
- const en=document.documentElement.lang==='en';
- const tr=(es,english)=>en?english:es;
- const preference=()=>{try{return localStorage.getItem(key)==='1'&&Notification.permission==='granted';}catch(_){return false;}};
- let enabled=preference(),cursor=null,pollTimer=null,fetching=false;
- const poll=async()=>{
-   if(window.ZynkoSession?.ended||!enabled||fetching||Notification.permission!=='granted')return;
-   if(zynkoRetryDelay()){pollTimer=setTimeout(poll,zynkoRetryDelay());return;}
-   fetching=true;
-   let nextDelay=6500;
-   try{
-     const url=new URL('?page=inbox&browser_notifications=1',location.href);
-     if(cursor!==null)url.searchParams.set('after',cursor);
-     const response=await fetch(url,{cache:'no-store',credentials:'same-origin',headers:{'X-ZYNKO-AJAX':'1'}});
-     zynkoObserveRetry(response);
-     if(response.status===401||response.status===403){enabled=false;syncButton();return;}
-     if(!response.ok)throw new Error();
-     const data=await response.json();
-     cursor=data.cursor;
-     for(const event of data.events??[])notify(event);
-     if(data.more)nextDelay=250;
-   }catch(_){nextDelay=12000;}
-   finally{fetching=false;if(enabled)pollTimer=setTimeout(poll,Math.max(nextDelay,zynkoRetryDelay()));}
- };
- document.addEventListener('zynko:session-ended',()=>{enabled=false;clearTimeout(pollTimer);});
- const syncPoll=()=>{clearTimeout(pollTimer);pollTimer=null;if(enabled)poll();else cursor=null;};
- window.addEventListener('storage',event=>{
-   if(event.key===soundKey){syncButton();return;}
-   if(event.key!==key)return;
-   enabled=preference();syncButton();syncPoll();
- });
- document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncPoll();});
- const viewed=new Set();
- let channel=null;
- try{channel=new BroadcastChannel('zynko.inbox.desktop-notifications');channel.onmessage=e=>{if(e.data?.id)viewed.add(String(e.data.id));};}catch(_){}
- const permissionButton=document.createElement('button');
- permissionButton.type='button';
- permissionButton.className='soft inbox-browser-notification-toggle';
- const soundButton=document.createElement('button');
- soundButton.type='button';
- soundButton.className='soft inbox-browser-notification-sound';
- const soundEnabled=()=>{try{return localStorage.getItem(soundKey)!=='0';}catch(_){return true;}};
- const syncButton=()=>{
-   permissionButton.setAttribute('aria-pressed',String(enabled));
-   permissionButton.title=enabled?tr('Desactivar avisos de mensajes en esta PC','Disable message alerts on this PC'):tr('Activar avisos de mensajes en esta PC','Enable message alerts on this PC');
-   const audible=soundEnabled();
-   soundButton.hidden=!enabled;
-   soundButton.style.display=enabled?'':'none';
-   soundButton.setAttribute('aria-pressed',String(audible));
-   soundButton.setAttribute('aria-label',audible?tr('Silenciar avisos','Mute alerts'):tr('Activar sonido de avisos','Enable alert sounds'));
-   soundButton.title=soundButton.getAttribute('aria-label');
-   soundButton.innerHTML='<i class="fa-solid '+(audible?'fa-volume-high':'fa-volume-xmark')+'" aria-hidden="true"></i>';
-   permissionButton.innerHTML='<i class="fa-solid '+(enabled?'fa-bell':'fa-bell-slash')+'" aria-hidden="true"></i> <span>'+tr('Avisos','Alerts')+'</span>';
- };
- soundButton.addEventListener('click',()=>{
-   try{localStorage.setItem(soundKey,soundEnabled()?'0':'1');}catch(_){}
-   syncButton();
- });
- permissionButton.addEventListener('click',async()=>{
-   if(enabled){enabled=false;try{localStorage.setItem(key,'0');}catch(_){}syncButton();syncPoll();return;}
-   let permission=Notification.permission;
-   if(permission==='default')permission=await Notification.requestPermission();
-   if(permission!=='granted'){
-     showNotify?.('warning',tr('Notificaciones','Notifications'),tr('El navegador no concedió permiso. Puedes habilitarlo desde los permisos del sitio.','Browser permission is not granted. Enable it in the site settings.'));
-     return;
-   }
- enabled=true;try{localStorage.setItem(key,'1');}catch(_){}window.ZynkoInboxNotices?.prepare();syncButton();syncPoll();
-   showNotify?.('success',tr('Avisos activados','Alerts enabled'),tr('Se mostrarán avisos de mensajes nuevos mientras ZYNKO esté abierto.','New message notifications will appear while ZYNKO is open.'));
- });
- syncButton();
- const attach=()=>{
-   const actions=document.querySelector('body.page-inbox .inbox-view-title .inbox-view-actions');
-   if(actions&&!actions.contains(permissionButton))actions.prepend(permissionButton,soundButton);
- };
- attach();
- const seenKey='zynko.inbox.browserMessage.';
- const notify=event=>{
-   if(!enabled||Notification.permission!=='granted'||event?.event!=='message.created')return;
-   const message=event?.data?.message;
-   if(!message||String(message.direction||'').toLowerCase()!=='in')return;
-   const mid=String(message.id||event.data?.message_id||'');
-   const cid=String(message.conversation_id||event.data?.conversation_id||'');
-   if(!mid||!cid)return;
-   const alerts=window.ZynkoInboxNotices;
-   if(!alerts)return;
-   const id=alerts.scope+':'+cid+':'+mid;
-   // Device alerts omit API-only conversations and use one claim per message across browser tabs.
-   if(event.data.inbox_visible===false||event.data.historical)return;
-   const present=async()=>{
-   if(viewed.has(id))return;
-   viewed.add(id);
-   if(viewed.size>512)viewed.delete(viewed.values().next().value);
-   try{
-     const last=Number(localStorage.getItem(seenKey+id)||0);
-     if(last&&Date.now()-last<86400000)return;
-     localStorage.setItem(seenKey+id,String(Date.now()));
-   }catch(_){}
-   try{channel?.postMessage({id});}catch(_){}
-   const chat=document.querySelector('.chat[data-current-conversation]');
-   const messages=chat?.querySelector('#messages');
-   if(!document.hidden&&document.hasFocus()&&chat?.dataset.currentConversation===cid&&messages?.clientHeight&&
-      messages.scrollHeight-messages.clientHeight-messages.scrollTop<64)return;
-   const conversation=[...document.querySelectorAll('.conversation[data-conversation-id]')]
-     .find(node=>node.dataset.conversationId===cid);
-   const channelType=String(conversation?.dataset.channelType||event.data?.channel_type||message.channel_type||'').toLowerCase();
-   const channelLabels={whatsapp:'WhatsApp',messenger:'Messenger',instagram:'Instagram',webchat:'NIVO Web Chat',threads:'Threads',thread:'Threads',telegram:'Telegram',x:'X / Twitter',twitter:'X / Twitter',email:tr('Correo','Email')};
-   const channelName=channelLabels[channelType]||'';
-   const contact=String(event.data?.contact_name||event.data?.conversation_name||conversation?.dataset.contactName||tr('Nuevo mensaje','New message')).slice(0,90);
-   const attachment=zynkoInboxDocument(message);
-   const body=attachment?(attachment.pdf?tr('📎 Recibiste un PDF','📎 You received a PDF'):tr('📎 Recibiste un documento','📎 You received a document')):String(message.body||tr('Tienes un mensaje nuevo en ZYNKO.','You have a new message in ZYNKO.')).replace(/\s+/g,' ').slice(0,140);
-   try{
-     const title=(channelName?'ZYNKO · '+channelName:'ZYNKO')+' · '+contact;
-     await alerts.show(title,{body,icon:new URL('assets/img/favicon.svg',location.href).href,tag:'zynko-msg-'+id,silent:!soundEnabled()},{scope:alerts.scope,conversation:cid,message:mid});
-   }catch(_){}
-   };
-   if(navigator.locks)navigator.locks.request('zynko-inbox-alert-'+id,{ifAvailable:true},lock=>{if(lock)present();}).catch(()=>{});
-   else present();
- };
- document.addEventListener('zynko:realtime',event=>notify(event.detail));
- syncPoll();
 })();
 
 // ZYNKO premium shell + functional controls
@@ -925,7 +798,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  });
  $$('.channel-pair').forEach(b=>b.addEventListener('click',async()=>{try{const a=await Swal.fire({title:zynkoUiLang("Vincular WhatsApp por número","Link WhatsApp by phone number"),text:zynkoUiLang("Introduzca el número internacional completo, incluyendo código de país.","Enter the full international number, including the country code."),input:'tel',showCancelButton:true,inputValidator:v=>/^\+?[1-9][0-9]{6,14}$/.test((v||'').replace(/[\s-]/g,''))?undefined:'Número internacional inválido'});if(!a.isConfirmed)return;const j=await channelAction('channel_qr_pair',b.dataset.id,{phone:a.value});if(!j.ok||!j.data?.code)throw new Error(j.message||'Sin código del proveedor.');await Swal.fire({title:j.data.code,text:zynkoUiLang("En su teléfono: WhatsApp → Dispositivos vinculados → Vincular dispositivo → Vincular con número de teléfono. Introduzca este código. Luego valide el canal en ZYNKO.","On your phone, open WhatsApp → Linked devices → Link a device → Link with phone number. Enter this code, then verify the channel in ZYNKO."),icon:'info'});}catch(e){showNotify('error','WhatsApp',e.message);}}));
  $$('.channel-unlink').forEach(b=>b.addEventListener('click',async()=>{const a=await Swal.fire({title:zynkoUiLang("Desvincular dispositivo","Unlink device"),text:zynkoUiLang("Se cerrará la sesión de este canal QR. El historial de ZYNKO se conserva.","This QR channel will be signed out. ZYNKO will keep its history."),icon:'warning',showCancelButton:true});if(!a.isConfirmed)return;try{const j=await channelAction('channel_qr_unlink',b.dataset.id,{confirm:'1'});if(!j.ok)throw new Error(j.message);showNotify('success','WhatsApp',j.message);setTimeout(()=>location.reload(),650);}catch(e){showNotify('error','WhatsApp',e.message);}}));
- const editChannelTemplate=async(id,t=null)=>{const parts=Object.fromEntries((t?.components||[]).map(c=>[c.type,c]));if(t&&(!['UTILITY','MARKETING'].includes(t.category)||(parts.HEADER&&(parts.HEADER.format!=='TEXT'||/\{\{/.test(parts.HEADER.text||'')))||Object.keys(parts).some(k=>!['HEADER','BODY','FOOTER','BUTTONS'].includes(k))||(parts.BUTTONS?.buttons||[]).some(x=>!['URL','PHONE_NUMBER','QUICK_REPLY'].includes(x.type)||/\{\{/.test(x.url||'')) ))throw new Error('Esta plantilla usa componentes que deben editarse en Meta Business Manager.');const a=await Swal.fire({stack:true,title:t?'Editar plantilla':'Nueva plantilla',workspace:{icon:'fa-brands fa-whatsapp',subtitle:zynkoUiLang("Configure el contenido y envíelo a revisión de Meta.","Set up the content and send it to Meta for review.")},width:'min(760px,96vw)',customClass:{popup:'zynko-insight-modal template-editor-modal'},html:'<p class="insight-caption">Paso 3 · Complete los datos de la plantilla. Meta revisará el contenido antes de aprobar su uso.</p><label class="field">Nombre interno (minúsculas y guiones bajos)<input id="ztName" class="swal2-input"></label><label class="field">Idioma<input id="ztLang" class="swal2-input"></label><label class="field">Categoría<select id="ztCategory" class="swal2-select"><option>UTILITY</option><option>MARKETING</option></select></label><label class="field">Encabezado fijo<input id="ztHead" class="swal2-input" maxlength="60"></label><label class="field">Mensaje<textarea id="ztBody" class="swal2-textarea" maxlength="1024"></textarea></label><label class="field">Ejemplos de variables (uno por línea)<textarea id="ztExamples" class="swal2-textarea"></textarea></label><label class="field">Pie<input id="ztFoot" class="swal2-input" maxlength="60"></label><label class="field">Botones (JSON, hasta tres)<textarea id="ztButtons" class="swal2-textarea" placeholder="Ejemplo: QUICK_REPLY"></textarea></label>',showCancelButton:true,confirmButtonText:zynkoUiLang("Enviar a Meta","Send to Meta"),didOpen:()=>{const put=(k,v)=>{document.getElementById(k).value=v;};put('ztName',t?.name||'');put('ztLang',t?.language||'es');put('ztCategory',t?.category||'UTILITY');put('ztHead',parts.HEADER?.text||'');put('ztBody',parts.BODY?.text||'');put('ztExamples',(parts.BODY?.example?.body_text?.[0]||[]).join('\n'));put('ztFoot',parts.FOOTER?.text||'');put('ztButtons',JSON.stringify(parts.BUTTONS?.buttons||[],null,2));if(t){document.getElementById('ztName').disabled=true;document.getElementById('ztLang').disabled=true;}},preConfirm:()=>{const v=k=>document.getElementById(k).value;try{if(!/^[a-z0-9_]+$/.test(v('ztName'))||!v('ztBody').trim())throw new Error('Nombre o mensaje inválido.');const buttons=JSON.parse(v('ztButtons')||'[]');if(!Array.isArray(buttons))throw new Error('Botones inválidos.');return {template_id:t?.id||'',template_name:v('ztName'),language:v('ztLang'),category:v('ztCategory'),header:v('ztHead'),body:v('ztBody'),examples:v('ztExamples'),footer:v('ztFoot'),buttons_json:JSON.stringify(buttons)};}catch(e){Swal.showValidationMessage(e.message);return false;}}});if(!a.isConfirmed)return;const j=await channelAction(t?'channel_template_update':'channel_template_create',id,a.value);if(!j.ok)throw new Error(j.message);showNotify('success','Plantillas',j.message);};
+ const editChannelTemplate=async(id,t=null)=>{const parts=Object.fromEntries((t?.components||[]).map(c=>[c.type,c]));if(t&&(!['UTILITY','MARKETING'].includes(t.category)||(parts.HEADER&&(parts.HEADER.format!=='TEXT'||/\{\{/.test(parts.HEADER.text||'')))||Object.keys(parts).some(k=>!['HEADER','BODY','FOOTER','BUTTONS'].includes(k))||(parts.BUTTONS?.buttons||[]).some(x=>!['URL','PHONE_NUMBER','QUICK_REPLY'].includes(x.type)||/\{\{/.test(x.url||'')) ))throw new Error('Esta plantilla usa componentes que deben editarse en Meta Business Manager.');const a=await Swal.fire({stack:true,title:t?'Editar plantilla':'Nueva plantilla',workspace:{icon:'fa-brands fa-whatsapp',subtitle:zynkoUiLang("Configure el contenido y envíelo a revisión de Meta.","Set up the content and send it to Meta for review.")},width:'min(760px,96vw)',customClass:{popup:'zynko-insight-modal template-editor-modal'},html:'<p class="insight-caption">Paso 3 · Complete los datos de la plantilla. Meta revisará el contenido antes de aprobar su uso.</p><label class="field">Nombre interno (minúsculas y guiones bajos)<input id="ztName" class="swal2-input"></label><label class="field">Idioma<input id="ztLang" class="swal2-input"></label><label class="field">Categoría<select id="ztCategory" class="swal2-select"><option>UTILITY</option><option>MARKETING</option></select></label><label class="field">Encabezado fijo<input id="ztHead" class="swal2-input" maxlength="60"></label><label class="field">Mensaje<textarea id="ztBody" data-message-format class="swal2-textarea" maxlength="1024"></textarea></label><label class="field">Ejemplos de variables (uno por línea)<textarea id="ztExamples" class="swal2-textarea"></textarea></label><label class="field">Pie<input id="ztFoot" class="swal2-input" maxlength="60"></label><label class="field">Botones (JSON, hasta tres)<textarea id="ztButtons" class="swal2-textarea" placeholder="Ejemplo: QUICK_REPLY"></textarea></label>',showCancelButton:true,confirmButtonText:zynkoUiLang("Enviar a Meta","Send to Meta"),didOpen:()=>{const put=(k,v)=>{document.getElementById(k).value=v;};put('ztName',t?.name||'');put('ztLang',t?.language||'es');put('ztCategory',t?.category||'UTILITY');put('ztHead',parts.HEADER?.text||'');put('ztBody',parts.BODY?.text||'');document.getElementById('ztBody').zynkoRender?.();put('ztExamples',(parts.BODY?.example?.body_text?.[0]||[]).join('\n'));put('ztFoot',parts.FOOTER?.text||'');put('ztButtons',JSON.stringify(parts.BUTTONS?.buttons||[],null,2));if(t){document.getElementById('ztName').disabled=true;document.getElementById('ztLang').disabled=true;}},preConfirm:()=>{const v=k=>document.getElementById(k).value;try{if(!/^[a-z0-9_]+$/.test(v('ztName'))||!v('ztBody').trim())throw new Error('Nombre o mensaje inválido.');const buttons=JSON.parse(v('ztButtons')||'[]');if(!Array.isArray(buttons))throw new Error('Botones inválidos.');return {template_id:t?.id||'',template_name:v('ztName'),language:v('ztLang'),category:v('ztCategory'),header:v('ztHead'),body:v('ztBody'),examples:v('ztExamples'),footer:v('ztFoot'),buttons_json:JSON.stringify(buttons)};}catch(e){Swal.showValidationMessage(e.message);return false;}}});if(!a.isConfirmed)return;const j=await channelAction(t?'channel_template_update':'channel_template_create',id,a.value);if(!j.ok)throw new Error(j.message);showNotify('success','Plantillas',j.message);};
  $$('.channel-templates').forEach(b=>b.addEventListener('click',async()=>{try{let cursor='',stack=[];for(let page=0;page<200;page++){const j=await channelAction('channel_templates_list',b.dataset.id,{after:cursor});if(!j.ok)throw new Error(j.message);const rows=j.data?.templates||[];const openDetail=async(t)=>{const action=await Swal.fire({stack:true,title:t.name,workspace:{icon:'fa-brands fa-whatsapp',subtitle:zynkoUiLang("Vista previa y administración de plantilla","Preview and manage template")},width:'min(660px,96vw)',customClass:{popup:'zynko-insight-modal'},html:`<div class="zynko-insight"><p class="insight-caption">Paso 2 · ${channelEscape(t.language)} · ${channelEscape(t.status)} · ${channelEscape(t.category)}</p><div class="template-message-preview">${(t.components||[]).map(c=>`<div><small>${channelEscape(c.type)}</small><p>${channelEscape(c.text||(c.buttons||[]).map(x=>x.text).join(' · ')||c.format||'Componente especial')}</p></div>`).join('')}</div></div>`,showCancelButton:true,showDenyButton:true,confirmButtonText:zynkoUiLang("Editar","Edit"),denyButtonText:zynkoUiLang("Eliminar","Delete"),cancelButtonText:zynkoUiLang("Volver","Back")});if(action.isConfirmed){await editChannelTemplate(b.dataset.id,t);}else if(action.isDenied){const c=await Swal.fire({stack:true,title:zynkoUiLang("Eliminar plantilla","Delete template"),text:zynkoUiLang("Esta acción se enviará a Meta. Confirme la eliminación.","Confirm that you want to send the deletion request to Meta."),showCancelButton:true,icon:'warning'});if(c.isConfirmed){const r=await channelAction('channel_template_delete',b.dataset.id,{template_id:t.id,confirm:'1'});if(!r.ok)throw new Error(r.message);showNotify('success','Plantillas',r.message);}}};const a=await Swal.fire({title:zynkoUiLang('Centro de plantillas de WhatsApp','WhatsApp template center'),workspace:{icon:'fa-brands fa-whatsapp',subtitle:zynkoUiLang('Busque, cree y administre las plantillas registradas en Meta.','Find, create, and manage templates registered with Meta.')},width:'min(1100px,96vw)',customClass:{popup:'zynko-paged-workspace'},html:`<div class="zynko-insight zynko-paged-body"><p class="insight-caption">${zynkoUiLang('Paso 1 · Elija una plantilla registrada en Meta o cree una nueva. Solo las aprobadas pueden enviarse.','Choose a template registered with Meta or create a new one. You can send approved templates.')}</p><div class="insight-filters"><label>${zynkoUiLang('Buscar','Search')}<input id="templateSearch" placeholder="${zynkoUiLang('Nombre, idioma o categoría','Name, language, or category')}"></label><label>${zynkoUiLang('Estado','Status')}<select id="templateStatus"><option value="">${zynkoUiLang('Todos','All')}</option>${[...new Set(rows.map(t=>t.status))].filter(Boolean).map(v=>`<option value="${channelEscape(v)}">${channelEscape(v)}</option>`).join('')}</select></label></div><div id="templateCards" class="template-cards"></div><nav class="zynko-modal-pagination" aria-label="${zynkoUiLang('Paginación de plantillas','Template pagination')}">
           <span>${zynkoUiLang('Página','Page')} ${stack.length+1}</span>
           <div class="zynko-modal-pagination-actions">
@@ -1343,7 +1216,7 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
    const who=`<b class="message-sender ${out&&bot?'sender-nivo':'sender-agent'}"><i class="fa-solid ${esc(out?source.icon||'fa-user':'fa-user')}" aria-hidden="true"></i> ${esc(sender)}</b>`;
    const quote=m.quote&&!m.revoked?`<button type="button" class="inbox-quoted-message" data-quote-jump="${Number(m.quote_id)}"><b>${esc(m.quote.name||zynkoUiLang('Mensaje citado','Quoted message'))}</b><span>${esc(m.quote.revoked?zynkoUiLang('Mensaje eliminado','Message deleted'):m.quote.body||zynkoUiLang('Adjunto','Attachment'))}</span></button>`:'';
    const content=m.revoked?`<p class="inbox-message-muted"><i class="fa-solid fa-ban" aria-hidden="true"></i> ${zynkoUiLang('Este mensaje fue eliminado.','This message was deleted.')}</p>`
-     :body.trim()?`<p class="message-text ${out?'me':'them'}">${channelType==='whatsapp'?m.whatsapp_html||esc(body):esc(body)}</p>`:'';
+     :body.trim()?`<p class="message-text ${out?'me':'them'}">${['whatsapp','webchat'].includes(channelType)?m.whatsapp_html||esc(body):esc(m.plain_body??body)}</p>`:'';
    let media='';if(!m.revoked)try{media=window.ZynkoInboxMedia.html(m)}catch(_){}
    const origin=source.detail?`<small class="inbox-message-source"><i class="fa-solid ${esc(source.icon)}" aria-hidden="true"></i> ${esc(source.detail)}</small>`:'';
    const edited=m.edited_at&&!m.revoked?`<small class="inbox-message-muted">${zynkoUiLang('Editado','Edited')} · ${esc(m.edited_at.slice(11,16))}</small>`:'';
@@ -1937,7 +1810,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
    const draft=drafts.get(String(cid));
    const input=q('#messageInput'),files=q('#chatFile'),quick=q('#quickReplyId');
    if(!draft||!input)return null;
-   input.value=draft.text;
+   input.value=draft.text;input.zynkoRender?.();
    if(quick)quick.value=draft.quick;
    window.ZynkoInboxQuote?.(draft.quote,draft.quoteLabel);
    if(files&&draft.files.length){
@@ -2020,7 +1893,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
    const auto=e.target.closest('#autoAssignBtn');if(auto){(async()=>{const fd=new FormData();fd.append('action','conversation_auto_assign');fd.append('conversation_id',auto.dataset.conversation);const j=await post(fd);showNotify(j.ok?'success':'error',j.ok?'Transferencia':'Error',j.message);if(j.ok)navigate(location.href,false)})();return;}
    const state=e.target.closest('.conversation-state-action');if(state){(async()=>{const action=state.dataset.action,cid=state.dataset.conversation,labels={unread:['Marcar como no leída','La conversación volverá a destacarse en la bandeja.'],resolve:['Finalizar chat','La atención se cerrará, el historial se conservará y Web Chat podrá solicitar una calificación.'],reopen:['Reabrir conversación','La conversación volverá a la vista activa.'],archive:['Archivar conversación','Se ocultará de la vista activa y podrás restaurarla desde Archivadas.'],restore:['Restaurar conversación','Volverá a estar disponible en la bandeja.']},meta=labels[action]||['Actualizar conversación','¿Deseas continuar?'];const ask=await Swal.fire({title:meta[0],text:meta[1],icon:'question',showCancelButton:true,confirmButtonText:zynkoUiLang("Sí, continuar","Yes, continue"),cancelButtonText:zynkoUiLang("Cancelar","Cancel"),allowOutsideClick:false});if(!ask.isConfirmed)return;const fd=new FormData();fd.append('action','conversation_mark_state');fd.append('conversation_id',cid);fd.append('conversation_action',action);const j=await post(fd);showNotify(j.ok?'success':'error',j.ok?'Conversación actualizada':'Error',j.message);if(j.ok)navigate('?page=inbox',true)})();return;}
    const del=e.target.closest('.conversation-delete-action');if(del){(async()=>{const ask=await askDeleteAuthorization();if(!ask.isConfirmed)return;const fd=new FormData();fd.append('action','conversation_secure_delete');fd.append('conversation_id',del.dataset.conversation);fd.append('password',ask.value);const j=await post(fd);showNotify(j.ok?'success':'error',j.ok?'Conversación eliminada':'No se pudo eliminar',j.message);if(j.ok)navigate('?page=inbox',true)})();return;}
-   const nivo=e.target.closest('#nivoAssist');if(nivo){(async()=>{if(nivo.dataset.nivoEnabled!=='1'){showNotify('warning','NIVO IA está inactivo','Actívalo en NIVO · IA y guarda la configuración antes de pedir sugerencias.');return}const input=q('#messageInput');if(!input)return;const last=qa('#messages .message-text.them').pop()?.textContent?.trim()||input.value.trim();if(!last){showNotify('warning','NIVO necesita contexto','Selecciona una conversación con un mensaje del cliente.');return}const oldHtml=nivo.innerHTML;nivo.disabled=true;nivo.classList.add('is-thinking');nivo.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Pensando…';try{const fd=new FormData();fd.append('action','nivo_suggest');fd.append('query',last);const j=await post(fd);if(j.ok){input.value=j.data?.suggestion||'';showNotify('info','Sugerencia de NIVO',(j.data?.source?'Fuente: '+j.data.source+'. ':'')+'Confianza: '+(j.data?.confidence||'n/a')+'. Revisa antes de enviar.');input.focus()}else showNotify('error','NIVO',j.message)}finally{nivo.disabled=false;nivo.classList.remove('is-thinking');nivo.innerHTML=oldHtml}})();return;}
+   const nivo=e.target.closest('#nivoAssist');if(nivo){(async()=>{if(nivo.dataset.nivoEnabled!=='1'){showNotify('warning','NIVO IA está inactivo','Actívalo en NIVO · IA y guarda la configuración antes de pedir sugerencias.');return}const input=q('#messageInput');if(!input)return;const last=qa('#messages .message-text.them').pop()?.textContent?.trim()||input.value.trim();if(!last){showNotify('warning','NIVO necesita contexto','Selecciona una conversación con un mensaje del cliente.');return}const oldHtml=nivo.innerHTML;nivo.disabled=true;nivo.classList.add('is-thinking');nivo.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Pensando…';try{const fd=new FormData();fd.append('action','nivo_suggest');fd.append('query',last);const j=await post(fd);if(j.ok){input.value=j.data?.suggestion||'';input.zynkoRender?.();showNotify('info','Sugerencia de NIVO',(j.data?.source?'Fuente: '+j.data.source+'. ':'')+'Confianza: '+(j.data?.confidence||'n/a')+'. Revisa antes de enviar.');input.focus()}else showNotify('error','NIVO',j.message)}finally{nivo.disabled=false;nivo.classList.remove('is-thinking');nivo.innerHTML=oldHtml}})();return;}
  });
 
 
@@ -2060,6 +1933,8 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
          result.message||zynkoUiLang('Consulta el estado de entrega en la conversación.','Check the delivery status in the conversation.'));
      }
      if(!message)return;
+     if(!result.data?.already_registered&&!['failed','uncertain','partial'].includes(message.status))
+       window.ZynkoInboxNotices?.sent(message.id);
      if(attempts.get(cid)===attempt)attempts.delete(cid);
      const draft=drafts.get(cid);
      if(!form.isConnected&&draft?.text.trim()===body&&draft.quick===(quick?.value||'')&&draft.quote===quote&&
@@ -2198,7 +2073,15 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
   const post=async fd=>{const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd});return r.json();};
   const notify=(type,title,msg)=>window.showNotify?.(type,title,msg);
   const wrapSelection=(textarea,before,after=before)=>{
-    if(!textarea)return;const a=textarea.selectionStart??0,b=textarea.selectionEnd??a,sel=textarea.value.slice(a,b);textarea.setRangeText(before+sel+after,a,b,'select');textarea.selectionStart=a+before.length;textarea.selectionEnd=a+before.length+sel.length;textarea.focus();
+    if(!textarea)return;
+    if(textarea.zynkoRender){
+      const ed=textarea.closest('.zynko-rte-shell').querySelector('.zynko-rte-editor');
+      ed.focus();
+      if(before==='```')document.execCommand('insertText',false,before+getSelection().toString()+after);
+      else document.execCommand({'*':'bold','_':'italic','~':'strikeThrough'}[before]);
+      return;
+    }
+    const a=textarea.selectionStart??0,b=textarea.selectionEnd??a,sel=textarea.value.slice(a,b);textarea.setRangeText(before+sel+after,a,b,'select');textarea.selectionStart=a+before.length;textarea.selectionEnd=a+before.length+sel.length;textarea.focus();
   };
   document.addEventListener('click',e=>{
     const trigger=e.target.closest('#quickReplyBtn');if(trigger){e.preventDefault();open();return;}
@@ -2207,7 +2090,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
     const format=e.target.closest('[data-qr-format]');if(format){const ta=q('#quickReplyBody'),type=format.dataset.qrFormat;if(type==='bold')wrapSelection(ta,'*');if(type==='italic')wrapSelection(ta,'_');if(type==='strike')wrapSelection(ta,'~');if(type==='code')wrapSelection(ta,'```');return;}
     const item=e.target.closest('.quick-reply-item');if(item){
       const input=q('#messageInput'),id=q('#quickReplyId'),preview=q('#attachmentPreview');if(!input)return;
-      input.value=item.dataset.quickReplyBody||'';if(id)id.value=item.dataset.quickReplyId||'';
+      input.value=item.dataset.quickReplyBody||'';input.zynkoRender?.();if(id)id.value=item.dataset.quickReplyId||'';
       let media=[];try{media=JSON.parse(item.dataset.quickReplyMedia||'[]')}catch(_){}
       if(window.ZynkoInboxMedia)window.ZynkoInboxMedia.quickFiles(media);else if(preview)preview.textContent='';
       close();input.focus();notify('info','Respuesta rápida lista','Puedes revisarla o editarla antes de enviarla.');return;
@@ -2562,7 +2445,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const safeRemote=u=>{try{const x=new URL(u);return x.protocol==='https:'&&!x.username&&!x.password?x.href:''}catch(_){return ''}};
  const urlFor=(f,id,k)=>{const u=String(f.url||'');if(f.provider_id||/^uploads\/(chat|quick-replies|quick_replies)\/\d+\/[A-Za-z0-9_./-]+$/.test(u)&&!u.includes('..'))return `channel-media.php?message_id=${Number(id)}&index=${Number(k)}`;return f.remote?safeRemote(u):''};
- const html=m=>{const rows=zynkoInboxAttachments(m);const items=rows.map((f,k)=>{if(!f||typeof f!=='object')return '';const u=urlFor(f,m.id,k);if(!u)return '';const name=esc(f.name||'Adjunto'),attrs=`data-media-preview-url="${esc(u)}" data-media-preview-name="${name}"`;if(['image/jpeg','image/png','image/webp','image/gif'].includes(f.mime))return `<button type="button" class="message-image-preview" ${attrs} data-media-preview-kind="image"><img loading="lazy" referrerpolicy="no-referrer" src="${esc(u)}" alt="${name}"></button>`;if(f.mime==='application/pdf')return `<button type="button" class="soft message-pdf-preview" ${attrs} data-media-preview-kind="pdf"><i class="fa-solid fa-file-pdf"></i><span>${name}</span></button>`;return `<a class="message-file" href="${esc(u)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-paperclip"></i><span>${name}</span></a>`}).join('');return items?`<div class="message-media">${items}</div>`:''};
+ const html=m=>{const rows=zynkoInboxAttachments(m);const items=rows.map((f,k)=>{if(!f||typeof f!=='object')return '';const u=urlFor(f,m.id,k);if(!u)return '';const name=esc(f.name||'Adjunto'),attrs=`data-media-preview-url="${esc(u)}" data-media-preview-name="${name}"`;if(['image/jpeg','image/png','image/webp','image/gif'].includes(f.mime))return `<button type="button" class="message-image-preview" ${attrs} data-media-preview-kind="image"><img loading="lazy" referrerpolicy="no-referrer" src="${esc(u)}" alt="${name}"></button>`;if(f.mime==='application/pdf')return `<button type="button" class="soft message-pdf-preview" ${attrs} data-media-preview-kind="pdf"><i class="fa-solid fa-file-pdf"></i><span>${name}</span></button>`;return `<a class="message-file" data-mime="${esc(f.mime||f.provider_type||'')}" href="${esc(u)}" target="_blank" rel="noopener noreferrer"><i class="fa-solid fa-paperclip"></i><span>${name}</span></a>`}).join('');return items?`<div class="message-media">${items}</div>`:''};
  let previewUrls=[],quickMedia=[];
  const releasePreviews=()=>{previewUrls.forEach(u=>URL.revokeObjectURL(u));previewUrls=[]};
  const fileState=()=>{
@@ -2588,12 +2471,12 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  const form=q('#conversationCreateForm');let recipientRows=[];try{recipientRows=JSON.parse(q('#inboxRecipientData')?.textContent||'[]')}catch(_){}
  const syncNew=(refreshRecipients=false)=>{if(!form)return;const type=form.elements.channel_id.selectedOptions[0]?.dataset.type,wa=type==='whatsapp';q('#inboxNewPhone').hidden=!wa;q('#inboxKnownRecipient').hidden=!type||wa;const save=form.elements.save_contact.value==='1';q('#inboxNewName').hidden=!save;form.elements.contact_name.required=save;const country=form.elements.country.selectedOptions[0];q('#inboxNumberPreview').textContent=(country?.textContent||'')+' · '+(q('#inboxLocalNumber').value||'Número local');if(refreshRecipients){const saved=q('#inboxSavedPhone');saved.replaceChildren(new Option('Buscar nombre o número…',''));recipientRows.filter(r=>String(r.channel_id)===form.elements.channel_id.value&&r.saved).forEach(r=>saved.add(new Option(`${r.name||'Contacto'} · +${r.external_id}`,r.external_id)));if(window.jQuery)jQuery(saved).trigger('change.select2');const sel=q('#inboxRecipientSelect');sel.replaceChildren(new Option('Buscar contacto del canal…',''));recipientRows.filter(r=>String(r.channel_id)===form.elements.channel_id.value).forEach(r=>sel.add(new Option(`${r.name||'Contacto'} · ${r.external_id}`,r.external_id)));if(window.jQuery)jQuery(sel).trigger('change.select2')}};
  if(form){if(form.elements.channel_id.options.length===2){form.elements.channel_id.selectedIndex=1;if(window.jQuery)jQuery(form.elements.channel_id).trigger('change.select2')}form.addEventListener('change',e=>{syncNew(e.target===form.elements.channel_id);if(e.target.id==='inboxSavedPhone'){const match=recipientRows.find(r=>String(r.channel_id)===form.elements.channel_id.value&&String(r.external_id)===e.target.value);if(match){form.elements.country.value=match.country||'HN';q('#inboxLocalNumber').value=match.local||'';form.elements.contact_name.value=match.name||'';if(window.jQuery)jQuery(form.elements.country).trigger('change.select2');syncNew()}}if(e.target.id==='inboxRecipientSelect'){const match=recipientRows.find(r=>String(r.channel_id)===form.elements.channel_id.value&&r.external_id===e.target.value);if(match&&!form.elements.contact_name.value)form.elements.contact_name.value=match.name||''}});q('#inboxLocalNumber')?.addEventListener('input',()=>syncNew());syncNew(true)}
- const modal=q('#messageMediaModal');const viewMedia=(el)=>{if(!modal)return;const u=el.dataset.mediaPreviewUrl||'';if(!/^channel-media\.php\?message_id=\d+&index=\d+$/.test(u)&&!safeRemote(u))return;const img=q('#messageMediaModalImage'),pdf=q('#messageMediaModalPdf'),files=q('#messageMediaModalFiles');img.hidden=true;img.removeAttribute('src');pdf.hidden=true;pdf.removeAttribute('src');files.hidden=true;files.replaceChildren();q('#messageMediaModalName').textContent=el.dataset.mediaPreviewName||'Adjunto';const dl=q('#messageMediaModalDownload');dl.hidden=false;dl.href=u.startsWith('channel-media.php?')?u+'&download=1':u;if(el.dataset.mediaPreviewKind==='pdf'){if(u.startsWith('channel-media.php?'))pdf.removeAttribute('sandbox');else pdf.setAttribute('sandbox','');pdf.hidden=false;pdf.src=u}else{img.hidden=false;img.src=u}modal.classList.add('open');modal.setAttribute('aria-hidden','false');document.body.classList.add('modal-open')};
+ const modal=q('#messageMediaModal');const viewMedia=(el)=>{if(!modal)return;const u=el.dataset.mediaPreviewUrl||'';if(!/^channel-media\.php\?message_id=\d+&index=\d+$/.test(u)&&!safeRemote(u))return;const img=q('#messageMediaModalImage'),pdf=q('#messageMediaModalPdf'),files=q('#messageMediaModalFiles');img.hidden=true;img.removeAttribute('src');pdf.hidden=true;pdf.removeAttribute('src');files.hidden=true;files.replaceChildren();q('#messageMediaModalName').textContent=el.dataset.mediaPreviewName||'Adjunto';const dl=q('#messageMediaModalDownload');dl.hidden=false;dl.href=u.startsWith('channel-media.php?')?u+'&download=1':u;if(el.dataset.mediaPreviewKind==='pdf'){if(u.startsWith('channel-media.php?'))pdf.removeAttribute('sandbox');else pdf.setAttribute('sandbox','');pdf.hidden=false;pdf.src=u}else{img.hidden=false;img.src=u}ZynkoModal.open(modal,el)};
  const copy=async value=>{if(!value)return;try{await navigator.clipboard.writeText(value);showNotify('success','Copiado','Información copiada.')}catch(_){showNotify('error','Portapapeles','No fue posible copiar.')}};
  const search=()=>{const wrap=q('.inbox-chat-search');if(!wrap)return;const term=wrap.querySelector('input').value.trim().toLowerCase();let count=0;qa('#messages .message-wrap').forEach(m=>{const hit=!term||m.textContent.toLowerCase().includes(term);m.classList.toggle('inbox-search-hidden',!hit);if(hit)count++});wrap.querySelector('small').textContent=term?`${count} ${zynkoUiLang('coincidencias','matches')}`:'';window.ZynkoInboxGroupDates?.(q('#messages'))};
  document.addEventListener('input',e=>{if(e.target.matches('.inbox-chat-search input'))search()});
  document.addEventListener('change',e=>{if(e.target.id==='chatFile')fileState()});
- document.addEventListener('click',e=>{const p=e.target.closest('[data-media-preview-url]');if(p){e.preventDefault();viewMedia(p);return}if(e.target.closest('#messageMediaModal .modal-close')){q('#messageMediaModalPdf')?.removeAttribute('src');q('#messageMediaModalImage')?.removeAttribute('src');return}const n=e.target.closest('[data-copy-value]');if(n){copy(n.dataset.copyValue);return}const m=e.target.closest('.inbox-copy-message');if(m){copy(m.closest('.message-wrap')?.querySelector('p')?.textContent);return}if(e.target.closest('[data-inbox-search-toggle]')){const w=q('.inbox-chat-search');if(!w)return;w.hidden=!w.hidden;if(w.hidden){w.querySelector('input').value='';search()}else w.querySelector('input').focus();return}if(e.target.closest('[data-inbox-media-toggle]')&&modal){const files=q('#messageMediaModalFiles');files.replaceChildren();q('#messageMediaModalImage').hidden=true;q('#messageMediaModalPdf').hidden=true;q('#messageMediaModalPdf').removeAttribute('src');q('#messageMediaModalDownload').hidden=true;q('#messageMediaModalName').textContent='Archivos de esta conversación';const rows=qa('#messages .message-media button,#messages .message-media a');for(const row of rows){const item=row.cloneNode(true);if(item.tagName==='BUTTON')item.textContent=row.dataset.mediaPreviewName||'Adjunto';files.append(item)}if(!rows.length)files.textContent='No hay archivos en esta conversación.';files.hidden=false;modal.classList.add('open');modal.setAttribute('aria-hidden','false');document.body.classList.add('modal-open');return}const remove=e.target.closest('[data-remove-chat-file]');if(remove){e.preventDefault();const input=q('#chatFile');if(!input||q('#messageForm')?.dataset.sending==='1')return;const index=Number(remove.dataset.removeChatFile);try{if(input.files.length===1&&index===0){input.value=''}else{const next=new DataTransfer();[...input.files].forEach((f,i)=>{if(i!==index)next.items.add(f)});input.files=next.files;}fileState()}catch(_){showNotify('error','Adjuntos','No fue posible quitar el archivo.')}}});
+ document.addEventListener('click',e=>{const p=e.target.closest('[data-media-preview-url]');if(p){e.preventDefault();viewMedia(p);return}if(e.target.closest('#messageMediaModal .modal-close')){q('#messageMediaModalPdf')?.removeAttribute('src');q('#messageMediaModalImage')?.removeAttribute('src');return}const n=e.target.closest('[data-copy-value]');if(n){copy(n.dataset.copyValue);return}const m=e.target.closest('.inbox-copy-message');if(m){copy(m.closest('.message-wrap')?.querySelector('p')?.textContent);return}if(e.target.closest('[data-inbox-search-toggle]')){const w=q('.inbox-chat-search');if(!w)return;w.hidden=!w.hidden;if(w.hidden){w.querySelector('input').value='';search()}else w.querySelector('input').focus();return}if(e.target.closest('[data-inbox-media-toggle]')&&modal){const files=q('#messageMediaModalFiles');files.replaceChildren();q('#messageMediaModalImage').hidden=true;q('#messageMediaModalPdf').hidden=true;q('#messageMediaModalPdf').removeAttribute('src');q('#messageMediaModalDownload').hidden=true;q('#messageMediaModalName').textContent='Archivos de esta conversación';const rows=qa('#messages .message-media [data-media-preview-url],#messages .message-media a');for(const row of rows){const item=row.cloneNode(true);if(item.tagName==='BUTTON')item.textContent=row.dataset.mediaPreviewName||'Adjunto';if(item.classList.contains('av-download')){item.className='message-file';item.append(document.createTextNode(' '+row.dataset.mediaPreviewName));item.href+='&download=1';item.download=''}files.append(item)}if(!rows.length)files.textContent='No hay archivos en esta conversación.';files.hidden=false;ZynkoModal.open(modal,e.target.closest('[data-inbox-media-toggle]'));return}const remove=e.target.closest('[data-remove-chat-file]');if(remove){e.preventDefault();const input=q('#chatFile');if(!input||q('#messageForm')?.dataset.sending==='1')return;const index=Number(remove.dataset.removeChatFile);try{if(input.files.length===1&&index===0){input.value=''}else{const next=new DataTransfer();[...input.files].forEach((f,i)=>{if(i!==index)next.items.add(f)});input.files=next.files;}fileState()}catch(_){showNotify('error','Adjuntos','No fue posible quitar el archivo.')}}});
  document.addEventListener('zynko:realtime',()=>{if(q('.inbox-chat-search:not([hidden])'))requestAnimationFrame(search)});
 })();
 
@@ -2613,7 +2496,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  for(const [action,icon,es,en] of menuItems){const btn=document.createElement('button');btn.type='button';btn.dataset.messageAction=action;btn.setAttribute('role','menuitem');if(action==='retry')btn.classList.add('danger');const i=document.createElement('i');i.className='fa-solid '+icon;const span=document.createElement('span'),b=document.createElement('b');b.textContent=lang(es,en);span.append(b);btn.append(i,span);menu.append(btn)}document.body.append(menu);
  let ctx=null,forwardCtx=null,forwardLoading=false,infoRequest=0;const pendingRetries=new Set();
  const close=()=>{menu.classList.remove('open');menu.setAttribute('aria-hidden','true')};
- const currentContext=node=>{if(!node)return null;const cid=q('#messageForm [name=conversation_id]')?.value;if(!cid||!node.dataset.messageId)return null;return {id:node.dataset.messageId,cid,body:[...node.querySelectorAll('.message-text')].map(n=>n.innerText).join('\n').trim(),sender:node.querySelector('.message-sender')?.innerText.trim()||q('.chat-identity>b')?.textContent.trim()||lang('Contacto','Contact'),status:node.dataset.messageStatus||'',channel:q('#messages')?.dataset.channelType||'',at:node.dataset.messageAt||'',error:node.dataset.messageError||'',outbox:node.dataset.messageOutbox||'',out:node.classList.contains('out'),media:[...node.querySelectorAll('.message-media button,.message-media a')].map(n=>n.dataset.mediaPreviewName||n.textContent.trim()||lang('Archivo adjunto','Attachment'))}};
+ const currentContext=node=>{if(!node)return null;const cid=q('#messageForm [name=conversation_id]')?.value;if(!cid||!node.dataset.messageId)return null;return {id:node.dataset.messageId,cid,body:[...node.querySelectorAll('.message-text')].map(n=>n.innerText).join('\n').trim(),sender:node.querySelector('.message-sender')?.innerText.trim()||q('.chat-identity>b')?.textContent.trim()||lang('Contacto','Contact'),status:node.dataset.messageStatus||'',channel:q('#messages')?.dataset.channelType||'',at:node.dataset.messageAt||'',error:node.dataset.messageError||'',outbox:node.dataset.messageOutbox||'',out:node.classList.contains('out'),media:[...node.querySelectorAll('.message-media [data-media-preview-url],.message-media a')].map(n=>n.dataset.mediaPreviewName||n.textContent.trim()||lang('Archivo adjunto','Attachment'))}};
  const nodeFor=c=>String(q('#messageForm [name=conversation_id]')?.value||'')===String(c?.cid)?q(`#messages [data-message-id="${Number(c?.id)}"]`):null;
  const fresh=c=>currentContext(nodeFor(c))||c;
  const composerQuote=(value,label='')=>{
@@ -2742,7 +2625,15 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
 })();
 
 /* Inbox layout preferences: per browser and per signed-in user, independent of conversation filters. */
-(()=>{if(!document.body.classList.contains('page-inbox'))return;const key=window.ZynkoInboxInitial?.key||'zynko.inbox.layout.'+(document.body.dataset.userId||document.querySelector('#inboxFilters')?.dataset.preferenceUser||'local');let prefs=window.ZynkoInboxInitial?.prefs||{};if(!window.ZynkoInboxInitial)try{const saved=JSON.parse(localStorage.getItem(key)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))prefs=saved}catch(_){}const mobile=()=>document.body.classList.contains('zynko-phone');function sync(){const toolbar=document.querySelector('.inbox-premium-toolbar'),layout=document.querySelector('.inbox-layout');toolbar?.classList.toggle('inbox-filters-hidden',!!prefs.filters);layout?.classList.toggle('inbox-client-hidden',!!prefs.client&&!mobile());document.querySelectorAll('[data-inbox-toggle]').forEach(b=>{let hidden=!!prefs[b.dataset.inboxToggle];b.setAttribute('aria-expanded',String(!hidden));if(b.dataset.inboxToggle==='filters'){b.setAttribute('aria-label',hidden?'Mostrar filtros':'Ocultar filtros');b.querySelector('i').className='fa-solid '+(hidden?'fa-chevron-down':'fa-chevron-up')}else if(b.dataset.inboxToggle==='client'){const label=hidden?'Mostrar Cliente 360°':'Ocultar Cliente 360°';b.setAttribute('aria-label',label);b.title=label;b.querySelector('i').className='fa-solid '+(hidden?'fa-chevron-left':'fa-chevron-right')}})}document.addEventListener('click',e=>{const b=e.target.closest('[data-inbox-toggle]');if(!b)return;const keyName=b.dataset.inboxToggle;if(keyName==='client'&&mobile()){document.querySelector('.phone-info-back')?.click();return}prefs[keyName]=!prefs[keyName];try{localStorage.setItem(key,JSON.stringify(prefs))}catch(_){}sync()});document.addEventListener('zynko:inbox-conversation-changed',sync);window.addEventListener('resize',sync);sync()})();
+(()=>{if(!document.body.classList.contains('page-inbox'))return;const key=window.ZynkoInboxInitial?.key||'zynko.inbox.layout.'+(document.body.dataset.userId||document.querySelector('#inboxFilters')?.dataset.preferenceUser||'local');let prefs=window.ZynkoInboxInitial?.prefs||{};if(!window.ZynkoInboxInitial)try{const saved=JSON.parse(localStorage.getItem(key)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))prefs=saved}catch(_){}const mobile=()=>document.body.classList.contains('zynko-phone');function sync(){const toolbar=document.querySelector('.inbox-premium-toolbar'),layout=document.querySelector('.inbox-layout');toolbar?.classList.toggle('inbox-filters-hidden',!!prefs.filters);layout?.classList.toggle('inbox-client-hidden',!!prefs.client&&!mobile());document.querySelectorAll('[data-inbox-toggle]').forEach(b=>{let hidden=!!prefs[b.dataset.inboxToggle];b.setAttribute('aria-expanded',String(!hidden));if(b.dataset.inboxToggle==='filters'){b.setAttribute('aria-label',hidden?'Mostrar filtros':'Ocultar filtros');b.querySelector('i').className='fa-solid '+(hidden?'fa-chevron-down':'fa-chevron-up')}else if(b.dataset.inboxToggle==='client'){const label=hidden?'Mostrar Cliente 360°':'Ocultar Cliente 360°';b.setAttribute('aria-label',label);b.title=label;b.querySelector('i').className='fa-solid '+(hidden?'fa-chevron-left':'fa-chevron-right')}})}document.addEventListener('click',e=>{const b=e.target.closest('[data-inbox-toggle]');if(!b)return;const keyName=b.dataset.inboxToggle;if(keyName==='client'&&matchMedia('(min-width:761px) and (max-width:1050px)').matches){
+  const layout=document.querySelector('.inbox-layout');
+  const visible=layout?.classList.toggle('tablet-client-visible');
+  const trigger=layout?.querySelector('.inbox-client-toggle');
+  trigger?.setAttribute('aria-expanded',String(visible));
+  if(visible)layout?.querySelector('.inbox-client-close')?.focus({preventScroll:true});
+  else trigger?.focus({preventScroll:true});
+  return;
+}if(keyName==='client'&&mobile()){document.querySelector('.phone-info-back')?.click();return}prefs[keyName]=!prefs[keyName];try{localStorage.setItem(key,JSON.stringify(prefs))}catch(_){}sync()});document.addEventListener('zynko:inbox-conversation-changed',sync);window.addEventListener('resize',sync);sync()})();
 /* Dismiss only the active format disclosure, without altering editor selection. */
 document.addEventListener('click',e=>{document.querySelectorAll('.zynko-rte-toolbar.rte-extra-open').forEach(t=>{if(!t.contains(e.target)){t.classList.remove('rte-extra-open');t.querySelector('.zynko-rte-more')?.setAttribute('aria-expanded','false')}})});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.zynko-rte-toolbar.rte-extra-open').forEach(t=>{t.classList.remove('rte-extra-open');t.querySelector('.zynko-rte-more')?.setAttribute('aria-expanded','false')})});
@@ -2989,6 +2880,10 @@ document.querySelectorAll('.plan-promotion-form').forEach(form=>form.addEventLis
   return result;
  };
  const fail=()=>showNotify('error',zynkoUiLang('No se pudo completar la acción','Could not complete the action'));
+ document.getElementById('mediaPolicyForm')?.addEventListener('submit',async event=>{
+  event.preventDefault();
+  try{await post(new FormData(event.currentTarget))}catch{fail()}
+ });
  if(form){
   const scope=form.elements.scope,change=()=>{
    const url=new URL(location.href);

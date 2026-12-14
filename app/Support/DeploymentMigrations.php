@@ -75,11 +75,19 @@ final class ZynkoDeploymentMigrations
         }
         if(isset($manifest['manual_attention_sha256'])){
             $start=strpos($newSql,"\n-- v2.31.192 · Only conversation holds.");
-            $manual=$start===false?'':substr($newSql,$start);
+            $mediaStart=strpos($newSql,"\n-- NIVO media jobs.");
+            $manual=$start===false?'':substr($newSql,$start,$mediaStart===false?null:$mediaStart-$start);
             if(!$manual||hash('sha256',$manual)!==$manifest['manual_attention_sha256'])throw new DomainException('Cambió el delta manual de atención.');
             self::verifyAttention($db);
             $expectedTail.=$manual;
             if(str_contains($oldSql,$manual))$historicalTail.=$manual;
+            else ++$newSteps;
+        }
+        if(isset($manifest['manual_media_sha256'])){
+            $media=$mediaStart===false?'':substr($newSql,$mediaStart);
+            if(!$media||hash('sha256',$media)!==$manifest['manual_media_sha256'])throw new DomainException('Cambió el delta multimedia.');
+            $expectedTail.=$media;
+            if(str_contains($oldSql,$media))$historicalTail.=$media;
             else ++$newSteps;
         }
         $baseLength=strlen($newSql)-strlen($expectedTail);
@@ -101,6 +109,10 @@ final class ZynkoDeploymentMigrations
 
     public static function verifyAttention(PDO $db): void
     {
+        $db->query('SELECT tenant_id,message_id,asset_index,asset_hash,requested_by,mode,tasks,state,stage,result_cipher,created_at,updated_at FROM nivo_media_jobs LIMIT 0');
+        if($db->query("SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='nivo_media_jobs' AND INDEX_NAME='PRIMARY'")->fetchColumn()!=='tenant_id,message_id,asset_index')
+            throw new DomainException('Verifique la clave primaria del delta multimedia.');
         $valid=$db->query("SELECT COUNT(*) FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA=DATABASE()
             AND t.TABLE_NAME='nivo_attention_state' AND t.ENGINE='InnoDB'
             AND (SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS

@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [edge, origin, evidence] = process.argv.slice(2);
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { password, incoming, echoes, sessionKey, listOnly } = JSON.parse(input);
+const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample } = JSON.parse(input);
 const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
 const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
     '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
@@ -89,7 +89,68 @@ try {
         return true;
     })()`);
     await waitFor("location.search.includes('dashboard') && document.readyState === 'complete'", 'authenticated dashboard');
-    if(listOnly){
+    if(mediaOnly){
+        if(evidence)await mkdir(evidence,{recursive:true});
+        await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+        await navigate('?page=chatbot#attention-policy');
+        await waitFor("document.querySelector('#mediaPolicyForm [name=audio]')?.checked",'media policy');
+        await navigate('?page=inbox&conversation=1');
+        await waitFor("!!document.querySelector('#messages[data-history-ready]') && document.querySelectorAll('.av-player').length===8",'players');
+        await delay(1700);
+        await evaluate("window.ed=document.querySelector('#messageForm .zynko-rte-editor');ed.focus();true");
+        for(const text of 'Hola **Omar** 😊')await command('Input.insertText',{text});
+
+        if(!await evaluate("ed.querySelector('b,strong')?.textContent==='Omar' && document.querySelector('#messageInput').value==='Hola *Omar* 😊'"))throw Error('typed format');
+        await evaluate("document.execCommand('undo');document.execCommand('redo');true");
+        await evaluate("(()=>{const d=new DataTransfer();d.setData('text/plain',' *texto* _hola_ ~~bien~~\\n- uno\\n> cita\\n`a*b` 2*3*4 https://example.org');ed.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));return true})()");
+
+        if(!await evaluate("ed.querySelector('code')?.textContent==='a*b' && ed.querySelector('i,em') && ed.querySelector('s,del,strike') && ed.querySelector('a') && ed.textContent.includes('2*3*4') && ed.textContent.includes('😊')"))throw Error('paste format');
+        await evaluate("ed.replaceChildren();ed.dispatchEvent(new Event('input',{bubbles:true}));true");
+
+        await evaluate("window.av=[...document.querySelectorAll('.av-player')];true");
+        for(let i=0;i<6;i++){
+            await evaluate("window.av=[...document.querySelectorAll('.av-player')];window.a=av["+i+"];window.track=a.querySelector('audio,video');a.scrollIntoView({block:'center'});true");
+            await delay(450);
+            if(!await evaluate('track.isConnected && a.offsetWidth>0 && track.paused'))throw Error('Detached or autoplaying media');
+            await waitFor("track.duration>0 || !!track.error",'metadata '+i);
+            if(await evaluate('!!track.error'))throw Error('decode '+i+' '+await evaluate('track.error.message'));
+            await evaluate("a.querySelector('.av-bar button').click();true");
+            await waitFor('!track.paused && track.currentTime>0.1','play '+i);
+            if(!(await evaluate("av.filter(b=>!b.querySelector('audio,video').paused).length===1")))throw Error('simultaneous players');
+            await evaluate("a.querySelector('.av-actions button').click();a.querySelector('.av-bar button').click();true");
+            await waitFor("track.paused && track.playbackRate===1.5",'pause + speed');
+            await evaluate("(()=>{const seek=a.querySelector('.av-time input');seek.value=1.2;seek.dispatchEvent(new Event('input'));const vol=a.querySelector('.av-volume');vol.value=.25;vol.dispatchEvent(new Event('input'));return true})()");
+            await waitFor("Math.abs(track.currentTime-1.2)<.1 && track.volume===.25",'seek + volume');
+            console.log('Playback OK',i);
+        }
+        await evaluate("av[4].querySelector('.fa-up-right-and-down-left-from-center').click();true");
+        await waitFor("!!document.querySelector('#expandedMedia video')",'expanded player');
+        await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+        await waitFor("!!av[4].querySelector('video')",'restore player');
+        for(const width of [1440,820,390])for(const dark of [false,true]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+            await evaluate("applyZynkoTheme('"+(dark?'dark':'light')+"');av[4].scrollIntoView({block:'center'});true");
+            await delay(400);
+            if(evidence)await writeFile(join(evidence,'media-'+width+'-'+dark+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            if(!await evaluate("av.every(b=>b.offsetWidth>0&&b.scrollWidth<=b.clientWidth+1)"))throw Error('AV overflow '+width);
+        }
+        await evaluate("av[0].querySelector('.av-nivo').click();true");
+        await waitFor("av[0].textContent.includes('QA summary')",'stored result');
+        await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+        await navigate('?page=inbox&conversation=2');
+        await waitFor("!!document.querySelector('#messageForm .zynko-rte-editor') && document.querySelector('#messages')?.dataset.channelType==='webchat'",'Web Chat editor');
+        await evaluate("window.ed=document.querySelector('#messageForm .zynko-rte-editor');ed.focus();true");
+        await evaluate("(()=>{const d=new DataTransfer();d.setData('text/html','<p><strong>QA rich</strong> <em>web</em></p><p>😊</p>');ed.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));return true})()");
+        const doc=await command('DOM.getDocument');
+        const field=await command('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'#chatFile'});
+        await command('DOM.setFileInputFiles',{nodeId:field.nodeId,files:[sample]});
+        await evaluate("document.querySelector('#messageForm').requestSubmit();true");
+        await waitFor("[...document.querySelectorAll('.message-text.me strong')].some(el=>el.textContent==='QA rich')",'real local Web Chat rich send');
+        await waitFor("document.querySelector('.message-wrap.out .av-player audio')?.duration>0",'new outgoing audio');
+        await evaluate("document.querySelector('.message-wrap.out .av-bar button').click();true");
+        await waitFor("document.querySelector('.message-wrap.out audio').currentTime>0",'new audio plays');
+        console.log('OK Edge manual formatting, paste, AV, Escape, stored result, 1440/820/390 light + dark');
+    }else if(listOnly){
         for(const width of [1440,820,390]){
             await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
             await navigate('?page=inbox&channel=webchat');
@@ -104,8 +165,68 @@ try {
         await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
         await navigate('?page=inbox&conversation=1');
         await waitFor("document.querySelector('#realtimePill')?.textContent.includes('Tiempo real') && !!document.querySelector('#messageInput')",'authenticated Inbox and WebSocket');
-        await evaluate("window.peer=window.open('?page=inbox&conversation=2','_blank');true");
-        await waitFor("!!window.peer?.ZynkoSession",'second authenticated tab');
+        await command('Page.bringToFront');
+        const alerts=async expression=>evaluate("(()=>{"+expression+";return true})()");
+        await waitFor("!!document.querySelector('#messages[data-history-ready] .av-player audio')",'private audio control rendered');
+        await delay(1800);
+        await alerts("document.querySelector('.av-player').scrollIntoView({block:'nearest',inline:'nearest'})");
+        await delay(350);
+        await alerts("window.qaAudio=document.querySelector('.av-player audio');document.querySelector('.av-player .av-bar button').click()");
+
+        await waitFor("document.querySelector('.av-player audio')?.duration>0 || !!document.querySelector('.av-player audio')?.error",'local audio without AI or FFmpeg');
+        if(await evaluate("!!document.querySelector('.av-player audio')?.error"))throw Error(await evaluate("document.querySelector('.av-player audio').error.message"));
+        await waitFor("qaAudio.currentTime>0.05 && qaAudio.isConnected",'private audio playback without AI or FFmpeg');
+        for(const width of [1440,820,390]){
+          await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+          await navigate('?page=inbox&conversation=1');
+          await waitFor("!!document.querySelector('#messages[data-history-ready]')",'viewport Inbox ready');
+          for(const theme of ['light','dark']){
+            await alerts("applyZynkoTheme("+JSON.stringify(theme)+")");
+            await delay(350);
+            await alerts("const box=document.querySelector('#messages');box.scrollTop=box.scrollHeight");
+            await waitFor("(()=>{const box=s=>document.querySelector(s)?.getBoundingClientRect();const parts=['.inbox-layout','.chat','.composer','.composer-send-btn'];if(innerWidth>760)parts.push('.conv-list');return parts.every(s=>{const r=box(s);return r&&r.width>0&&r.left>=-1&&r.right<=innerWidth+1&&(s!=='.composer-send-btn'||r.bottom<=innerHeight+1)})})()",'complete Inbox horizontal bounds '+width+' '+theme);
+            if(width>760)await waitFor("(()=>{const a=document.querySelector('.inbox-browser-notification-toggle').getBoundingClientRect(),b=document.querySelector('.inbox-browser-notification-sound').getBoundingClientRect();return a.height===32&&b.height===a.height&&b.width===32&&Math.abs(a.top-b.top)<1})()",'compact controls aligned');
+            if(evidence){await mkdir(evidence,{recursive:true});await writeFile(join(evidence,'inbox-'+width+'-'+theme+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'))}
+          }
+        }
+        await navigate('?page=inbox');
+        await waitFor("document.querySelector('.inbox-browser-notification-sound')?.getBoundingClientRect().width===32",'mobile list controls');
+        await waitFor("(()=>{const a=document.querySelector('.inbox-browser-notification-toggle').getBoundingClientRect(),b=document.querySelector('.inbox-browser-notification-sound').getBoundingClientRect();return a.width===32&&a.height===b.height&&Math.abs(a.top-b.top)<1})()",'mobile compact controls aligned');
+        if(evidence)await writeFile(join(evidence,'avisos-390-oscuro.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        await command('Emulation.setDeviceMetricsOverride',{width:820,height:900,deviceScaleFactor:1,mobile:false});
+        await navigate('?page=inbox&conversation=1');
+        await waitFor("!!document.querySelector('.inbox-client-toggle')",'tablet chat');
+        await delay(350);
+        await alerts("document.querySelector('.inbox-client-toggle').click()");
+        await waitFor("document.querySelector('.info').getBoundingClientRect().width>0 && document.querySelector('.inbox-layout').classList.contains('tablet-client-visible')",'Cliente 360 on tablet');
+        await alerts("document.querySelector('.inbox-client-close').click()");
+        await waitFor("!document.querySelector('.info').getBoundingClientRect().width",'fold Cliente 360 on tablet');
+        await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+        await navigate('?page=email#browserAlertSettings');
+        await waitFor("!!document.querySelector('#browserAlertSettings:not([hidden])')",'personal preferences form');
+        await alerts("const f=document.querySelector('#browserAlertSettings');f.elements.desktop.checked=true;f.elements.active.checked=true;f.elements.volume.value=42;f.requestSubmit(f.querySelector('[type=submit]'))");
+        await waitFor("localStorage.getItem('zynko.inbox.alertPrefs.'+ZynkoInboxNotices.scope)==='11011:42'",'persisted preferences');
+        await navigate('?page=email#browserAlertSettings');
+        await waitFor("document.querySelector('#browserAlertSettings')?.elements.volume.value==='42'",'preferences restored from server');
+        await alerts("window.nativeTags=[];window.soundCount=0; const show=ServiceWorkerRegistration.prototype.showNotification; ServiceWorkerRegistration.prototype.showNotification=async function(title,options){await show.call(this,title,options);nativeTags.push(options.tag)};const start=OscillatorNode.prototype.start;OscillatorNode.prototype.start=function(...args){soundCount++;return start.apply(this,args)}; window.workerReady=false;ZynkoInboxNotices.prepare();navigator.serviceWorker.ready.then(()=>window.workerReady=true)");
+        await waitFor("window.workerReady",'real service worker active');
+        await alerts("document.querySelector('[data-alert-test]').click()");
+        await waitFor("!!document.querySelector('[data-alert-permission]')?.textContent.includes('Permitido')",'real Chromium permission granted');
+        await waitFor("nativeTags.some(tag=>tag.startsWith('zynko-test-')) && soundCount===1",'notification API accepted and sound started');
+        if(evidence)await writeFile(join(evidence,'preferencias.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        await navigate('?page=inbox&conversation=1');
+        await waitFor("!!window.ZynkoInboxNotices && !!document.querySelector('#messageInput')",'return to Inbox');
+        await alerts("document.querySelector('.inbox-browser-notification-sound').click()");
+        await waitFor("document.querySelector('.inbox-browser-notification-sound').dataset.zynkoTooltip==='Activar sonido'",'mute incoming from header');
+        await alerts("document.querySelector('.inbox-browser-notification-sound').click()");
+        await waitFor("document.querySelector('.inbox-browser-notification-sound').dataset.zynkoTooltip==='Silenciar sonido'",'restore incoming from header');
+        await alerts("window.peer=window.open('?page=inbox&conversation=2','_blank')");
+        await waitFor("!!window.peer?.ZynkoInboxNotices",'peer notification controller');
+        await delay(1000);
+        await alerts("fetch('/__qa_session?mode=alerts',{headers:{'X-QA-Key':"+JSON.stringify(sessionKey)+"}})");
+        await waitFor("(()=>{const k='zynko.inbox.alertLedger.'+ZynkoInboxNotices.scope;return Object.keys(JSON.parse(localStorage.getItem(k)||'{}')).length===2})()",'only one incoming and one handoff across tabs');
+        await waitFor("(()=>{navigator.serviceWorker.ready.then(r=>r.getNotifications()).then(n=>window.received=n.filter(a=>a.tag.startsWith(ZynkoInboxNotices.scope+':')).map(a=>a.tag));return window.received?.length===2 && received.some(tag=>tag.includes(':handoff:'))})()",'real visual delivery and priority');
+        console.log('OK complete Inbox bounds in six viewports/themes, saved preferences, notification permission, visual test, two tabs and tenant filtering');
         const request=code=>evaluate("(()=>{window.qaCode=null;"+code+".then(x=>window.qaCode=x);return true})()");
         await request("fetch('?page=dashboard&session_status=1',{method:'POST',body:new FormData()}).then(async r=>[r.status,(await r.json()).code])");
         await waitFor("JSON.stringify(window.qaCode)==='[403,\"CSRF_INVALID\"]' && !document.querySelector('.zynko-session-dialog')",'CSRF distinct from expiry');
@@ -255,7 +376,7 @@ try {
         await evaluate(`(()=>{const e=document.querySelector('#messageForm .zynko-rte-editor');e.replaceChildren();e.dispatchEvent(new Event('input'))})()`);
         console.log('OK Edge authenticated Inbox', width, dark ? 'dark' : 'light');
     }
-    if(!sessionKey&&!listOnly){
+    if(!sessionKey&&!listOnly&&!mediaOnly){
     await command('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click(); true`);
     await waitFor("Boolean(document.querySelector('#messages[data-history-ready]'))", 'ready conversation history');
@@ -346,5 +467,5 @@ try {
         await Promise.race([new Promise(resolve => browser.once('exit', resolve)), delay(2000)]);
         if (browser.exitCode === null) browser.kill();
     }
-    await rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }

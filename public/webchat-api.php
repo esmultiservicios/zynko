@@ -680,7 +680,11 @@ function nivoConversationMessages(PDO $pdo, int $tenantId, int $conversationId):
         . "ORDER BY CASE WHEN m.type='greeting' THEN 0 ELSE 1 END,m.sent_at,m.id"
     );
     $query->execute([$tenantId, $conversationId]);
-    return $query->fetchAll() ?: [];
+    require_once dirname(__DIR__).'/app/Support/MessageFormat.php';
+    require_once dirname(__DIR__).'/app/Support/InboxMessageTrace.php';
+    $rows=$query->fetchAll()?:[];
+    foreach($rows as &$row)if($row['direction']==='out')$row['runs']=MessageFormat::runs(InboxMessageTrace::displayBody($row));
+    return $rows;
 }
 
 $visitor = is_string($input['visitor_token'] ?? null) ? $input['visitor_token'] : '';
@@ -1341,6 +1345,12 @@ if ($action === 'send') {
         }
     }
 
+    if(!empty($media)&&!empty($inboundMessageId)){
+        try{
+            require_once $root.'/app/Services/NivoMedia.php';
+            (new NivoMedia($pdo,$root))->incoming($tid,$cid,$inboundMessageId,$media,$body);
+        }catch(Throwable $e){error_log('NIVO web media: '.get_class($e));}
+    }
     nivoLogSecurityEvent($pdo, $tid, $v ?: null, $cid, $securityAssessment);
 
     try {
@@ -1522,7 +1532,7 @@ if ($action === 'send') {
             $pdo,
             $tid,
             'conversation.assigned',
-            ['conversation_id' => $cid, 'visitor_id' => $visitorId, 'agent' => $handoffAgent['name'] ?? null, 'channel' => 'webchat'],
+            ['conversation_id' => $cid, 'visitor_id' => $visitorId, 'agent' => $handoffAgent['name'] ?? null, 'channel' => 'webchat', 'reason'=>$publishedFlow===null?'handoff':'assignment'],
             'conversation',
             (string) $cid
         );

@@ -131,21 +131,8 @@ final class InboxMessageTrace
     /** Escape the original content before applying the small WhatsApp formatting vocabulary. */
     public static function whatsappHtml(string $body): string
     {
-        $parts=preg_split('/(```[\s\S]*?```|(?<!`)`[^`\n]+`(?!`))/', $body,-1,PREG_SPLIT_DELIM_CAPTURE)?:[$body];
-        foreach($parts as $i=>&$part){
-            if($i%2){
-                $width=str_starts_with($part,"```")?3:1;
-                $part='<code>'.htmlspecialchars(substr($part,$width,-$width),ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8').'</code>';
-                continue;
-            }
-            $part=htmlspecialchars($part,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
-            foreach(['*'=>'strong','_'=>'em','~'=>'del'] as $mark=>$tag){
-                $literal=preg_quote($mark,'/');
-                $part=preg_replace('/(?<![\p{L}\p{N}'.$literal.'])'.$literal.'(?=\S)([^'.$literal.'\n]*?\S)'.$literal.'(?![\p{L}\p{N}'.$literal.'])/u','<'.$tag.'>$1</'.$tag.'>',$part)??$part;
-            }
-        }
-        unset($part);
-        return implode('',$parts);
+        require_once __DIR__.'/MessageFormat.php';
+        return MessageFormat::html($body);
     }
 
     public static function displayBody(array $message): string

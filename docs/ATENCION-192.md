@@ -109,3 +109,93 @@ python -X utf8 tests/inbox-http.py --php $php --mysql $cliente --port $puertoQA 
 El primer comando instala desde cero, actualiza estadísticas y mide el fragmento HTTP autenticado de diez filas (primera página, segunda, profunda y búsqueda por «Escala QA»). Se comprueba también el fragmento interior «cala». Se usa un contacto repetido con un mensaje por cada conversación de escala, además de los casos funcionales y la empresa de control. El enlace directo se mide aparte con la página completa. La instrumentación EXPLAIN solo se añade a la copia efímera. El segundo comando aplica dos veces el SQL oficial con datos anteriores y verifica el manifiesto y el comportamiento del listado. Las medidas locales excluyen la red externa y el dibujo de Edge. Consulte Continuidad para las cifras.
 
 En el plan, busque acceso `ref` por `idx_inbox_scope` y `idx_inbox_rank`, y `eq_ref` a la traza por clave primaria. El filtro de texto requiere leer el cuerpo. Un `filesort` sobre el resultado estrecho sigue siendo necesario para el orden global por fecha calculada. Las subconsultas de presentación dependen de la página limitada. Los recuentos estimados de EXPLAIN no son mediciones de duración.
+
+## Multimedia y formato de Bandeja · v2.31.192
+
+### Uso y autorización
+
+La reproducción no usa IA. Abra la conversación, pulse Reproducir y utilice la posición, el volumen, la velocidad o la descarga. El visor de video admite ampliación, Escape y pantalla completa según el navegador. La vista previa usa el primer fotograma disponible. La onda se calcula en el dispositivo al reproducir audios de hasta 5 MiB y 10 minutos si Web Audio puede decodificarlos. La ausencia de onda no impide escuchar. Solo se abren adjuntos privados resolubles del mensaje. Los enlaces externos no se envían al analizador. El límite de lectura local es de 20 MiB, el de carga de Bandeja es de 10 MiB y el proveedor del canal puede imponer límites menores. La lectura de un adjunto remoto puede exigir una descarga completa del proveedor por cada petición parcial.
+
+1. Con una cuenta propietaria o administradora de la empresa, abra NIVO IA → Política de atención → Inteligencia multimedia. Compruebe primero el plan, los canales permitidos, el proveedor externo y el presupuesto. La política multimedia es de empresa, independientemente del canal seleccionado para la política de atención.
+2. Habilite solo los usos autorizados. Elija español o inglés como idioma de salida. La transcripción conserva la lengua de origen. La traducción necesita transcripción. El análisis visual es independiente del habla. El audio y los fotogramas se comparten con el proveedor y pueden contener datos personales. Revise consentimiento y retención antes de activar.
+3. Guarde en modo manual para empezar. Abrir el panel solamente consulta. Confirmar el procesamiento permite enviar el material al proveedor. Automático autoriza procesar nuevas entradas compatibles. Inteligente necesita contexto habilitado, NIVO autorizado y una entrada sin texto útil o con referencias al medio. Una pausa humana impide este último modo. No hay importación retrospectiva automática. Habilitar el contexto permite usar hasta tres resultados recibidos en el mismo hilo en el siguiente turno autorizado de conversación externa. El trabajador no envía respuestas por sí mismo ni ejecuta instrucciones, pagos o flujos desde la transcripción.
+4. Consulte el panel plegable para leer y copiar. Se guardan resultados cifrados por empresa, mensaje e índice de archivo. Se reutiliza el resultado original, incluso si cambia posteriormente el idioma. Las marcas temporales solo se muestran si llegan del proveedor. Una revocación impide consultar. Una eliminación física del mensaje elimina sus trabajos por clave externa.
+5. Al escribir o pegar, use *negrita* o **negrita**, _cursiva_, ~tachado~, código entre comillas invertidas, líneas con guion, numeración o > para citas. Se conserva el texto y la URL HTTP(S) de los enlaces. WhatsApp recibe marcadores nativos, Messenger, Instagram y X reciben texto, Telegram recibe entidades y Web Chat utiliza segmentos escapados. Las plantillas se adaptan al redactar, nunca al alterar una aprobación previa. El texto escapado se interpreta localmente, pero una aplicación externa puede volver a interpretar sus propios delimitadores. La sintaxis cubre el subconjunto de mensajería, sin prometer compatibilidad completa con Markdown anidado.
+
+### Instalación de la actualización
+
+1. Respaldar y comprobar datos, archivos y configuración externa con el procedimiento vigente. En una base nueva usar database/schema.sql. Desde 2.31.191 aplicar en mantenimiento el bloque final de database/upgrade-omnichannel.sql desde «-- v2.31.192 · Only conversation holds.» hasta el final, incluido «-- NIVO media jobs.». Si ya se aplicó el bloque anterior de 192, basta este último apartado. Verificar con SHOW CREATE TABLE nivo_media_jobs y comprobar la clave primaria tenant_id, message_id, asset_index y la referencia a messages(id) con ON DELETE CASCADE. No activar migraciones automáticas. Mantener la tabla y las claves si se revierte código.
+2. Publicar todos los archivos del candidato, incluidos los nuevos soportes, servicios, JavaScript y CLI, mediante el procedimiento vigente de cPanel. Conservar preflight y sonda autenticada. Verificar la recarga supervisada de WebSocket para los segmentos enriquecidos del widget. No se requiere cambiar el proxy ni Meta.
+3. Para reproducir habilitar Fileinfo. Para IA instalar FFmpeg de confianza, actualizado, con permisos de ejecución sin privilegios y espacio temporal privado. Requiere PHP CLI con proc_open, cURL, mbstring, PDO MySQL y el cifrado existente. Configurar fuera del sitio ZYNKO_FFMPEG con la ruta absoluta del ejecutable y ZYNKO_TRANSCRIBE_USD_MINUTE con la tarifa positiva autorizada en USD por minuto para voz. Conservar las claves vigentes. Configurar OpenAI, precios por millón, presupuesto y canales en la administración existente. La cuenta debe admitir gpt-transcribe y el modelo de Responses configurado debe admitir JSON e imágenes si se habilita visión. Verificar precios, disponibilidad y límites efectivos antes de usar datos reales.
+4. Solo si se autoriza IA multimedia, programar una única tarea por minuto como cuenta de aplicación, respetando el contrato de escritores. El consumidor toma el bloqueo de publicación y el de procesamiento antes de trabajar. No ejecutar durante restauración. No agregarlo si ya se invoca desde un programador existente.
+
+```cron
+* * * * * /opt/cpanel/ea-php85/root/usr/bin/php /home/esmultiservicios/public_html/zynkocloud.app/bin/nivo-media.php
+```
+
+5. Verificar primero con un archivo autorizado y controlar los estados sin consultar contenido confidencial.
+
+```sql
+SELECT mode, state, stage, COUNT(*) AS total
+FROM nivo_media_jobs GROUP BY mode, state, stage;
+```
+
+queued persistente indica revisar tarea y permisos. running sin término pasa a review al volver a ejecutar tras diez minutos. Ante review conciliar con el proveedor antes de cualquier intervención. No borrar ni reencolar automáticamente. blocked indica permisos o límites, format indica archivo o pista incompatible y duration indica exceso de duración o texto. Los trabajos parciales conservan sus etapas ya cifradas. Un video sin pista de audio requiere seleccionar únicamente análisis visual antes de procesar. La voz se convierte a WAV mono 16 kHz con máximo de diez minutos. La visión evalúa una muestra de hasta doce fotogramas, uno cada cinco segundos del primer minuto. No analiza todo el metraje. El costo se estima por duración y tokens. La comprobación previa conservadora de tarifas y saldo no sustituye un límite financiero en el proveedor, especialmente con consumos simultáneos de otras funciones.
+
+### English · Inbox media and formatting
+
+Playback needs Fileinfo and browser codec support, independently of AI. Use play, seek, speed, volume, download and the expanded video viewer. Small audio files can display a locally decoded waveform. Unsupported tracks may be downloaded when permitted. Owners and administrators can open NIVO AI → Service policy → Media intelligence, enable specific tasks, select the output language and save. Manual mode requires explicit confirmation. Automatic mode processes eligible new inbound media. Smart mode requires authorized NIVO attention and context plus a media-related request or a standalone attachment. Review consent before enabling any processing. Raw audio and sampled frames leave the application. Stored results can be reopened and copied. Context only supplies untrusted evidence to the next permitted AI turn and does not trigger a second response.
+
+Messages accept single or double asterisks, italics, strike, code, lists, quotes and HTTP(S) links. WhatsApp uses native markup, Telegram uses entities, Messenger, Instagram and X use plain text and Web Chat uses escaped runs. Approved templates remain unchanged. This is a messaging subset of Markdown.
+
+Back up the installation. Apply the final 192 block including the media jobs table before activating the candidate. Verify the primary key and cascading message reference, run preflight and the authenticated probe, and check the supervised WebSocket restart. Keep the table on code rollback. For AI only, set the absolute ZYNKO_FFMPEG path and authorized ZYNKO_TRANSCRIBE_USD_MINUTE price in external configuration, allow CLI process creation and private temporary storage, configure OpenAI, pricing and channel permissions, then schedule the single CLI task above under the application account. Speech is limited to ten minutes. Vision samples up to twelve frames from the first minute. Actual costs depend on usage and provider pricing. Check queued jobs against the scheduler. Reconcile review jobs with the provider before retrying. Never reset jobs blindly. No changes to Meta are required.
+
+References / Referencias · [Transcription](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create), [Vision](https://developers.openai.com/api/docs/guides/images-vision/), [Telegram](https://core.telegram.org/bots/api#formatting-options).
+
+### WEB01 · FFmpeg en AlmaLinux 9.9 y prueba previa
+
+Verifique el sistema, el binario y la procedencia del paquete. Si el proveedor de hosting ya suministra FFmpeg, conserve esa instalación y use la ruta que devuelva command -v.
+
+\`\`\`bash
+cat /etc/almalinux-release
+command -v ffmpeg
+rpm -q ffmpeg ffmpeg-free
+ffmpeg -hide_banner -version
+ffmpeg -hide_banner -demuxers
+ffmpeg -hide_banner -decoders
+\`\`\`
+
+En EL9 sin FFmpeg, el administrador del servidor puede instalarlo desde RPM Fusion Free después de aprobar ese origen y revisar la transacción de DNF. En presencia de conflictos, deténgase y revise los paquetes existentes. Use la guía de [AlmaLinux para EPEL y RPM Fusion](https://wiki.almalinux.org/documentation/epel-and-rpmfusion.html).
+
+\`\`\`bash
+sudo dnf install dnf-plugins-core
+sudo dnf config-manager --set-enabled crb
+sudo dnf install epel-release
+sudo dnf --setopt=localpkg_gpgcheck=1 install "https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-$(rpm -E %rhel).noarch.rpm"
+sudo dnf install ffmpeg
+sudo -u esmultiservicios -H /usr/bin/ffmpeg -hide_banner -version
+sudo -u esmultiservicios -H /usr/bin/ffmpeg -hide_banner -formats
+sudo -u esmultiservicios -H /opt/cpanel/ea-php85/root/usr/bin/php -r 'foreach(["curl","pdo_mysql","mbstring","fileinfo","openssl"] as $e) if(!extension_loaded($e)) exit(1); exit(is_callable("proc_open")?0:1);'
+\`\`\`
+
+Establezca ZYNKO_FFMPEG=/usr/bin/ffmpeg solo si esa es la ruta comprobada. Establezca ZYNKO_TRANSCRIBE_USD_MINUTE con la tarifa vigente de la cuenta, usando punto decimal. En la administración existente de OpenAI autorice el canal, un modelo Responses compatible con las tareas elegidas y los precios de tokens. Fije el presupuesto mensual y las cuotas del plan. El consumidor utiliza almacenamiento temporal privado y un bloqueo que impide ejecuciones simultáneas. Ejecútelo con la cuenta de aplicación una vez por minuto según la sección anterior, únicamente tras autorizar el procesamiento. Para aceptar la primera prueba de IA, mantenga Manual y use un adjunto de QA sin datos privados. Compare el trabajo y el consumo con el proveedor antes de activar Automático o Inteligente.
+
+Después de activar el código use el reinicio coordinado por el despliegue supervisado. Si se necesita una comprobación o una recarga manual autorizada desde la cuenta de aplicación, use el controlador vigente.
+
+\`\`\`bash
+cd /home/esmultiservicios/public_html/zynkocloud.app
+test -f storage/websocket.systemd && test -f storage/websocket.supervised
+/usr/bin/systemctl is-active zynko-websocket.service
+bash bin/manage-websocket.sh status
+bash bin/manage-websocket.sh restart
+bash bin/manage-websocket.sh status
+/opt/cpanel/ea-php85/root/usr/bin/php bin/websocket-probe.php
+\`\`\`
+
+Ejecute restart solo al realizar la recarga manual. El controlador usa la unidad supervisada. Confirme el handshake público autenticado y una actualización real desde la Bandeja después de la prueba interna. La reproducción se comprueba con la IA apagada y un navegador que pueda decodificar el medio. No requiere instalar FFmpeg.
+
+### Avisos personales / Personal alerts
+
+En Correo y notificaciones, use Sonidos y notificaciones. La Bandeja enlaza al mismo formulario y abre ese componente en un modal para perfiles sin acceso a la administración de correo. Guarde las preferencias y pulse Probar aviso para solicitar permiso, reproducir al volumen actual y registrar un aviso de escritorio. El permiso está ligado al origen y al perfil del navegador. El sistema operativo puede silenciar o esconder avisos ya aceptados por Edge debido a No molestar, políticas o configuración del centro de notificaciones. Para el audio, interactúe primero con una pestaña de ZYNKO. Los ajustes se guardan por usuario. La deduplicación usa Web Locks y datos del perfil del navegador por empresa y usuario. Se requiere que ZYNKO siga abierto.
+
+Open Mail and notifications → Sounds and notifications. Save personal preferences, then use Test alert to grant permission and check audio at the selected volume. If mail administration is unavailable, Inbox opens the same settings form. Sign in and interact with a ZYNKO tab to allow browser audio. Browser permission and operating-system notification settings govern native display. An open ZYNKO tab is required. See [browser permission behavior](https://developer.mozilla.org/en-US/docs/Web/API/Notification/requestPermission_static) and [audio autoplay rules](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Autoplay).

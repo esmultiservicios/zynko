@@ -74,7 +74,7 @@
      const editor=form.querySelector('.zynko-rte-editor');
      if(!field||field.value)return;
      field.value=draft.plain;
-     if(editor){editor.textContent=draft.plain;editor.dispatchEvent(new Event('input',{bubbles:true}));}
+     if(field.zynkoRender)field.zynkoRender();else if(editor){editor.textContent=draft.plain;editor.dispatchEvent(new Event('input',{bubbles:true}));}
      else field.dispatchEvent(new Event('input',{bubbles:true}));
    }catch{}
  }

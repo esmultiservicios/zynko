@@ -14,8 +14,8 @@ $specific=$policies['channel_'.$scope]??null;
 $p=$specific??$policies['channel_0']??NivoAttention::defaults();
 $t=$nivoPageText;
 $active=$p['enabled']&&$p['mode']!=='human'&&!empty($botcfg['enabled']);
-$toggle=static function($key,$label)use($p){?>
-<label class="switch-line"><input type="checkbox" name="<?=$key?>" <?=$p[$key]?'checked':''?>><span class="switch-control" aria-hidden="true"></span><span class="switch-label-text"><?=$label?></span></label>
+$toggle=static function($key,$label)use(&$p){?>
+<label class="switch-line"><input type="checkbox" name="<?=$key?>" <?=!empty($p[$key])?'checked':''?>><span class="switch-control" aria-hidden="true"></span><span class="switch-label-text"><?=$label?></span></label>
 <?php };?>
 <section id="attention-policy" class="panel spaced nivo-section">
 <div class="panel-head premium-card-head"><span class="premium-card-head-icon"><i class="fa-solid fa-robot"></i></span><div><b><?=$t('Política de atención','Service policy')?> · NIVO IA</b><small><?=$specific?$t('Configuración propia','Custom settings'):($scope?$t('Hereda la política general','Inherits general policy'):$t('Configuración independiente por empresa','Company-specific configuration'))?></small></div>
@@ -48,5 +48,17 @@ $toggle=static function($key,$label)use($p){?>
 <button type="submit" value="simulate" class="soft"><i class="fa-solid fa-play"></i> <?=$t('Simular','Simulate')?></button>
 <button type="submit" value="save" class="primary"><i class="fa-solid fa-floppy-disk"></i> <?=$t('Guardar','Save')?></button>
 </div><output aria-live="polite"></output>
+</form>
+<?php $p=(new NivoMedia($db,dirname(__DIR__,3)))->policy($tid);?>
+<form id="mediaPolicyForm" class="panel spaced">
+<div class="panel-head premium-card-head"><span class="premium-card-head-icon"><i class="fa-solid fa-brain"></i></span><div><b><?=$t('Inteligencia multimedia','Media intelligence')?></b><small>NIVO IA · <?=$t('Configuración de empresa para canales autorizados','Company settings for authorized channels')?></small></div></div>
+<input type="hidden" name="csrf" value="<?=$esc(authCsrfToken())?>"><input type="hidden" name="action" value="media_policy">
+<?php foreach(['audio'=>$t('Transcripción de audios','Audio transcription'),'video'=>$t('Transcripción de videos','Video transcription'),'visual'=>$t('Análisis visual de videos','Visual video analysis'),'translation'=>$t('Traducción de transcripciones','Translate transcripts'),'summary'=>$t('Resumen inteligente','Smart summary'),'context'=>$t('Usar contenido en conversaciones','Use content in conversations')] as $key=>$label)$toggle($key,$label);?>
+<label class="field"><?=$t('Idioma de resultados','Output language')?><select class="select2" name="locale"><option value="es">Español</option><option value="en" <?=($p['locale']??'')==='en'?'selected':''?>>English</option></select></label>
+<fieldset><legend><?=$t('Modo de procesamiento','Processing mode')?></legend>
+<?php foreach(['manual'=>$t('Manual, cuando el agente lo solicite','Manual, at the agent’s request'),'auto'=>$t('Automático al recibir contenido','Automatic on receipt'),'smart'=>$t('Inteligente, cuando NIVO necesite contexto','Smart, when NIVO needs context')] as $id=>$label):?>
+<label><input type="radio" name="mode" value="<?=$id?>" <?=$p['mode']===$id?'checked':''?>> <?=$label?></label><?php endforeach?></fieldset>
+<small><i class="fa-solid fa-wallet"></i> <?=$t('Los modos automático e inteligente autorizan enviar audio y fotogramas habilitados al proveedor externo sin confirmación individual. Se aplican límites y costos de IA.','Automatic and smart modes authorize sending enabled audio and frames to the external provider without individual confirmation. AI limits and charges apply.')?></small>
+<div class="form-actions"><button type="submit" class="primary"><i class="fa-solid fa-floppy-disk"></i> <?=$t('Guardar multimedia','Save media settings')?></button></div>
 </form>
 </section>

@@ -1385,7 +1385,7 @@
     return attachmentCache.get(id);
   }
 
-  function add(shadow, body, direction, who, autoScroll = true, media = [], messageId = 0) {
+  function add(shadow, body, direction, who, autoScroll = true, media = [], messageId = 0, runs = null) {
     const message = document.createElement('div');
     const stamp = state.widget?.experience?.show_timestamps
       ? `<span class="stamp">${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>`
@@ -1407,6 +1407,14 @@
 
     message.className = `m ${direction}`;
     let display=body?esc(body):'';
+    if(direction==='in'&&Array.isArray(runs)){
+      display=runs.map(([kind,text])=>{
+        const value=esc(String(text));
+        if(kind==='link'&&/^https?:\/\//i.test(text))return '<a target="_blank" rel="noopener noreferrer" href="'+value+'">'+value+'</a>';
+        if(kind==='pre')kind='code';
+        return ['strong','em','del','code'].includes(kind)?'<'+kind+'>'+value+'</'+kind+'>':value;
+      }).join('');
+    }
     if(direction==='in'){
       const welcome=String(body||'').match(/^(¡Bienvenido a |Welcome to )([^\n]+?)(!.*?\n)(Soy |I’m )(NIVO)(?=,)/u);
       if(welcome)display=esc(welcome[1])+'<strong>'+esc(welcome[2])+'</strong>'+esc(welcome[3]+welcome[4])+
@@ -1451,7 +1459,7 @@
   function cleanHumanMessageBody(message) {
     let body = String(message?.body || '');
     if (String(message?.direction || '') === 'out' && String(message?.sender_type || '') !== 'bot') {
-      body = body.replace(/\\n/g, '\n').replace(/^\*\*[^\n]+\*\*\s*\n?/u, '').trim();
+      body = body.replace(/\\n/g, '\n').replace(/^\*\*(?:Agente|Agent)\s*[-·:]\s*[^\n]+\*\*\s*\n?/iu, '').trim();
     }
     return body;
   }
@@ -1552,7 +1560,7 @@
           message.direction === 'in' ? 'out' : 'in',
           messageAuthorLabel(message),
           false,
-          (()=>{try{return Array.isArray(message.media_json)?message.media_json:JSON.parse(message.media_json||'[]')}catch(_){return []}})(), message.id
+          (()=>{try{return Array.isArray(message.media_json)?message.media_json:JSON.parse(message.media_json||'[]')}catch(_){return []}})(), message.id, message.runs
         );
         if (privateEndpoint && bubble && message.direction === 'out' && typeof message.help_url === 'string') {
           const linkUrl = new URL(message.help_url, apiUrl);

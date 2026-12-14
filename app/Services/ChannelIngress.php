@@ -197,6 +197,12 @@ final class ChannelIngress
                     $record('routing',($echo?'echo_':'').($apiOnlyConversation?'api':'inbox').($conv?'_existing':'_new'));
                 }
             }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();$record('rejected',$e instanceof OverflowException?'chat_limit':'processing_failed');throw $e;}
+            if(!$echo&&!$historical&&empty($ev['passive'])&&!$apiOnlyConversation&&$mid&&$kind==='message'&&!empty($media)){
+                try{
+                    require_once __DIR__.'/NivoMedia.php';
+                    (new NivoMedia($this->pdo,$this->root))->incoming($tid,$cid,$mid,$media,$text);
+                }catch(Throwable $e){error_log('NIVO multimedia enqueue: '.get_class($e));}
+            }
             // Never respond to a historical message, an echo, a reaction, or media without a text caption.
             if($echo||$historical||!empty($ev['passive'])||!$mid||$kind!=='message'||in_array($ev['message_type']??'text',['reaction','location','contacts'],true)||(!empty($ev['media'])&&preg_match('/^\[[^\]]+\]$/D',$text)))continue;
             if(!$apiOnlyConversation)$this->automate($ch,$cid,$mid,$text,$name);
@@ -303,9 +309,10 @@ final class ChannelIngress
                 if(!empty($engine['handoff'])&&$current['configured']&&$current['policy']['transfer']){
                     $this->pdo->prepare("UPDATE conversations SET status='pending' WHERE tenant_id=? AND id=?")->execute([$tid,$cid]);
                     NivoAttention::hold($this->pdo,$tid,$cid,'transfer');
+                    zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'reason'=>'handoff'],'conversation',(string)$cid);
                 }
                 if($reply===''){
-                    zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'reason'=>'handoff'],'conversation',(string)$cid);
+                    if(empty($current['configured']))zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'reason'=>'handoff'],'conversation',(string)$cid);
                     $this->pdo->commit();
                     return;
                 }

@@ -324,8 +324,86 @@
 (()=>{
  const english=document.documentElement.lang==='en';
  const uiText=(es,en)=>english?en:es;
- const EXCLUDE='[hidden],.legal-html-source,[data-no-rte],.swal2-textarea,.select2-search__field,.select2-search textarea';
+ const EXCLUDE='[hidden],.legal-html-source,[data-no-rte],.swal2-textarea:not([data-message-format]),.select2-search__field,.select2-search textarea';
  const esc=s=>String(s??'').replace(/[&<>\"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[m]||m));
+ // Only conversational fields use the channel grammar. Keep native editing and undo history.
+ const markers={B:'*',STRONG:'*',I:'_',EM:'_',S:'~',STRIKE:'~',DEL:'~',CODE:'`',PRE:'```'};
+ const syntax=/\\[*_~`\\]|```[\s\S]+?```|`[^`\n]+`|https?:\/\/[^\s<>]+|^(?:[-*+] |\d+\. |> )|(?<![\p{L}\p{N}*_~\\])(\*\*|__|~~|\*|_|~)(?=\S)([^\n]*?\S)\1(?![\p{L}\p{N}*_~])/gmu;
+ const formatted=value=>{
+   let html='',pos=0;
+   for(const m of value.matchAll(syntax)){
+     const [raw,mark,inner]=m;
+     html+=esc(value.slice(pos,m.index));pos=m.index+raw.length;
+     if(mark&&!inner.includes(mark[0])&&!inner.endsWith('\\')){
+        const tag={'*':'b','_':'i','~':'s'}[mark[0]];
+        html+='<'+tag+'>'+esc(inner)+'</'+tag+'>';
+     }else if(raw.startsWith('`')){
+        const n=raw.startsWith('```')?3:1;
+        html+='<code data-length="'+n+'">'+esc(raw.slice(n,-n))+'</code>';
+     }else if(raw.startsWith('http'))html+='<a href="'+esc(raw)+'" rel="noopener noreferrer" target="_blank">'+esc(raw)+'</a>';
+     else if(['* ','- ','+ '].includes(raw))html+='• ';
+     else if(raw==='> ')html+='<span data-quote="1">❯ </span>';
+     else html+=esc(raw);
+   }
+   return (html+esc(value.slice(pos))).replace(/\r?\n/g,'<br>');
+ };
+ function serialize(root){
+   let out='',block=false;
+   for(const node of root.childNodes){
+     if(node.nodeType===3){
+       if(block&&!node.data.trim())continue;
+       if(block)out+='\n';
+       block=false;out+=node.data.replace(/\u200b/g,'');continue;
+     }
+     const tag=node.tagName;
+     if(!tag||/^(SCRIPT|STYLE|TEMPLATE|OBJECT|IFRAME|SVG|NOSCRIPT)$/.test(tag))continue;
+     if(tag==='BR'){out+='\n';block=false;continue}
+     if(tag==='SPAN'&&node.dataset.quote==='1'&&node.textContent==='❯ '){out+='> ';continue}
+     const line=/^(DIV|P|LI|UL|OL|H[1-6]|BLOCKQUOTE|PRE)$/.test(tag);
+     if((block||line)&&out&&!out.endsWith('\n'))out+='\n';
+     block=line;
+     let value=tag==='PRE'?node.textContent:serialize(node);
+     if(tag==='LI')out+=root.tagName==='OL'?(Array.from(root.children).indexOf(node)+1)+'. ':'- ';
+     if(tag==='BLOCKQUOTE')value=value.replace(/^/gm,'> ');
+     if(tag==='A'&&/^https?:\/\//i.test(node.getAttribute('href')||'')&&node.getAttribute('href')!==value)value+=' '+node.getAttribute('href');
+     const marker=tag==='CODE'&&node.dataset.length==='3'?'```':markers[tag];
+     if(marker&&value.trim()&&!(value.startsWith(marker)&&value.endsWith(marker)))value=value.replace(/^(\s*)([\s\S]*?)(\s*)$/,(_,a,b,c)=>a+marker+b+marker+c);
+     out+=value;
+   }
+   return out.replace(/^• /gm,'- ').replace(/^❯ /gm,'> ');
+ }
+ function bindMessage(editor,ta,status){
+   const type=document.querySelector('#messages')?.dataset.channelType;
+   if(ta.id==='messageInput'){
+     const label={whatsapp:'WhatsApp',webchat:'NIVO Web Chat',messenger:'Messenger',instagram:'Instagram',telegram:'Telegram'}[type]||uiText('texto plano','plain text');
+     status.firstChild.lastChild.textContent=uiText(' Formato adaptado a ',' Format adapted to ')+label;
+   }
+   editor.addEventListener('drop',e=>{if(e.dataTransfer?.types.includes('text/html'))e.preventDefault()});
+   editor.addEventListener('paste',event=>{
+      const clip=event.clipboardData;
+      if(!clip?.types.includes('text/plain')&&!clip?.types.includes('text/html'))return;
+      event.preventDefault();
+      let text=clip.getData('text/plain');
+      const fragment=document.createElement('template');
+      fragment.innerHTML=clip.getData('text/html');
+      if(!text||fragment.content.querySelector('strong,b,i,em,del,s,code,pre,li,a,blockquote'))text=serialize(fragment.content)||text;
+      document.execCommand('insertHTML',false,formatted(text));
+   });
+   editor.addEventListener('beforeinput',event=>{
+     if(event.inputType!=='insertText'||event.isComposing||!event.cancelable||!event.data)return;
+     const sel=getSelection(),node=sel.anchorNode;
+     if(!sel.isCollapsed||node?.nodeType!==3||!editor.contains(node)||node.parentElement.closest('pre,code,a'))return;
+     const previous=node.data.slice(0,sel.anchorOffset),candidate=previous+event.data;
+     const m=Array.from(candidate.matchAll(syntax)).pop();
+     if(!m||m.index>previous.length||m.index+m[0].length!==candidate.length||/^[\p{L}\p{N}*_~]/u.test(node.data.slice(sel.anchorOffset)))return;
+     const html=formatted(m[0]);
+     if(html===esc(m[0])||m[0].startsWith('http'))return;
+     event.preventDefault();
+     sel.setBaseAndExtent(node,m.index,node,sel.anchorOffset);
+     // Keep the next character outside the style, including in Chromium's undo stack.
+     document.execCommand('insertHTML',false,html+'\u200b');
+   });
+ }
  const enhance=ta=>{
   if(!ta||ta.dataset.zynkoRteReady==='1'||ta.matches(EXCLUDE)||ta.closest('.legal-rich-editor-shell,.zynko-rte-shell,.select2-container,.select2-dropdown,.select2-search'))return;
   if(ta.type==='hidden'||getComputedStyle(ta).display==='none')return;
@@ -336,7 +414,15 @@
   const editor=document.createElement('div');editor.className='zynko-rte-editor';editor.contentEditable='true';editor.spellcheck=true;editor.setAttribute('role','textbox');editor.setAttribute('aria-multiline','true');editor.dataset.placeholder=ta.placeholder||uiText('Escribe aquí…','Write here…');
   const status=document.createElement('div');status.className='zynko-rte-status';status.innerHTML=`<span><i class="fa-solid fa-pen-nib"></i> ${uiText('Editor de texto enriquecido','Rich text editor')}</span><span class="zynko-rte-count"></span>`;
   ta.parentNode.insertBefore(shell,ta);shell.append(toolbar,editor,status,ta);ta.classList.add('zynko-rte-native');
-  const render=()=>{editor.innerHTML='';const lines=String(ta.value||'').split(/\r?\n/);lines.forEach((line,i)=>{const d=document.createElement('div');if(!line&&i===lines.length-1)d.innerHTML='<br>';else d.textContent=line;editor.appendChild(d)});updateCount()};
+  const smart=ta.matches('#messageInput,#quickReplyBody,[data-message-format]');
+  if(smart){
+    bindMessage(editor,ta,status);
+    if(ta.id==='quickReplyBody'){
+      const legacy=ta.form?.querySelector('.whatsapp-format-toolbar');
+      legacy?.addEventListener('mousedown',event=>event.preventDefault());
+    }
+  }
+  const render=()=>{if(smart){editor.innerHTML=formatted(ta.value);updateCount();return}editor.innerHTML='';const lines=String(ta.value||'').split(/\r?\n/);lines.forEach((line,i)=>{const d=document.createElement('div');if(!line&&i===lines.length-1)d.innerHTML='<br>';else d.textContent=line;editor.appendChild(d)});updateCount()};
   const count=shell.querySelector('.zynko-rte-count');
   const formatter=new Intl.NumberFormat(english?'en-US':'es-HN');
   const updateCount=()=>{
@@ -344,8 +430,12 @@
     const label=length===1?uiText('carácter','character'):uiText('caracteres','characters');
     count.textContent=formatter.format(length)+' '+label;
   };
-  const sync=()=>{let val=(editor.innerText||'').replace(/\u00a0/g,' ');if(!val.trim()&&!editor.querySelector('img,video,iframe'))val='';const max=parseInt(ta.getAttribute('maxlength')||'0',10);if(max>0&&val.length>max){val=val.slice(0,max);ta.value=val;render();return}ta.value=val;ta.dispatchEvent(new Event('input',{bubbles:true}));updateCount()};
-  editor.addEventListener('input',sync);toolbar.querySelectorAll('[data-rte-cmd]').forEach(b=>b.addEventListener('click',()=>{editor.focus();document.execCommand(b.dataset.rteCmd,false,null);sync()}));toolbar.querySelectorAll('[data-rte-align]').forEach(b=>b.addEventListener('click',()=>{editor.focus();document.execCommand({left:'justifyLeft',center:'justifyCenter',justify:'justifyFull'}[b.dataset.rteAlign]||'justifyLeft',false,null);sync()}));toolbar.querySelector('.zynko-rte-format')?.addEventListener('change',e=>{editor.focus();document.execCommand('formatBlock',false,e.target.value==='h4'?'H4':'DIV');sync()});toolbar.querySelector('[data-rte-link]')?.addEventListener('click',async()=>{const r=await Swal.fire({title:uiText('Agregar enlace','Add link'),input:'url',inputPlaceholder:uiText('https://ejemplo.com','https://example.com'),showCancelButton:true,confirmButtonText:uiText('Agregar','Add'),cancelButtonText:uiText('Cancelar','Cancel'),allowOutsideClick:false});if(r.isConfirmed&&r.value){editor.focus();document.execCommand('createLink',false,r.value);sync()}});
+  if(smart){
+    ta.zynkoRender=render;
+    ta.form?.addEventListener('reset',()=>queueMicrotask(render));
+  }
+  const sync=()=>{let val=(smart?serialize(editor):editor.innerText||'').replace(/\u00a0/g,' ');if(!val.trim()&&!editor.querySelector('img,video,iframe'))val='';const max=parseInt(ta.getAttribute('maxlength')||'0',10);if(max>0&&val.length>max){val=val.slice(0,max);ta.value=val;render();return}ta.value=val;ta.dispatchEvent(new Event('input',{bubbles:true}));updateCount()};
+  editor.addEventListener('input',sync);toolbar.querySelectorAll('[data-rte-cmd]').forEach(b=>b.addEventListener('click',()=>{editor.focus();document.execCommand(b.dataset.rteCmd,false,null);sync()}));toolbar.querySelectorAll('[data-rte-align]').forEach(b=>b.addEventListener('click',()=>{editor.focus();document.execCommand({left:'justifyLeft',center:'justifyCenter',justify:'justifyFull'}[b.dataset.rteAlign]||'justifyLeft',false,null);sync()}));toolbar.querySelector('.zynko-rte-format')?.addEventListener('change',e=>{editor.focus();document.execCommand('formatBlock',false,e.target.value==='h4'?'H4':'DIV');sync()});toolbar.querySelector('[data-rte-link]')?.addEventListener('click',async()=>{const r=await Swal.fire({title:uiText('Agregar enlace','Add link'),input:'url',inputPlaceholder:uiText('https://ejemplo.com','https://example.com'),showCancelButton:true,confirmButtonText:uiText('Agregar','Add'),cancelButtonText:uiText('Cancelar','Cancel'),allowOutsideClick:false});if(r.isConfirmed&&/^https?:\/\//i.test(r.value)){editor.focus();document.execCommand('createLink',false,r.value);sync()}});
   ta.addEventListener('invalid',()=>{setTimeout(()=>editor.focus(),0)});ta.form?.addEventListener('submit',sync,true);render();
  };
  const scan=root=>root.querySelectorAll?.('textarea:not(.legal-html-source):not([hidden]):not([data-no-rte])').forEach(enhance);

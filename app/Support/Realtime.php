@@ -140,18 +140,19 @@ function zynkoInboxNotificationFeed(PDO $pdo, int $tenantId, ?int $after): array
         $q->execute([$tenantId]);
         return ['cursor'=>(string)$q->fetchColumn(),'events'=>[]];
     }
-    $q = $pdo->prepare("SELECT e.id AS event_id, m.id, m.conversation_id, m.body, m.type, m.media_json, tr.sent_utc, ch.type AS channel_type, ct.name AS contact_name
+    $q = $pdo->prepare("SELECT e.id AS event_id, e.event_type, m.id, c.id AS conversation_id,
+        m.body, m.type, m.media_json, ch.type AS channel_type, ct.name AS contact_name
         FROM realtime_events e
-        JOIN messages m ON m.tenant_id=e.tenant_id AND m.id=CAST(e.entity_id AS UNSIGNED)
-        JOIN conversations c ON c.tenant_id=m.tenant_id AND c.id=m.conversation_id
+        LEFT JOIN messages m ON e.event_type='message.created' AND m.tenant_id=e.tenant_id AND m.id=CAST(e.entity_id AS UNSIGNED)
+        JOIN conversations c ON c.tenant_id=e.tenant_id AND c.id=CASE WHEN e.event_type='message.created'
+            THEN m.conversation_id ELSE CAST(e.entity_id AS UNSIGNED) END
         JOIN channels ch ON ch.tenant_id=c.tenant_id AND ch.id=c.channel_id
         JOIN contacts ct ON ct.tenant_id=c.tenant_id AND ct.id=c.contact_id
-        LEFT JOIN inbox_message_trace tr ON tr.message_id=m.id AND tr.tenant_id=m.tenant_id
-        WHERE e.tenant_id=? AND e.id>? AND e.event_type='message.created'
-          AND e.created_at >= NOW() - INTERVAL 15 MINUTE
-          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.historical')),'false')<>'true'
+        WHERE e.tenant_id=? AND e.id>? AND e.created_at >= NOW() - INTERVAL 15 MINUTE
           AND c.api_only=0 AND c.deleted_at IS NULL AND c.archived_at IS NULL
-          AND m.direction='in'
+          AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.historical')),'false')<>'true'
+          AND ((e.event_type='message.created' AND m.direction='in' AND m.sender_type='contact' AND m.meta_coexistence_revoked=0)
+            OR (e.event_type IN ('conversation.updated','conversation.assigned') AND JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.reason'))='handoff'))
         ORDER BY e.id LIMIT 51");
     $q->execute([$tenantId,$after]);
     $rows=$q->fetchAll(PDO::FETCH_ASSOC);
@@ -162,7 +163,9 @@ function zynkoInboxNotificationFeed(PDO $pdo, int $tenantId, ?int $after): array
         $plan??=zynkoPlanContext($pdo,$tenantId);
         if(!zynkoPlanAllowsChannel($plan,$row['channel_type']))continue;
         $row['contact_name']=OmniIdentity::label($row['channel_type'],(string)$row['contact_name']);
-        $events[]=['event'=>'message.created','data'=>['contact_name'=>$row['contact_name'],'message'=>$row+['direction'=>'in']]];
+        $events[]=['id'=>(string)$after,'event'=>$row['event_type'],'data'=>[
+            'conversation_id'=>$row['conversation_id'],'channel_type'=>$row['channel_type'],'contact_name'=>$row['contact_name'],
+            'message'=>$row['id']?$row+['direction'=>'in']:null]];
     }
     return ['cursor'=>(string)$after,'events'=>$events,'more'=>count($rows)>50];
 }
@@ -217,6 +220,8 @@ function zynkoInboxMessages(PDO $pdo,int $tenant,int $conversation,int $user=0,?
         $row['source']=InboxMessageTrace::presentation($row,$english);
         $row['display_body']=InboxMessageTrace::displayBody($row);
         $row['whatsapp_html']=InboxMessageTrace::whatsappHtml($row['display_body']);
+        if($row['direction']==='out'&&$row['origin']!=='api'&&in_array($row['sender_type'],['user','bot'],true))
+            $row['plain_body']=MessageFormat::encode($row['display_body'],'plain');
         $row['order_epoch']=InboxMessageTrace::orderEpoch($row['sent_utc'],$row['sent_at'],$zone);
         unset($row['api_key_id'],$row['api_name'],$row['edited_epoch']);
         $lookup[(int)$row['id']]=[
