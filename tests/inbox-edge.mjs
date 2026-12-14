@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [edge, origin, evidence] = process.argv.slice(2);
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { password } = JSON.parse(input);
+const { password, incoming } = JSON.parse(input);
 const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
 const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
     '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
@@ -33,6 +33,7 @@ try {
     ws = new WebSocket(targets.find(target => target.type === 'page').webSocketDebuggerUrl);
     const tasks = new Map();
     const errors = [];
+    let receivedLiveMessage=false;
     let next = 0;
     ws.addEventListener('message', ({ data }) => {
         const event = JSON.parse(data);
@@ -47,6 +48,9 @@ try {
         } else if (event.method === 'Network.responseReceived' &&
             event.params.response.url.startsWith(origin) && event.params.response.status >= 500) {
             errors.push('HTTP ' + event.params.response.status + ' ' + event.params.response.url);
+        } else if (event.method === 'Network.webSocketFrameReceived') {
+            const payload=event.params.response.payloadData;
+            if (payload.includes('QA entrada durante lectura')) receivedLiveMessage=true;
         }
     });
     await new Promise((resolve, reject) => {
@@ -92,7 +96,8 @@ try {
             document.querySelector('.inbox-browser-notification-toggle') &&
             document.querySelector('.inbox-browser-notification-sound') &&
             document.querySelector('#messages [data-message-action="menu"]') &&
-            document.querySelector('#messages').textContent.includes('QA entrada firmada'))`, 'complete Inbox at ' + width);
+            document.querySelector('#messages').textContent.includes('QA entrada firmada') &&
+            document.querySelector('#messages').textContent.includes('QA salida WhatsApp Business'))`, 'complete Inbox at ' + width);
         if (width === 1440) {
             await evaluate("document.querySelector('.inbox-browser-notification-toggle').click()");
             await waitFor("!document.querySelector('.inbox-browser-notification-sound').hidden", 'enabled alerts and sound control');
@@ -110,8 +115,27 @@ try {
     }
     await command('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click(); true`);
-    await click('#messages [data-message-id="2"] [data-message-action="menu"]');
-    await waitFor("document.querySelector('#inboxMessageContextMenu').getAttribute('aria-hidden') === 'false'", 'message menu');
+    await waitFor("Boolean(document.querySelector('#messages[data-history-ready]'))", 'ready conversation history');
+    await waitFor("document.querySelector('#realtimePill')?.textContent.includes('Tiempo real')", 'authenticated WebSocket');
+    await evaluate("document.querySelector('#messages').scrollTop = 0");
+    const delivered = await fetch(origin + 'provider-webhook.php', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': incoming.signature },
+        body: incoming.body,
+    });
+    if (!delivered.ok) throw Error('Signed QA ingress failed: ' + delivered.status);
+    await until(() => receivedLiveMessage, 'signed ingress on WebSocket');
+    await waitFor("document.querySelector('#messages').textContent.includes('QA entrada durante lectura') && !document.querySelector('[data-inbox-latest]').hidden", 'new message shortcut while reading earlier messages');
+    if (await evaluate("document.querySelector('#messages').scrollTop > 20")) throw Error('Earlier reading position was lost');
+    await click('[data-inbox-latest]');
+    await waitFor("document.querySelector('[data-inbox-latest]').hidden", 'jump to newest message');
+    console.log('OK Edge kept the reading position and exposed the newest-message shortcut');
+    const echoMenu = "[...document.querySelectorAll('#messages .message-wrap')].find(row=>row.textContent.includes('QA salida WhatsApp Business')).querySelector('[data-message-action=menu]')";
+    await evaluate(echoMenu + ".scrollIntoView({block:'nearest'})");
+    await waitFor(`(() => {
+        const menu=document.querySelector('#inboxMessageContextMenu');
+        if(menu.getAttribute('aria-hidden')==='true') ${echoMenu}.click();
+        return menu.getAttribute('aria-hidden')==='false';
+    })()`, 'message menu on delivered Business App echo');
     await click('#inboxMessageContextMenu [data-message-action="info"]');
     await waitFor("Boolean(document.querySelector('#inboxMessageInfoRows [data-delivery=delivered]'))", 'delivery record in modal');
     console.log('OK Edge message menu and actual delivery trace');

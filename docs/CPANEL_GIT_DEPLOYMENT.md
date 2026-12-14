@@ -1,5 +1,13 @@
 # ZYNKO · Git Deployment correcto en cPanel
 
+## 2.31.189 · Publicación de Bandeja y Coexistence
+
+Conserva PHP 8.5.13, el respaldo privado, el esquema vigente de v2.31.188 y `allow_additive=false`. El candidato no agrega DDL. Ejecuta la regresión autenticada de Bandeja y `tests/maintenance-http.py` con Apache de Laragon antes de autorizar la publicación. El ejecutor conserva el preflight y la sonda firmada de lectura de Bandeja. Usa **Update from Remote → Deploy HEAD Commit** y confirma el SHA y el resultado de la publicación.
+
+Comprueba un entrante, una respuesta citada y un mensaje saliente desde WhatsApp Business con una cuenta de prueba autorizada. Verifica destino, origen, hora de la empresa y deduplicación. Si el eco anterior sigue sin aparecer, usa la [consulta de diagnóstico](BANDEJA-TRAZABILIDAD.md#diagnóstico-de-solo-lectura) antes de plantear cualquier recuperación de datos.
+
+**English.** No schema delta is required from v2.31.188. Keep the current PHP runtime, verified backup and signed Inbox health check. Run the authenticated Inbox and Apache maintenance regressions before publishing. After cPanel confirms the SHA, verify an incoming WhatsApp message, a quoted reply and an outbound Business App echo with an authorized test account.
+
 ## 2.31.188 · Aceptación de Bandeja / Inbox release checks
 
 1. Ensaya la instalación limpia y las actualizaciones desde los esquemas soportados con un servidor de base de datos aislado en loopback y PHP 8.5.13. Ejecuta `python tests/inbox-http.py --php RUTA_PHP --mysql RUTA_CLIENTE_SQL --port PUERTO_QA --edge RUTA_EDGE`. Usa Python 3.10+ y Node.js 22+ para el recorrido en Edge. Repite con MySQL y MariaDB y agrega `--baseline SHA` para cada origen de actualización. El usuario temporal de base de datos necesita permisos para crear, usar y retirar la base de prueba generada. Si hacen falta, pasa `ZYNKO_TEST_DB_USER` y `ZYNKO_TEST_DB_PASS` por el entorno del proceso. Conserva la salida. El ensayo comprueba HTML autenticado, lectura de hilos, citas, acciones, aislamiento, envío interno y recepción firmada, además de escritorio, tableta y móvil oscuro con Edge. Usa `--evidence DIRECTORIO_QA` para guardar capturas fuera del checkout.

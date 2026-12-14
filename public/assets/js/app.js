@@ -27,6 +27,15 @@ const zynkoSectionHistory=(resolve,show)=>{
 };
 const zynkoUiLang=(es,en)=>document.documentElement.lang==='en'?en:es;
 
+let zynkoPauseUntil=0;
+const zynkoRetryDelay=()=>Math.max(0,zynkoPauseUntil-Date.now());
+function zynkoObserveRetry(response){
+  const header=response.headers.get('Retry-After');
+  if(response.status!==503||!header)return;
+  const seconds=/^\d+$/.test(header)?Number(header):(Date.parse(header)-Date.now())/1000;
+  if(Number.isFinite(seconds))zynkoPauseUntil=Math.max(zynkoPauseUntil,Date.now()+Math.max(1000,seconds*1000));
+}
+
 // Retry only operations the server explicitly stopped at its identity gate.
 let zynkoIdentityDialog=null;
 async function zynkoAuthenticatedFetch(url,options){
@@ -177,11 +186,12 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
   const emit=(name,detail)=>document.dispatchEvent(new CustomEvent(name,{detail}));
   const schedule=()=>{
     if(stopped||timer)return;
-    timer=setTimeout(()=>{timer=0;connect();},retry);
+    timer=setTimeout(()=>{timer=0;connect();},Math.max(retry,zynkoRetryDelay()));
     retry=Math.min(retry*2,15000);
   };
   const connect=async()=>{
     if(stopped||ws||connecting)return;
+    if(zynkoRetryDelay()){schedule();return;}
     clearTimeout(timer);timer=0;
     connecting=true;
     try{
@@ -189,6 +199,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
       initialToken=null;
       if(!token){
         const response=await fetch('?realtime_ticket=1',{credentials:'same-origin',cache:'no-store',redirect:'error',headers:{'X-ZYNKO-AJAX':'1'}});
+        zynkoObserveRetry(response);
         if(response.status===401||response.status===403){stopped=true;return;}
         if(!response.ok)throw new Error('Realtime unavailable');
         ({token}=await response.json());
@@ -224,12 +235,14 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  let enabled=preference(),cursor=null,pollTimer=null,fetching=false;
  const poll=async()=>{
    if(!enabled||fetching||Notification.permission!=='granted')return;
+   if(zynkoRetryDelay()){pollTimer=setTimeout(poll,zynkoRetryDelay());return;}
    fetching=true;
    let nextDelay=6500;
    try{
      const url=new URL('?page=inbox&browser_notifications=1',location.href);
      if(cursor!==null)url.searchParams.set('after',cursor);
      const response=await fetch(url,{cache:'no-store',credentials:'same-origin',headers:{'X-ZYNKO-AJAX':'1'}});
+     zynkoObserveRetry(response);
      if(response.status===401||response.status===403){enabled=false;syncButton();return;}
      if(!response.ok)throw new Error();
      const data=await response.json();
@@ -237,7 +250,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
      for(const event of data.events??[])notify(event);
      if(data.more)nextDelay=250;
    }catch(_){nextDelay=12000;}
-   finally{fetching=false;if(enabled)pollTimer=setTimeout(poll,nextDelay);}
+   finally{fetching=false;if(enabled)pollTimer=setTimeout(poll,Math.max(nextDelay,zynkoRetryDelay()));}
  };
  const syncPoll=()=>{clearTimeout(pollTimer);pollTimer=null;if(enabled)poll();else cursor=null;};
  window.addEventListener('storage',event=>{
@@ -1371,9 +1384,13 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
    const {box}=current();if(box){box.scrollTop=box.scrollHeight;latest(box,true);}
  });
  window.addEventListener('resize',()=>{const {box}=current();if(box)latest(box);},{passive:true});
+ const windowClocks=new WeakMap();
  const tickWindow=()=>{
    const el=document.querySelector('[data-inbox-window]');if(!el)return;
-   const expires=Number(el.dataset.expires),minutes=Math.max(0,Math.ceil((expires-Date.now()/1000)/60));
+   if(!windowClocks.has(el))windowClocks.set(el,[Number(el.dataset.serverEpoch)||Date.now()/1000,performance.now()]);
+   const [server,started]=windowClocks.get(el);
+   const elapsed=(performance.now()-started)/1000;
+   const expires=Number(el.dataset.expires),minutes=Math.max(0,Math.ceil((expires-server-elapsed)/60));
    const span=el.querySelector('span');
    let label=zynkoUiLang('Ventana de atención sin confirmar','Customer service window unconfirmed');
    if(expires&&minutes===0)label=zynkoUiLang('Ventana cerrada · Usa una plantilla aprobada','Window closed · Use an approved template');
@@ -1420,6 +1437,7 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
  const headers={'X-ZYNKO-AJAX':'1'};
  const read=async(url,options=headers)=>{
    const response=await fetch(url,{headers:options,cache:'no-store',credentials:'same-origin'});
+   zynkoObserveRetry(response);
    if(response.status===401||response.status===403)expired=true;
    return response;
  };
@@ -1454,7 +1472,11 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
      if(fact&&value&&fact.textContent!==value)fact.textContent=value;
    }
    const windowBar=box.parentElement.querySelector('[data-inbox-window]');
-   if(windowBar&&data.window){windowBar.dataset.expires=data.window.expires_at||0;tickWindow();}
+   if(windowBar&&data.window){
+     windowBar.dataset.expires=data.window.expires_at||0;
+     if(data.window.server_epoch)windowClocks.set(windowBar,[data.window.server_epoch,performance.now()]);
+     tickWindow();
+   }
    box.dataset.today=data.today;box.dataset.yesterday=data.yesterday;
    box.dataset.incomingSenderName=data.conversation.incoming_sender_name||'';
    const signature=JSON.stringify([data.today,box.dataset.incomingSenderName,data.messages]);
@@ -1498,7 +1520,7 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
        const next=queued?60:document.hidden?8000:connected?4500:2200;
        queued=false;refreshSoon(next);
      }
-   },delay);
+   },Math.max(delay,zynkoRetryDelay()));
  };
  document.addEventListener('zynko:realtime',event=>{
    const detail=event.detail;

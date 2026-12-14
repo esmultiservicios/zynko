@@ -51,10 +51,12 @@ function zynkoRealtimeMessage(PDO $pdo, int $tenantId, int $messageId): ?array
             o.last_error AS delivery_error,
             o.state AS outbox_state,
             m.sent_at,
+            tr.sent_utc,
             m.created_at
          FROM messages m
          LEFT JOIN users u ON u.id=m.sender_user_id
          LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id
+         LEFT JOIN inbox_message_trace tr ON tr.message_id=m.id AND tr.tenant_id=m.tenant_id
          WHERE m.tenant_id=? AND m.id=?
          LIMIT 1"
     );
@@ -135,12 +137,13 @@ function zynkoInboxNotificationFeed(PDO $pdo, int $tenantId, ?int $after): array
         $q->execute([$tenantId]);
         return ['cursor'=>(string)$q->fetchColumn(),'events'=>[]];
     }
-    $q = $pdo->prepare("SELECT e.id AS event_id, m.id, m.conversation_id, m.body, m.type, m.media_json, ch.type AS channel_type, ct.name AS contact_name
+    $q = $pdo->prepare("SELECT e.id AS event_id, m.id, m.conversation_id, m.body, m.type, m.media_json, tr.sent_utc, ch.type AS channel_type, ct.name AS contact_name
         FROM realtime_events e
         JOIN messages m ON m.tenant_id=e.tenant_id AND m.id=CAST(e.entity_id AS UNSIGNED)
         JOIN conversations c ON c.tenant_id=m.tenant_id AND c.id=m.conversation_id
         JOIN channels ch ON ch.tenant_id=c.tenant_id AND ch.id=c.channel_id
         JOIN contacts ct ON ct.tenant_id=c.tenant_id AND ct.id=c.contact_id
+        LEFT JOIN inbox_message_trace tr ON tr.message_id=m.id AND tr.tenant_id=m.tenant_id
         WHERE e.tenant_id=? AND e.id>? AND e.event_type='message.created'
           AND e.created_at >= NOW() - INTERVAL 15 MINUTE
           AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.historical')),'false')<>'true'
@@ -204,9 +207,7 @@ function zynkoInboxMessages(PDO $pdo,int $tenant,int $conversation,int $user=0,?
         $row['source']=InboxMessageTrace::presentation($row,$english);
         $row['display_body']=InboxMessageTrace::displayBody($row);
         $row['whatsapp_html']=InboxMessageTrace::whatsappHtml($row['display_body']);
-        $row['order_epoch']=$row['sent_utc']
-            ?(new DateTimeImmutable($row['sent_utc'],new DateTimeZone('UTC')))->getTimestamp()
-            :(new DateTimeImmutable($row['sent_at'],$zone))->getTimestamp();
+        $row['order_epoch']=InboxMessageTrace::orderEpoch($row['sent_utc'],$row['sent_at'],$zone);
         unset($row['api_key_id'],$row['api_name'],$row['edited_epoch']);
         $lookup[(int)$row['id']]=[
             'name'=>$row['inbound_name']?:$row['source']['title'],
@@ -252,6 +253,8 @@ function zynkoInboxNotificationContext(PDO $pdo, int $tenant, int $conversation,
     $preview=zynkoRealtimeMessage($pdo,$tenant,$message);
     if(!$preview||$preview['direction']!=='in'||(int)$preview['conversation_id']!==$conversation)return null;
     $chat['preview']=mb_substr(trim((string)$preview['body']),0,1000);
+    $chat['sent_utc']=$preview['sent_utc'];
+    $chat['sent_at']=InboxMessageTrace::format($preview['sent_utc'],InboxMessageTrace::zone($pdo,$tenant))??$preview['sent_at'];
     return $chat;
 }
 

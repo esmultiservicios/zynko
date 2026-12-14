@@ -7,8 +7,7 @@ final class InboxMessageTrace
 
     public static function record(PDO $db, int $tenant, int $message, array $trace=[]): void
     {
-        $stamp = (int)($trace['timestamp']??0);
-        $utc = $stamp>0 && $stamp<=time()+300 ? gmdate('Y-m-d H:i:s',$stamp) : gmdate('Y-m-d H:i:s');
+        $utc = gmdate('Y-m-d H:i:s',self::eventEpoch((int)($trace['timestamp']??0))??time());
         $providerQuote = (string)($trace['quote']??'');
         $db->prepare('INSERT INTO inbox_message_trace
             (tenant_id,message_id,sent_utc,origin,source_name,template_name,historical,quoted_provider_id,inbound_name)
@@ -24,7 +23,7 @@ final class InboxMessageTrace
     public static function delivery(PDO $db,int $tenant,int $message,string $status,int $timestamp=0): void
     {
         if(!in_array($status,['sent','delivered','read','failed'],true))return;
-        $utc=$timestamp>0&&$timestamp<=time()+300?gmdate('Y-m-d H:i:s',$timestamp):gmdate('Y-m-d H:i:s');
+        $utc=gmdate('Y-m-d H:i:s',self::eventEpoch($timestamp)??time());
         $db->prepare('INSERT IGNORE INTO inbox_message_delivery(tenant_id,message_id,status,observed_utc) VALUES(?,?,?,?)')
             ->execute([$tenant,$message,$status,$utc]);
     }
@@ -40,6 +39,18 @@ final class InboxMessageTrace
     public static function format(?string $utc, DateTimeZone $zone): ?string
     {
         return $utc ? (new DateTimeImmutable($utc,new DateTimeZone('UTC')))->setTimezone($zone)->format('Y-m-d H:i:s') : null;
+    }
+
+    public static function eventEpoch(int $timestamp): ?int
+    {
+        return $timestamp>0 && $timestamp<=time()+300 ? $timestamp : null;
+    }
+
+    /** Legacy civil time is for display and approximate ordering only. */
+    public static function orderEpoch(?string $utc, ?string $civil, DateTimeZone $zone): int
+    {
+        if(!$utc&&!$civil)return 0;
+        return (new DateTimeImmutable($utc?:$civil,$utc?new DateTimeZone('UTC'):$zone))->getTimestamp();
     }
 
     public static function quoteForSend(PDO $db,int $tenant,int $conversation,int $message): ?string
@@ -64,9 +75,10 @@ final class InboxMessageTrace
             AND t.origin='whatsapp_live' AND t.historical=0");
         $q->execute([$tenant,$conversation]);
         $utc=$q->fetchColumn();
-        if(!$utc)return ['state'=>'unknown','expires_at'=>null];
-        $expires=(new DateTimeImmutable((string)$utc,new DateTimeZone('UTC')))->getTimestamp()+86400;
-        return ['state'=>$expires>time()?'open':'closed','expires_at'=>$expires];
+        $now=time();
+        if(!$utc)return ['state'=>'unknown','expires_at'=>null,'server_epoch'=>$now];
+        $expires=self::orderEpoch((string)$utc,null,new DateTimeZone('UTC'))+86400;
+        return ['state'=>$expires>$now?'open':'closed','expires_at'=>$expires,'server_epoch'=>$now];
     }
 
     public static function projection(): string
@@ -93,10 +105,12 @@ final class InboxMessageTrace
         [$title,$detail,$icon]=match($message['origin']??null){
             'whatsapp_business'=>['WhatsApp Business',$text('Desde WhatsApp Business','From WhatsApp Business'),'fa-mobile-screen'],
             'flow'=>['Flow'.($label!==''?' · '.$label:''),$text('Flujo automático','Automated flow'),'fa-diagram-project'],
+            'nivo'=>[$text('NIVO IA','NIVO AI'),$text('Asistente automático','Automated assistant'),'fa-robot'],
+            'automation'=>[$text('Automatización','Automation'),$text('Regla automática','Automated rule'),'fa-bolt'],
             'api'=>[$label?:'API',$text('Enviado mediante API','Sent through API'),'fa-code'],
             'campaign'=>[$text('Campaña','Campaign').($label!==''?' · '.$label:''),$text('Campaña comercial','Campaign message'),'fa-bullhorn'],
             default=>match($message['sender_type']??''){
-                'bot'=>[$text('NIVO IA','NIVO AI'),$text('Asistente automático','Automated assistant'),'fa-robot'],
+                'bot'=>[$text('Respuesta automática','Automated reply'),'','fa-robot'],
                 'user'=>[$text('Agente','Agent').($sender!==''?' · '.$sender:''),$text('Desde ZYNKO','From ZYNKO'),'fa-display'],
                 default=>['','','fa-user'],
             },

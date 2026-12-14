@@ -121,12 +121,22 @@ function releaseGate(string $live,bool $public=false): string
 {
     if (strpbrk($live, "\r\n\"%\\") !== false) throw new RuntimeException('DocumentRoot no apto para la regla de mantenimiento.');
     $prefix=$public?'':'public/';
-    return "# ZYNKO RELEASE MAINTENANCE\nRewriteEngine On\nRewriteCond %{ENV:REDIRECT_STATUS} =503\nRewriteRule ^$prefix\\.zynko-release-maintenance\\.html$ - [END]\nRewriteCond %{REQUEST_METHOD} ^(?:GET|HEAD)$\nRewriteCond \"$live/storage/deployment.maintenance\" -f\nRewriteRule ^$prefix\\.zynko-release-status\\.json$ - [L]\nRewriteCond \"$live/storage/deployment.maintenance\" -f\nRewriteRule ^ - [R=503,END]\nRewriteRule ^(?:public/)?\\.zynko-release-maintenance\\.html$ - [F,END]\n# END ZYNKO RELEASE MAINTENANCE\n";
+    $aliases=$public?'':"RewriteRule ^assets/img/favicon\\.svg$ public/assets/img/favicon.svg [END]\n".
+        "RewriteCond \"$live/storage/deployment.maintenance\" -f\nRewriteRule ^\\.zynko-release-status\\.json$ public/.zynko-release-status.json [L]\n";
+    return "# ZYNKO RELEASE MAINTENANCE\nRewriteEngine On\nRewriteCond %{ENV:REDIRECT_STATUS} =503\nRewriteRule ^$prefix\\.zynko-release-maintenance\\.html$ - [END]\n".
+      $aliases."RewriteRule ^{$prefix}assets/img/favicon\\.svg$ - [END]\nRewriteCond %{REQUEST_METHOD} ^(?:GET|HEAD)$\nRewriteCond \"$live/storage/deployment.maintenance\" -f\nRewriteRule ^$prefix\\.zynko-release-status\\.json$ - [L]\nRewriteCond \"$live/storage/deployment.maintenance\" -f\nRewriteRule ^ - [R=503,END]\nRewriteRule ^(?:public/)?\\.zynko-release-maintenance\\.html$ - [F,END]\n# END ZYNKO RELEASE MAINTENANCE\n";
 }
 
 function releaseRemove(string $path): void
 {
     if (is_file($path) && !unlink($path)) throw new RuntimeException('No se pudo retirar un archivo del candidato.');
+}
+
+function releaseErrorDocument(): string
+{
+    return "\nErrorDocument 503 /public/.zynko-release-maintenance.html\n<IfModule mod_headers.c>\n".
+        "<Files .zynko-release-maintenance.html>\nHeader always set Retry-After \"15\"\nHeader always set Cache-Control \"no-store\"\n</Files>\n".
+        "<Files .zynko-release-status.json>\nHeader always set Cache-Control \"no-store\"\n</Files>\n</IfModule>\n";
 }
 
 if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;
@@ -157,7 +167,7 @@ try {
     $maintenancePage = releaseTarget($live, 'public/.zynko-release-maintenance.html');
     $gate = releaseGate($live);
     $gates=['.htaccess'=>$gate,'public/.htaccess'=>releaseGate($live,true)];
-    $errorDocument="\nErrorDocument 503 /public/.zynko-release-maintenance.html\n<IfModule mod_headers.c>\n<Files .zynko-release-maintenance.html>\nHeader always set Retry-After \"15\"\nHeader always set Cache-Control \"no-store\"\n</Files>\n<Files .zynko-release-status.json>\nHeader always set Cache-Control \"no-store\"\n</Files>\n</IfModule>\n";
+    $errorDocument=releaseErrorDocument();
 
     if ($command === 'prepare') {
         if (is_file($statePath) || is_file($maintenance)) throw new RuntimeException('Usa un directorio de respaldo nuevo y un sitio sin ventana activa.');

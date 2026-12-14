@@ -10,6 +10,7 @@ ErrorDocument 503 /public/maintenance.html
 </If>
 RewriteCond %{ENV:REDIRECT_STATUS} =503
 RewriteRule ^maintenance\.html$ - [END]
+RewriteRule ^assets/img/favicon\.svg$ - [END]
 RewriteCond %{DOCUMENT_ROOT} /public/?$ [NC]
 RewriteCond %{DOCUMENT_ROOT}/../storage/administrative.maintenance -f [OR]
 RewriteCond %{DOCUMENT_ROOT}/../storage/deployment.maintenance -f
@@ -19,6 +20,13 @@ RewriteCond %{DOCUMENT_ROOT}/storage/administrative.maintenance -f [OR]
 RewriteCond %{DOCUMENT_ROOT}/storage/deployment.maintenance -f
 RewriteRule ^ - [R=503,END]
 RewriteRule ^uploads/(?:chat|quick[-_]replies)(?:/|$) - [F,L,NC]
+</IfModule>
+
+<IfModule mod_headers.c>
+    <Files "maintenance.html">
+        Header always set Retry-After "15"
+        Header always set Cache-Control "no-store"
+    </Files>
 </IfModule>
 
 # Preserve Bearer Authorization for PHP during Apache internal rewrites.

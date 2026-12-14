@@ -91,6 +91,11 @@ final class ChannelProviderGateway
         $this->pdo->prepare("INSERT INTO channel_message_receipts(channel_id,tenant_id,provider_key,provider_id,destination,message_id) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE provider_id=VALUES(provider_id)")->execute([$cid,$tid,$key,$id,$destination,$mid]);
         $p=$this->pdo->prepare('SELECT delivery_status FROM channel_pending_status WHERE tenant_id=? AND channel_id=? AND provider_key=?');$p->execute([$tid,$cid,$key]);if($st=$p->fetchColumn())$this->applyStatus($ch,$id,(string)$st,$destination);
     }
+    public function registerBusinessEcho(array $channel,int $message,string $providerId,string $destination,int $timestamp): void
+    {
+        InboxMessageTrace::delivery($this->pdo,(int)$channel['tenant_id'],$message,'sent',$timestamp);
+        $this->rememberReceipt($channel,$message,$providerId,$destination);
+    }
     public function applyStatus(array $ch,string $id,string $status,string $destination='',int $errorCode=0,int $timestamp=0): void
     {
         if($id===''||!in_array($status,['sent','delivered','read','failed'],true))return;$tid=(int)$ch['tenant_id'];$cid=(int)$ch['id'];$key=$this->receiptKey($ch,$id,$destination);
@@ -107,7 +112,12 @@ final class ChannelProviderGateway
     private function aggregateReceipts(int $tid,int $mid): void
     {
         $q=$this->pdo->prepare('SELECT delivery_status FROM channel_message_receipts WHERE tenant_id=? AND message_id=?');$q->execute([$tid,$mid]);$states=$q->fetchAll(PDO::FETCH_COLUMN);if(!$states)return;
-        $q=$this->pdo->prepare('SELECT state FROM channel_outbox WHERE tenant_id=? AND message_id=?');$q->execute([$tid,$mid]);if($q->fetchColumn()!=='sent')return;
+        $q=$this->pdo->prepare("SELECT 1 FROM messages m
+            LEFT JOIN channel_outbox o ON o.tenant_id=m.tenant_id AND o.message_id=m.id
+            LEFT JOIN inbox_message_trace t ON t.tenant_id=m.tenant_id AND t.message_id=m.id
+            WHERE m.tenant_id=? AND m.id=? AND m.direction='out'
+              AND (o.state='sent' OR (o.message_id IS NULL AND t.origin='whatsapp_business'))");
+        $q->execute([$tid,$mid]);if(!$q->fetchColumn())return;
         $status=in_array('failed',$states,true)?(count(array_unique($states))===1?'failed':'partial'):(count(array_filter($states,fn($v)=>$v==='read'))===count($states)?'read':(count(array_filter($states,fn($v)=>in_array($v,['delivered','read'],true)))===count($states)?'delivered':'sent'));
         $this->pdo->prepare('UPDATE messages SET status=? WHERE tenant_id=? AND id=?')->execute([$status,$tid,$mid]);$m=zynkoRealtimeMessage($this->pdo,$tid,$mid);if($m)zynkoRealtimePublishSafe($this->pdo,$tid,'message.status',['conversation_id'=>(int)$m['conversation_id'],'message_id'=>$mid,'message'=>$m],'message',(string)$mid);
     }

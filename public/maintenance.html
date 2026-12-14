@@ -3,6 +3,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
 <title>Mantenimiento · ZYNKO</title>
 <style>
 :root{font:16px/1.5 system-ui,sans-serif;color:#102f3b;background:#f7f9fa}*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:clamp(12px,4vw,40px)}.shell{width:min(100%,768px);padding:16px;border:1px solid #dae4e7;border-radius:18px;background:#eef4f5}.top,.brand,.note{display:flex;align-items:center;gap:10px}.top{justify-content:space-between;margin-bottom:12px}.mark{display:grid;place-items:center;width:40px;height:40px;border-radius:14px;background:#007e7a;color:#fff;font-weight:800}.brand b,.brand small,.note strong{display:block}.brand small,footer,p,.note small{color:#496572}.lang{display:flex;gap:5px}.lang button{padding:.3rem .55rem;border-radius:7px}button{cursor:pointer;border:0;background:#096e69;color:#fff;font:inherit;font-weight:650}button:hover{background:#075551}button:focus-visible{outline:3px solid #16487c;outline-offset:3px}.card{background:#fff;border-radius:16px;padding:clamp(14px,4vw,24px);text-align:center}.art{margin:auto;width:102px;height:102px}svg{display:block}.badge{display:inline-block;margin-top:10px;border-radius:1rem;padding:1px 9px;background:#ffe6d8;color:#873506;font-size:.81rem}h1{font-size:clamp(1.35rem,4vw,1.65rem);margin:.7rem 0}.intro{max-width:600px;margin:auto auto 14px}.note{padding:12px;border-radius:8px;background:#eef7f6;text-align:left}.note svg{flex:none;color:#007c77}.check{width:100%;margin-top:12px;padding:.85rem;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:8px}.thanks,footer{font-size:.85rem}footer{text-align:center;margin-top:12px}[hidden]{display:none!important}
@@ -37,7 +38,7 @@ const stages={
   en:{preparing:'Preparing the update',stopping:'Pausing services',draining:'Waiting for operations to finish',backup:'Verifying the backup',publishing:'Publishing the update',verifying:'Checking availability',finalizing:'Finalizing the update'}
 };
 const bar=document.querySelector('.track'), clock=document.querySelector('.clock');
-let state=null, deadline=0, checking=false;
+let state=null, deadline=0, checking=false, checkTimer;
 function render(){
   const remaining=Math.ceil((deadline-performance.now())/1000);
   const timed=state?.stage==='draining' && deadline>0;
@@ -55,10 +56,25 @@ function render(){
 }
 async function check(){
   if(checking)return;
+  clearTimeout(checkTimer);
   checking=true;
+  let delay=15000, navigating=false;
   try{
     const options={cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(5000)};
-    const response=await fetch('/public/.zynko-release-status.json',options).catch(()=>null);
+    const available=await fetch('/',{...options,method:'HEAD'});
+    if(available.ok){
+      const target=/^\/(?:public\/)?(?:\.zynko-release-)?maintenance\.html$/.test(location.pathname)?'/':location.href;
+      navigating=true;
+      // Return by GET even when the original operation was a POST.
+      location.replace(target);
+      return;
+    }
+    const retry=available.headers.get('Retry-After');
+    if(retry){
+      const seconds=/^\d+$/.test(retry)?Number(retry):(Date.parse(retry)-Date.now())/1000;
+      if(Number.isFinite(seconds))delay=Math.max(delay,seconds*1000);
+    }
+    const response=await fetch('/.zynko-release-status.json',{...options,signal:AbortSignal.timeout(5000)}).catch(()=>null);
     if(response?.ok && response.headers.get('content-type')?.includes('application/json')){
       const data=await response.json();
       const serverTime=Date.parse(response.headers.get('date'));
@@ -69,18 +85,14 @@ async function check(){
       if(data.stage==='draining' && Number.isInteger(data.started) && Number.isInteger(data.seconds) && serverTime>=(data.started+data.seconds)*1000)deadline=1;
       render();
     }
-    const available=await fetch('/',{...options,signal:AbortSignal.timeout(5000)});
-    if(available.ok){
-      const target=/^\/(?:public\/)?(?:\.zynko-release-)?maintenance\.html$/.test(location.pathname)?'/':location.href;
-      // A fresh navigation always uses GET, including after an Apache error during POST.
-      location.replace(target);
-    }
-  }catch{}finally{checking=false;}
+  }catch{}finally{
+    checking=false;
+    if(!navigating)checkTimer=setTimeout(check,Math.max(delay,document.hidden?30000:0));
+  }
 }
 document.querySelector('.check').addEventListener('click',check);
 document.querySelectorAll('[data-language]').forEach(button=>button.addEventListener('click',render));
 setInterval(render,1000);
-setInterval(check,5000);
 check();
 </script>
 </body>

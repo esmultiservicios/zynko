@@ -4,6 +4,7 @@ require_once __DIR__ . '/../Support/Environment.php';
 require_once __DIR__.'/../Support/Plan.php';
 require_once __DIR__.'/../Support/ZynkoSecrets.php';
 require_once __DIR__.'/../Support/ZynkoTransport.php';
+require_once __DIR__.'/../Support/InboxMessageTrace.php';
 final class InboundEmailService {
     public function __construct(private PDO $pdo, private string $root) {}
 
@@ -87,7 +88,9 @@ final class InboundEmailService {
         }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();throw $e;}
     }
     /** true = inserted, false = already persisted on this channel, null = capacity deferred. */
-    private function ingest(int $tenantId,int $channelId,string $externalId,string $email,string $name,string $subject,string $body,string $sentAt,?string $oldImapId=null): ?bool {
+    private function ingest(int $tenantId,int $channelId,string $externalId,string $email,string $name,string $subject,string $body,int $sentEpoch,?string $oldImapId=null): ?bool {
+        $sentEpoch=InboxMessageTrace::eventEpoch($sentEpoch)??time();
+        $sentAt=InboxMessageTrace::format(gmdate('Y-m-d H:i:s',$sentEpoch),InboxMessageTrace::zone($this->pdo,$tenantId));
         $externalId=mb_substr(trim($externalId),0,190);
         $legacyId=$oldImapId===null?$externalId:mb_substr($oldImapId,0,190);
         if ($externalId==='') {
@@ -110,6 +113,7 @@ final class InboundEmailService {
             if(!$convId){try{$convId=zynkoPlanCreateChat($this->pdo,$tenantId,$channelId,$contactId,'email',$this->uuid4());}catch(OverflowException $e){$this->pdo->rollBack();return null;}}
             $message=trim(($subject!==''?'Asunto: '.$subject."\n\n":'').$body);if($message==='')$message='[Correo sin contenido de texto]';
             $this->pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,?, 'in','contact','text',?,'received',?)")->execute([$tenantId,$convId,$this->uuid4(),$externalId,mb_strcut(mb_substr($message,0,50000),0,65535,'UTF-8'),$sentAt]);
+            InboxMessageTrace::record($this->pdo,$tenantId,(int)$this->pdo->lastInsertId(),['timestamp'=>$sentEpoch]);
             $this->pdo->prepare('UPDATE conversations SET unread_count=unread_count+1,last_message_at=?,status=IF(status="closed","open",status) WHERE id=?')->execute([$sentAt,$convId]);
             $this->pdo->commit();
             return true;
@@ -177,7 +181,7 @@ final class InboundEmailService {
                     } elseif (($part->encoding??0)===4) $body=quoted_printable_decode($body);
                     $body=trim(strip_tags($body));
                 }
-                $sent=date('Y-m-d H:i:s',(int)($item->udate??time()));
+                $sent=(int)($item->udate??0);
                 $saved=$this->ingest($tenantId,$channel,$externalId,$email,$name,$subject,$body,$sent,$rawId?:null);
                 if ($saved!==null) {
                     if ($saved) $processed++;
@@ -195,7 +199,7 @@ final class InboundEmailService {
         $tenant=trim((string)$cfg['tenant_graph_id']);$client=trim((string)$cfg['client_id']);$secret=$this->decrypt($cfg['client_secret']??null);if($tenant===''||$client===''||$secret==='')return '';$ch=curl_init('https://login.microsoftonline.com/'.rawurlencode($tenant).'/oauth2/v2.0/token');curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_POST=>true,CURLOPT_POSTFIELDS=>http_build_query(['client_id'=>$client,'client_secret'=>$secret,'scope'=>'https://graph.microsoft.com/.default','grant_type'=>'client_credentials']),CURLOPT_TIMEOUT=>15]);$raw=curl_exec($ch);unset($ch);return (string)(json_decode((string)$raw,true)['access_token']??'');
     }
     private function pollGraph(int $tenantId,array $cfg): array {
-        if(!function_exists('curl_init'))return ['ok'=>false,'processed'=>0,'message'=>'cURL no disponible.'];$token=$this->graphToken($cfg);if($token==='')return ['ok'=>false,'processed'=>0,'message'=>'No se pudo obtener token de Microsoft Graph.'];$user=trim((string)$cfg['graph_user']);$url='https://graph.microsoft.com/v1.0/users/'.rawurlencode($user).'/mailFolders/inbox/messages?$top=25&$orderby=receivedDateTime%20asc&$select=id,subject,from,receivedDateTime,bodyPreview,isRead';$ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token,'Accept: application/json'],CURLOPT_TIMEOUT=>20]);$raw=curl_exec($ch);$code=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);unset($ch);if($code<200||$code>=300)return ['ok'=>false,'processed'=>0,'message'=>'Microsoft Graph no pudo leer INBOX (HTTP '.$code.').'];$items=json_decode((string)$raw,true)['value']??[];$channel=$this->emailChannel($tenantId,$user);$processed=0;foreach($items as $m){$email=trim((string)($m['from']['emailAddress']['address']??''));if(!filter_var($email,FILTER_VALIDATE_EMAIL))continue;$name=trim((string)($m['from']['emailAddress']['name']??$email));$sent=date('Y-m-d H:i:s',strtotime((string)($m['receivedDateTime']??'now')));if($this->ingest($tenantId,$channel,'graph:'.(string)($m['id']??''),$email,$name,(string)($m['subject']??''),(string)($m['bodyPreview']??''),$sent))$processed++;}return ['ok'=>true,'processed'=>$processed,'message'=>'Microsoft Graph procesó '.$processed.' correo(s) nuevo(s).'];
+        if(!function_exists('curl_init'))return ['ok'=>false,'processed'=>0,'message'=>'cURL no disponible.'];$token=$this->graphToken($cfg);if($token==='')return ['ok'=>false,'processed'=>0,'message'=>'No se pudo obtener token de Microsoft Graph.'];$user=trim((string)$cfg['graph_user']);$url='https://graph.microsoft.com/v1.0/users/'.rawurlencode($user).'/mailFolders/inbox/messages?$top=25&$orderby=receivedDateTime%20asc&$select=id,subject,from,receivedDateTime,bodyPreview,isRead';$ch=curl_init($url);curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token,'Accept: application/json'],CURLOPT_TIMEOUT=>20]);$raw=curl_exec($ch);$code=(int)curl_getinfo($ch,CURLINFO_HTTP_CODE);unset($ch);if($code<200||$code>=300)return ['ok'=>false,'processed'=>0,'message'=>'Microsoft Graph no pudo leer INBOX (HTTP '.$code.').'];$items=json_decode((string)$raw,true)['value']??[];$channel=$this->emailChannel($tenantId,$user);$processed=0;foreach($items as $m){$email=trim((string)($m['from']['emailAddress']['address']??''));if(!filter_var($email,FILTER_VALIDATE_EMAIL))continue;$name=trim((string)($m['from']['emailAddress']['name']??$email));$sent=(int)strtotime((string)($m['receivedDateTime']??''));if($this->ingest($tenantId,$channel,'graph:'.(string)($m['id']??''),$email,$name,(string)($m['subject']??''),(string)($m['bodyPreview']??''),$sent))$processed++;}return ['ok'=>true,'processed'=>$processed,'message'=>'Microsoft Graph procesó '.$processed.' correo(s) nuevo(s).'];
     }
 
 }

@@ -138,7 +138,8 @@ final class ChannelIngress
                 if($text===''){$this->pdo->commit();$record('ignored','empty_content');continue;}
                 $apiOnlyTenant=($plan['plan_code']??'')==='api_only';
                 $whatsappIncoming=$type==='whatsapp'&&!$echo;
-                if($apiOnlyTenant&&$whatsappIncoming&&!$historical&&$coexistence
+                $businessEcho=$type==='whatsapp'&&$coexistence&&$echo&&!$historical;
+                if($apiOnlyTenant&&($whatsappIncoming||$businessEcho)&&!$historical&&$coexistence
                     &&$tid===($namedPlatformTenant??=zynkoNamedPlatformTenantId($this->pdo))){
                     if($verifiedInstitutionalInbox===null){
                         $verified=$this->pdo->prepare('SELECT 1 FROM channel_verified_phones WHERE tenant_id=? AND channel_id=? AND phone=?');
@@ -153,9 +154,11 @@ final class ChannelIngress
                 // Reuse its Inbox thread without changing commercial admission or API-only creation.
                 $platformInbox=$apiOnlyTenant&&$whatsappIncoming&&!$historical
                     &&$tid===($namedPlatformTenant??=zynkoNamedPlatformTenantId($this->pdo));
-                $stamp=(int)($ev['timestamp']??0);$sentAt=$stamp>0&&$stamp<=time()+300?date('Y-m-d H:i:s',$stamp):date('Y-m-d H:i:s');
+                $stamp=InboxMessageTrace::eventEpoch((int)($ev['timestamp']??0));
+                $sentAt=$stamp===null?(string)$this->pdo->query('SELECT CURRENT_TIMESTAMP')->fetchColumn():
+                    InboxMessageTrace::format(gmdate('Y-m-d H:i:s',$stamp),InboxMessageTrace::zone($this->pdo,$tid));
                 $conv=$this->conversation($tid,$id,$contact,$apiOnlyTenant,$historical,
-                    $whatsappIncoming?(string)($ev['reply_to']??''):'',$whatsappIncoming,$sentAt,$platformInbox);
+                    $whatsappIncoming?(string)($ev['reply_to']??''):'',$whatsappIncoming,$stamp??time(),$platformInbox,$businessEcho);
                 $cid=(int)($conv['id']??0);
                 $apiOnlyConversation=$conv?(bool)$conv['api_only']:$apiOnlyTenant;
                 if(!$cid){zynkoPlanRequireChatCapacity($this->pdo,$tid,$plan,$type);$this->pdo->prepare("INSERT INTO conversations(tenant_id,uuid,channel_id,contact_id,status,last_message_at,api_only) VALUES(?,?,?,?,?,?,?)")->execute([$tid,self::uuid(),$id,$contact,$historical?'resolved':'open',$sentAt,$apiOnlyConversation?1:0]);$cid=(int)$this->pdo->lastInsertId();}
@@ -167,9 +170,10 @@ final class ChannelIngress
                 $officialWhatsApp=$type==='whatsapp'&&in_array(ChannelSecurity::mode($ch),['meta_cloud','meta_coexistence'],true);
                 $origin=$echo&&$coexistence?'whatsapp_business':(!$echo&&!$historical&&$officialWhatsApp
                     &&!in_array($ev['message_type']??'',['reaction','media_placeholder'],true)
-                    &&$stamp>0&&$stamp<=time()?'whatsapp_live':null);
+                    &&$stamp!==null&&$stamp<=time()?'whatsapp_live':null);
                 InboxMessageTrace::record($this->pdo,$tid,$mid,['origin'=>$origin,'timestamp'=>$stamp,'historical'=>$historical,
                     'quote'=>$ev['reply_to']??'','inbound_name'=>$echo?'':($ev['name']??'')]);
+                if($businessEcho&&strlen($external)<=512)$this->gateway->registerBusinessEcho($ch,$mid,$external,$from,$stamp??0);
                 if($media){foreach($media as $i=>&$f){if(!empty($f['provider_id'])&&$type==='whatsapp'&&ChannelSecurity::mode($ch)!=='qr_bridge')$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;elseif(!empty($f['provider_id'])&&in_array($type,['telegram','whatsapp','messenger','instagram'],true))$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;else unset($f['url']);}unset($f);$this->pdo->prepare('UPDATE messages SET media_json=? WHERE tenant_id=? AND id=?')->execute([json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$tid,$mid]);}
                 if($historical)$this->pdo->prepare('UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?) WHERE id=? AND tenant_id=?')->execute([$sentAt,$sentAt,$cid,$tid]);
                 else{
@@ -180,8 +184,8 @@ final class ChannelIngress
                 }
                 zynkoRealtimePublishMessage($this->pdo,$tid,$mid,['channel'=>$type,'sender'=>$sender,'historical'=>$historical]);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$type,'reason'=>$historical?'history_import':'provider_message','message_id'=>$mid],'conversation',(string)$cid);
                 $this->pdo->commit();$count++;$record('processed',$eventType);
-                if($whatsappIncoming&&!$historical){
-                    $record('routing',($apiOnlyConversation?'api':'inbox').($conv?'_existing':'_new'));
+                if(($whatsappIncoming||$businessEcho)&&!$historical){
+                    $record('routing',($businessEcho?'echo_':'').($apiOnlyConversation?'api':'inbox').($conv?'_existing':'_new'));
                 }
             }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();$record('rejected',$e instanceof OverflowException?'chat_limit':'processing_failed');throw $e;}
             // Never respond to a historical message, an echo, a reaction, or media without a text caption.
@@ -190,7 +194,7 @@ final class ChannelIngress
         }
         $this->pdo->prepare('UPDATE channels SET last_event_at=NOW() WHERE id=? AND tenant_id=?')->execute([$id,$tid]);return $count;
     }
-    private function conversation(int $tenant,int $channel,int $contact,bool $apiOnly,bool $historical,string $replyTo,bool $whatsappIncoming,string $sentAt,bool $platformInbox): ?array
+    private function conversation(int $tenant,int $channel,int $contact,bool $apiOnly,bool $historical,string $replyTo,bool $whatsappIncoming,int $epoch,bool $platformInbox,bool $businessEcho): ?array
     {
         if(!$historical&&$replyTo!==''&&strlen($replyTo)<=512){
             // An authenticated quote can resume the same resolved thread. The ordinary
@@ -207,13 +211,19 @@ final class ChannelIngress
         $params=[$tenant,$channel,$contact,(int)$apiOnly,(int)$platformInbox,(int)$historical];
         $visibilityOrder=$platformInbox?'c.api_only ASC,':'';
         $outboundOrder='';
-        if($whatsappIncoming&&(!$apiOnly||$platformInbox)&&!$historical){
+        if(($whatsappIncoming||$businessEcho)&&(!$apiOnly||$platformInbox)&&!$historical){
             // Without a quote, use the most recent Inbox send preceding the reply.
-            $outboundOrder="(SELECT CONCAT(m.sent_at,LPAD(m.id,20,'0')) FROM messages m
+            $civil=(new DateTimeImmutable('@'.$epoch))->setTimezone(InboxMessageTrace::zone($this->pdo,$tenant));
+            $outboundOrder="(SELECT CONCAT(COALESCE(t.sent_utc,TIMESTAMPADD(SECOND, ?,m.sent_at)),LPAD(m.id,20,'0')) FROM messages m
+                LEFT JOIN inbox_message_trace t ON t.message_id=m.id AND t.tenant_id=m.tenant_id
                 WHERE m.tenant_id=c.tenant_id AND m.conversation_id=c.id AND m.direction='out'
-                    AND m.sender_type='user' AND m.status IN ('sent','delivered','read') AND m.sent_at<=?
-                ORDER BY m.sent_at DESC,m.id DESC LIMIT 1) DESC,";
-            $params[]=$sentAt;
+                    AND m.sender_type='user' AND m.status IN ('sent','delivered','read')
+                    AND (t.sent_utc<=? OR (t.sent_utc IS NULL AND m.sent_at<=?))
+                ORDER BY COALESCE(t.sent_utc,TIMESTAMPADD(SECOND, ?,m.sent_at)) DESC,m.id DESC LIMIT 1) DESC,";
+            $params[]=-$civil->getOffset();
+            $params[]=gmdate('Y-m-d H:i:s',$epoch);
+            $params[]=$civil->format('Y-m-d H:i:s');
+            $params[]=-$civil->getOffset();
         }
         $active=$this->pdo->prepare("SELECT c.id,c.api_only FROM conversations c
             WHERE c.tenant_id=? AND c.channel_id=? AND c.contact_id=? AND (c.api_only=? OR (?=1 AND c.api_only=0)) AND c.deleted_at IS NULL
@@ -275,9 +285,11 @@ final class ChannelIngress
             $key='zynko_auto_'.$tid.'_'.$cid;$q=$this->pdo->prepare('SELECT GET_LOCK(?,2)');$q->execute([$key]);if((int)$q->fetchColumn()!==1)return;
             try{
                 $q=$this->pdo->prepare('SELECT assigned_user_id,deleted_at FROM conversations WHERE id=? AND tenant_id=?');$q->execute([$cid,$tid]);$r=$q->fetch();if(!$r||!empty($r['assigned_user_id'])||!empty($r['deleted_at']))return;
-                $auto=AutomationEngine::evaluate($this->pdo,$tid,$cid,(string)$ch['type'],$text);$engine=($auto&&(!empty($auto['stop'])||!empty($auto['reply'])))?$auto:NivoEngine::evaluate($this->pdo,$tid,$cid,$text,(string)$ch['type'],$name,$companyName);$reply=trim((string)($engine['reply']??''));if($reply==='')return;
+                $auto=AutomationEngine::evaluate($this->pdo,$tid,$cid,(string)$ch['type'],$text);$usedRule=$auto&&(!empty($auto['stop'])||!empty($auto['reply']));$engine=$usedRule?$auto:NivoEngine::evaluate($this->pdo,$tid,$cid,$text,(string)$ch['type'],$name,$companyName);$reply=trim((string)($engine['reply']??''));if($reply==='')return;
                 $this->pdo->beginTransaction();$q=$this->pdo->prepare('SELECT assigned_user_id,deleted_at FROM conversations WHERE id=? AND tenant_id=? FOR UPDATE');$q->execute([$cid,$tid]);$r=$q->fetch();if(!$r||!empty($r['assigned_user_id'])||!empty($r['deleted_at'])){$this->pdo->rollBack();return;}
-                $this->pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'out','bot','text',?,'queued',NOW())")->execute([$tid,$cid,self::uuid(),$reply]);$out=(int)$this->pdo->lastInsertId();$this->gateway->enqueue($tid,$cid,$out);$this->pdo->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$cid,$tid]);zynkoRealtimePublishMessage($this->pdo,$tid,$out,['channel'=>$ch['type'],'sender'=>'bot']);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'message_id'=>$out],'conversation',(string)$cid);$this->pdo->commit();$this->gateway->dispatchQueued($tid,$out,$cid);
+                $this->pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'out','bot','text',?,'queued',NOW())")->execute([$tid,$cid,self::uuid(),$reply]);$out=(int)$this->pdo->lastInsertId();
+                InboxMessageTrace::record($this->pdo,$tid,$out,['origin'=>$usedRule?'automation':'nivo']);
+                $this->gateway->enqueue($tid,$cid,$out);$this->pdo->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$cid,$tid]);zynkoRealtimePublishMessage($this->pdo,$tid,$out,['channel'=>$ch['type'],'sender'=>'bot']);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'message_id'=>$out],'conversation',(string)$cid);$this->pdo->commit();$this->gateway->dispatchQueued($tid,$out,$cid);
             }finally{$this->pdo->prepare('SELECT RELEASE_LOCK(?)')->execute([$key]);}
         }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();$this->audit($ch,'warning','No se completó una respuesta automática; mensaje entrante conservado.');}
     }

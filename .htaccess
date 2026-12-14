@@ -7,6 +7,8 @@ RewriteEngine On
 ErrorDocument 503 /public/maintenance.html
 RewriteCond %{ENV:REDIRECT_STATUS} =503
 RewriteRule ^public/maintenance\.html$ - [END]
+RewriteRule ^assets/img/favicon\.svg$ public/assets/img/favicon.svg [END]
+RewriteRule ^public/assets/img/favicon\.svg$ - [END]
 RewriteCond %{DOCUMENT_ROOT}/storage/administrative.maintenance -f [OR]
 RewriteCond %{DOCUMENT_ROOT}/storage/deployment.maintenance -f
 RewriteRule ^ - [R=503,END]

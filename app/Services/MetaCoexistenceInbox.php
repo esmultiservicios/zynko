@@ -57,6 +57,8 @@ final class MetaCoexistenceInbox
                     $events = json_decode(ChannelSecurity::secret($job['payload_ciphertext'], $this->env), true, 512, JSON_THROW_ON_ERROR);
                     $offset = (int)$job['event_offset'];
                     $slice = array_slice($events, $offset, min($budget, 50));
+                    $echoDiagnostics=[];
+                    $echoSaved=0;
                     foreach ($slice as $event) {
                         if ($job['topic'] === 'account_update') {
                             $this->applyLifecycle($job, $event);
@@ -69,7 +71,15 @@ final class MetaCoexistenceInbox
                             // The original placeholder already owns this provider message ID.
                         } else {
                             $details = [];
-                            $ingress->handle($channel, [$event], $details);
+                            $saved=$ingress->handle($channel, [$event], $details);
+                            if($job['topic']==='smb_message_echoes'){
+                                $echoSaved+=$saved;
+                                foreach($details as $stage=>$counters){
+                                    foreach($counters as $reason=>$count){
+                                        $echoDiagnostics[$stage][$reason]=($echoDiagnostics[$stage][$reason]??0)+$count;
+                                    }
+                                }
+                            }
                             if (array_sum($details['rejected'] ?? []) > 0) {
                                 throw new RuntimeException('Coexistence event rejected by channel policy.');
                             }
@@ -79,6 +89,8 @@ final class MetaCoexistenceInbox
                         $totals['processed']++;
                         $budget--;
                     }
+                    if($echoDiagnostics)$ingress->recordWebhook($channel,200,'echo_processed',count($slice),$echoSaved,
+                        ['topic'=>'smb_message_echoes','queue_id'=>(int)$job['id']]+$echoDiagnostics);
                     if ($offset >= count($events)) $this->finish((int)$job['id'], 'done');
                 } catch (Throwable $error) {
                     if ($this->pdo->inTransaction()) $this->pdo->rollBack();

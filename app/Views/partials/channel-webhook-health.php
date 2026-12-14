@@ -14,11 +14,15 @@ $whLabels=[
     'chat_limit'=>['Límite de conversaciones','Conversation limit'],'processing_failed'=>['Error de procesamiento','Processing failed'],
     'ambiguous_asset'=>['Activo asignado a más de un canal','Asset assigned to multiple channels'],
     'inbox_existing'=>['Hilo existente de Bandeja','Existing Inbox thread'],'inbox_new'=>['Hilo nuevo de Bandeja','New Inbox thread'],
-    'api_existing'=>['Hilo existente de solo API','Existing API-only thread'],'api_new'=>['Hilo nuevo de solo API','New API-only thread']
+    'api_existing'=>['Hilo existente de solo API','Existing API-only thread'],'api_new'=>['Hilo nuevo de solo API','New API-only thread'],
+    'echo_inbox_existing'=>['Eco en hilo existente de Bandeja','Echo in existing Inbox thread'],
+    'echo_inbox_new'=>['Eco en hilo nuevo de Bandeja','Echo in new Inbox thread'],
+    'echo_api_existing'=>['Eco en hilo existente de solo API','Echo in existing API-only thread'],
+    'echo_api_new'=>['Eco en hilo nuevo de solo API','Echo in new API-only thread']
 ];
 $whGroups=['received'=>['Recibidos','Received'],'processed'=>['Procesados','Processed'],
     'ignored'=>['Ignorados y motivo','Ignored and reason'],'rejected'=>['Rechazados y motivo','Rejected and reason'],
-    'routing'=>['Destino de mensajes entrantes','Inbound message destination']];
+    'routing'=>['Destino de mensajes y ecos','Message and echo destination']];
 try{
     $whQuery=appDb()->prepare("SELECT ch.id AS bound_channel_id,ch.name,ch.status,h.*,
         (SELECT MAX(m.created_at) FROM conversations c JOIN messages m ON m.tenant_id=c.tenant_id AND m.conversation_id=c.id
@@ -51,6 +55,7 @@ try{
     <?php foreach($whRows as $wh):
         $whReason=match($wh['last_reason']??''){
             'processed'=>$whText('Evento procesado.','Event processed.'),
+            'echo_processed'=>$whText('Lote de ecos revisado. Consulta el destino y los eventos omitidos.','Echo batch checked. Review routing and skipped events.'),
             'empty_batch'=>$whText('El webhook llegó sin mensajes.','The webhook contained no messages.'),
             'ignored'=>$whText('El webhook traía eventos duplicados, no admitidos o fuera del alcance del canal.','The webhook had duplicate, unsupported, or out-of-scope events.'),
             'ambiguous_asset'=>$whText('Más de una conexión reclama el activo. Revisa WABA y Phone Number ID.','Multiple connections claim this asset. Review the WABA and Phone Number ID.'),

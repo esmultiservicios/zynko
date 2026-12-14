@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--baseline", help="Git revision supplying the original installation schema")
     parser.add_argument("--revision", help="Serve this Git revision for reproducing a historical failure")
     parser.add_argument("--expect-failure", action="store_true")
+    parser.add_argument("--expect-echo-misroute", action="store_true")
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
@@ -61,7 +62,7 @@ def main():
         sql(schema)
         sql(f"""
             INSERT INTO tenants(id,uuid,name,slug,status) VALUES
-              (1,UUID(),'Inbox QA','inbox-qa','active'),(2,UUID(),'Private Tenant QA','private-qa','active');
+              (1,UUID(),'ES MULTISERVICIOS','es-multiservicios-qa','active'),(2,UUID(),'Private Tenant QA','private-qa','active');
             INSERT INTO users(id,uuid,name,email,password_hash,email_verified_at)
               VALUES (1,UUID(),'Inbox QA','inbox@example.invalid','{password_hash}',NOW());
             INSERT INTO tenant_users(tenant_id,user_id,role_code) VALUES (1,1,'admin');
@@ -76,6 +77,8 @@ def main():
               (1,1,UUID(),'QA WhatsApp','15555550102'),(2,1,UUID(),'QA Web Chat',NULL),(3,2,UUID(),'Private QA',NULL);
             INSERT INTO conversations(id,tenant_id,uuid,channel_id,contact_id,status,last_message_at) VALUES
               (1,1,UUID(),1,1,'open',NOW()),(2,1,UUID(),2,2,'open',NOW()),(3,2,UUID(),3,3,'open',NOW());
+            INSERT INTO conversations(id,tenant_id,uuid,channel_id,contact_id,status,api_only) VALUES
+              (8,1,UUID(),1,1,'open',1);
             INSERT INTO messages(id,tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,body,status,sent_at) VALUES
               (1,1,1,UUID(),'wamid.qa_direct','in','contact','QA mensaje previo','received',NOW()-INTERVAL 3 MINUTE),
               (2,1,1,UUID(),NULL,'out','system','QA mensaje por recibo','delivered',NOW()-INTERVAL 2 MINUTE),
@@ -83,6 +86,11 @@ def main():
               (4,1,2,UUID(),NULL,'in','contact','QA otro hilo','received',NOW()),
               (5,2,3,UUID(),NULL,'in','contact','QA secreto ajeno','received',NOW()),
               (6,1,1,UUID(),'wamid.qa_second_quote','in','contact','QA segunda cita','received',NOW());
+            INSERT INTO messages(id,tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,body,status,sent_at,created_at) VALUES
+              (7,1,1,UUID(),'wamid.qa_old_date','in','contact','QA fecha antigua UTC','received','2024-12-14 03:46:10','2024-12-13 21:46:12'),
+              (8,1,1,UUID(),NULL,'out','user','QA fecha antigua civil','sent','2024-12-13 21:47:41','2024-12-13 21:47:41'),
+              (9,1,1,UUID(),'wamid.qa_untraced','in','contact','QA fecha recuperable','received','2024-12-14 03:11:21','2024-12-13 21:11:23');
+            UPDATE messages SET sender_type='user',sender_user_id=1 WHERE id=2;
         """)
         if args.baseline:
             delta = (ROOT / "database/upgrade-omnichannel.sql").read_text(encoding="utf-8")
@@ -94,7 +102,8 @@ def main():
               VALUES(1,1,SHA2('wamid.qa_receipt',256),'wamid.qa_receipt',2);
             INSERT INTO inbox_message_trace(tenant_id,message_id,sent_utc,origin,quoted_provider_id) VALUES
               (1,3,UTC_TIMESTAMP()-INTERVAL 1 MINUTE,'whatsapp_live','wamid.qa_receipt'),
-              (1,6,UTC_TIMESTAMP(),'whatsapp_live','wamid.qa_direct');
+              (1,6,UTC_TIMESTAMP(),'whatsapp_live','wamid.qa_direct'),
+              (1,7,'2024-12-14 03:46:10',NULL,NULL);
             INSERT INTO inbox_message_delivery(tenant_id,message_id,status,observed_utc)
               VALUES(1,2,'delivered',UTC_TIMESTAMP());
         """)
@@ -107,8 +116,10 @@ def main():
                 subprocess.run(["git", "archive", "-o", str(archive), args.revision], cwd=ROOT, check=True)
                 shutil.unpack_archive(archive, app)
             else:
-                for directory in ["app", "public", "docs"]:
+                for directory in ["app", "public", "docs", "websocket"]:
                     shutil.copytree(ROOT / directory, app / directory)
+                (app / "bin").mkdir()
+                shutil.copy(ROOT / "bin/inbox-recover-clock.php", app / "bin")
             if (ROOT / "vendor").is_dir() and not (app / "vendor").exists():
                 shutil.copytree(ROOT / "vendor", app / "vendor")
             (app / "storage").mkdir(exist_ok=True)
@@ -128,6 +139,9 @@ def main():
             with socket.socket() as sock:
                 sock.bind(("127.0.0.1", 0))
                 address = f"127.0.0.1:{sock.getsockname()[1]}"
+                with socket.socket() as ws_socket:
+                    ws_socket.bind(("127.0.0.1", 0))
+                    ws_port = ws_socket.getsockname()[1]
             origin = f"http://{address}/"
             env_file = path / "qa.env"
             app_key = secrets.token_hex(32)
@@ -135,7 +149,8 @@ def main():
                 f'APP_KEY="{app_key}"\nAPP_URL="{origin}"\n'
                 f'DB_HOST="127.0.0.1"\nDB_PORT="{args.port}"\nDB_DATABASE="{db_name}"\n'
                 f'DB_USERNAME="{db_user}"\nDB_PASSWORD="{db_pass}"\nMETA_APP_SECRET="{secret}"\n'
-                'ZYNKO_TRUSTED_HTTPS_PROXIES="127.0.0.1"\n',
+                f'WS_HOST="127.0.0.1"\nWS_PORT="{ws_port}"\nWS_PUBLIC_URL="ws://127.0.0.1:{ws_port}/"\n'
+                'ZYNKO_TRUSTED_HTTPS_PROXIES="127.0.0.1"\nZYNKO_PLATFORM_TENANT_ID="1"\n',
                 encoding="utf-8")
             env_file.chmod(0o600)
             router = path / "router.php"
@@ -143,20 +158,35 @@ def main():
                 "<?php\nsession_save_path(__DIR__.'/sessions');\n"
                 "ini_set('error_log', __DIR__.'/php.log');\nerror_reporting(E_ALL);\nreturn false;\n",
                 encoding="utf-8")
-            with (path / "server.log").open("w+") as log:
+            with (path / "server.log").open("w+") as log, (path / "websocket.log").open("w+") as ws_log:
+                app_env=dict(os.environ, ZYNKO_ENV_FILE=str(env_file))
                 server = subprocess.Popen(
                     [args.php, "-d", "display_errors=0", "-d", "log_errors=1",
                      "-S", address, "-t", str(app / "public"), str(router)],
-                    cwd=app, env=dict(os.environ, ZYNKO_ENV_FILE=str(env_file)),
+                    cwd=app, env=app_env,
                     stdout=log, stderr=subprocess.STDOUT)
+                websocket = None
                 completed = False
                 try:
-                    exercise(origin, password, secret, app_key, args, sql)
+                    if args.edge:
+                        websocket = subprocess.Popen([args.php, "websocket/server.php"], cwd=app,
+                            env=app_env, stdout=ws_log, stderr=subprocess.STDOUT)
+                    def run_qa(*params):
+                        return subprocess.check_output([args.php, *params], cwd=app,
+                            env=app_env).decode()
+
+                    exercise(origin, password, secret, app_key, args, sql, run_qa, path)
                     assert sql("SELECT body FROM messages WHERE tenant_id=2 AND id=5;") == "QA secreto ajeno"
                     completed = True
                 finally:
                     server.terminate()
                     server.wait(timeout=10)
+                    if websocket is not None:
+                        websocket.terminate()
+                        websocket.wait(timeout=10)
+                        ws_log.seek(0)
+                        socket_log=ws_log.read()
+                        assert "PHP Fatal" not in socket_log, socket_log
                     log.seek(0)
                     php_log = path / "php.log"
                     lines = log.read().splitlines()
@@ -166,7 +196,7 @@ def main():
                         r"PHP (?:Fatal|Warning|Notice|Deprecated|Parse)|ZYNKO inbox (?:list|read|render)", line)]
                     if diagnostics:
                         print("\n".join(diagnostics), flush=True)
-                    if not args.expect_failure:
+                    if not args.expect_failure and not args.expect_echo_misroute:
                         expected = [line for line in diagnostics if re.search(
                             r"ZYNKO inbox render: PDOException .*SQLSTATE 42S02 driver 1146", line)]
                         if (completed and len(expected) != 1) or len(diagnostics) != len(expected):
@@ -175,7 +205,7 @@ def main():
         sql(f"DROP DATABASE {db_name};", False)
 
 
-def exercise(origin, password, secret, app_key, args, sql):
+def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
     cookies = http.cookiejar.CookieJar()
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                          urllib.request.HTTPCookieProcessor(cookies))
@@ -242,23 +272,90 @@ def exercise(origin, password, secret, app_key, args, sql):
     _, star = request("?page=inbox", {"action": "inbox_message_star", "csrf": form_token,
                                      "conversation_id": 1, "message_id": 2, "starred": "1"}, {"X-ZYNKO-AJAX": "1"})
     assert json.loads(star)["ok"], "Message star action failed"
-    payload = json.dumps({"object": "whatsapp_business_account", "entry": [{"id": "100000001",
-        "changes": [{"field": "messages", "value": {"messaging_product": "whatsapp",
-            "metadata": {"phone_number_id": "100000002"}, "messages": [{"from": "15555550102",
-                "id": "wamid.qa_signed_ingress", "timestamp": str(int(time.time())), "type": "text",
-                "text": {"body": "QA entrada firmada"}}]}}]}]}).encode()
-    signature = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+    def webhook(field, key, events):
+        payload = json.dumps({"object": "whatsapp_business_account", "entry": [{"id": "100000001",
+            "changes": [{"field": field, "value": {"messaging_product": "whatsapp",
+                "metadata": {"phone_number_id": "100000002"}, key: events}}]}]}).encode()
+        signature = "sha256=" + hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
+        return payload, signature
+
+    def deliver(payload, signature):
+        return request("provider-webhook.php", payload, {"Content-Type": "application/json",
+                                                        "X-Hub-Signature-256": signature})
+
+    def message(external_id, body, *, echo=False, at=None):
+        return {"to" if echo else "from": "15555550102", "id": external_id,
+                "timestamp": str(int(time.time()) if at is None else at), "type": "text", "text": {"body": body}}
+
+    payload, signature = webhook("messages", "messages", [message("wamid.qa_signed_ingress", "QA entrada firmada")])
     for attempt in range(2):
-        status, _ = request("provider-webhook.php", payload, {"Content-Type": "application/json",
-                                                            "X-Hub-Signature-256": "sha256=" + signature})
+        status, _ = deliver(payload, signature)
         assert status == 200, f"Signed ingress failed, HTTP {status}"
+    inbound_id = sql("SELECT id FROM messages WHERE external_message_id='wamid.qa_signed_ingress';")
+    status, reply = request("?page=inbox", {"action": "message_send", "csrf": form_token,
+        "conversation_id": 1, "quote_message_id": inbound_id, "body": "QA respuesta citada de Bandeja"},
+        {"X-ZYNKO-AJAX": "1"})
+    reply_id = int(json.loads(reply)["data"]["message_id"])
+    assert status == 200 and sql(f"""SELECT CONCAT(m.status,':',t.origin,':',t.quoted_provider_id)
+        FROM messages m JOIN inbox_message_trace t ON t.message_id=m.id AND t.tenant_id=m.tenant_id
+        WHERE m.id={reply_id};""") == "failed:agent:wamid.qa_signed_ingress"
+    sql("""
+        INSERT IGNORE INTO subscription_plans(code,name,allowed_channels_json) VALUES('api_only','QA API',JSON_ARRAY('whatsapp'));
+        UPDATE tenant_subscriptions s JOIN subscription_plans p ON p.code='api_only' SET s.plan_id=p.id WHERE s.tenant_id=1;
+        INSERT INTO channel_verified_phones(phone,channel_id,tenant_id) VALUES('50489136844',1,1);
+        UPDATE channels SET settings_json=JSON_SET(settings_json,'$.attention_mode','nivo') WHERE id=1;
+    """)
+    echo = message("wamid.qa_business", "QA salida WhatsApp Business", echo=True)
+    echo["context"] = {"id": "wamid.qa_signed_ingress"}
+    payload, signature = webhook("smb_message_echoes", "message_echoes", [echo])
+    worker = """require 'app/Services/MetaCoexistenceInbox.php';
+        require 'app/Support/DeploymentHealth.php';
+        $env=parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW);
+        $db=ZynkoDeploymentHealth::database($env);
+        echo json_encode((new MetaCoexistenceInbox($db,getcwd(),$env))->run());"""
+    for attempt in range(2):
+        assert deliver(payload, signature)[0] == 200
+        result = json.loads(run_qa("-r", worker))
+        assert result == {"processed": 1 - attempt, "retried": 0, "blocked": 0}, result
+    destination = sql("SELECT CONCAT(conversation_id,':',direction,':',sender_type) FROM messages WHERE external_message_id='wamid.qa_business';")
+    if args.expect_echo_misroute:
+        assert destination == "8:out:system", destination
+        print("Reproduced: echo marked done in Coexistence and persisted to the independent API thread")
+        return
+    assert destination == "1:out:system", destination
+    assert sql("SELECT COUNT(*) FROM messages WHERE conversation_id=8 OR sender_type='bot';") == "0"
+    routes = sql("SELECT details_json FROM channel_webhook_batches WHERE reason='echo_processed';").splitlines()
+    assert sum(json.loads(route)["routing"].get("echo_inbox_existing", 0) for route in routes) == 1, routes
+    statuses = [{"id": "wamid.qa_business", "status": "delivered", "timestamp": str(int(time.time()))}]
+    assert deliver(*webhook("messages", "statuses", statuses))[0] == 200
+    assert sql("SELECT status FROM messages WHERE external_message_id='wamid.qa_business';") == "delivered"
+    sql("""UPDATE tenant_subscriptions s JOIN subscription_plans p ON p.code='pro' SET s.plan_id=p.id WHERE s.tenant_id=1;
+        UPDATE channels SET settings_json=JSON_SET(settings_json,'$.attention_mode','human') WHERE id=1;""")
+
+    from datetime import datetime, timezone
+    epoch = int(datetime(2024, 12, 14, 3, 11, 21, tzinfo=timezone.utc).timestamp())
+    payload, signature = webhook("messages", "messages", [message("wamid.qa_untraced", "QA fecha recuperable", at=epoch)])
+    (path / "clock-event.json").write_bytes(payload)
+    (path / "clock-event.sig").write_text(signature, encoding="ascii")
+    command = ["bin/inbox-recover-clock.php", "--tenant=1", "--channel=1",
+               "--event-file=" + str(path / "clock-event.json"), "--signature-file=" + str(path / "clock-event.sig")]
+    for flags, state in [([], "eligible"), (["--apply"], "recovered"), (["--apply"], "verified")]:
+        assert json.loads(run_qa(*command, *flags))["results"][0]["result"] == state
+    assert sql("SELECT COUNT(*) FROM inbox_message_trace WHERE message_id=8;") == "0"
+    assert sql("SELECT sent_at FROM messages WHERE id=9;") == "2024-12-14 03:11:21"
     status, updated = request("?page=inbox&conversation=1&inbox_snapshot=1")
     assert status == 200 and updated.count("QA entrada firmada") >= 1
-    assert sum(m["body"] == "QA entrada firmada" for m in json.loads(updated)["data"]["messages"]) == 1
-    print("OK authenticated HTML, snapshots, both quote paths, navigation, tenant isolation, local send and signed ingress")
+    rows = json.loads(updated)["data"]["messages"]
+    assert [m["id"] for m in rows if m["id"] in (7, 8, 9)] == [9, 7, 8]
+    assert [m["sent_at"] for m in rows if m["id"] in (7, 9)] == ["2024-12-13 21:11:21", "2024-12-13 21:46:10"]
+    assert sum(m["body"] == "QA entrada firmada" for m in rows) == 1
+    assert sum(m["origin"] == "whatsapp_business" and m["quote"] and m["status"] == "delivered" for m in rows if m["quote"]) == 1
+    print("OK authenticated HTML, quoted reply, signed ingress, deduplicated echo, delivery, historical recovery and isolation", flush=True)
     if args.edge:
+        event, signature = webhook("messages", "messages", [message("wamid.qa_live_scroll", "QA entrada durante lectura")])
         subprocess.run(["node", str(ROOT / "tests/inbox-edge.mjs"), args.edge, origin,
-                        str(args.evidence or "")], input=json.dumps({"password": password}),
+                        str(args.evidence or "")], input=json.dumps({"password": password,
+                        "incoming": {"body": event.decode(), "signature": signature}}),
                        text=True, check=True, timeout=180)
     sql("RENAME TABLE inbox_message_stars TO qa_unavailable_stars;")
     try:

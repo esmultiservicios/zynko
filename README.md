@@ -1,4 +1,10 @@
-# ZYNKO v2.31.188 · Recuperación de Bandeja
+# ZYNKO v2.31.189 · Bandeja y WhatsApp Coexistence
+
+- La Bandeja compara el UTC trazado y presenta la hora de la empresa. La hora civil de los mensajes anteriores se conserva cuando no hay evidencia de su zona de origen.
+- Los ecos salientes del canal institucional autorizado continúan en la Bandeja. Se registran los resultados de enrutamiento y deduplicación sin almacenar texto en el diagnóstico. Los envíos independientes conservan su ámbito de API.
+- El mantenimiento conserva HTTP 503 y `Retry-After` y reabre la URL original mediante GET. Desde v2.31.188 no hay delta SQL nuevo. Consulta el [diagnóstico y la recuperación selectiva](docs/BANDEJA-TRAZABILIDAD.md#231189--fechas-y-ecos-de-coexistence) y el [procedimiento de publicación](docs/CPANEL_GIT_DEPLOYMENT.md).
+
+## v2.31.188 · Recuperación de Bandeja
 
 - La comparación de las citas de WhatsApp usa la misma colación que la clave indexada de recibos. MariaDB puede cargar el hilo completo y el panel devuelve HTTP 503 si falla su renderizado.
 - El [procedimiento de publicación](docs/CPANEL_GIT_DEPLOYMENT.md#231188--aceptación-de-bandeja--inbox-release-checks) verifica la lectura real antes y después de copiar el candidato. Ejecuta también la prueba autenticada en una base aislada.

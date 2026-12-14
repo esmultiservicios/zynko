@@ -1,5 +1,13 @@
 [
 {
+  "version": "2.31.189",
+  "date": "2026-12-13",
+  "title": "Continuidad de Bandeja y Coexistence",
+  "title_en": "Inbox and WhatsApp Coexistence continuity",
+  "changes": ["El historial y la vista previa usan UTC trazado y muestran la zona de la empresa.", "La Bandeja institucional conserva los ecos salientes del canal Coexistence autorizado y la separación de API.", "Los sondeos de mantenimiento respetan Retry-After."],
+  "changes_en": ["History and previews use traced UTC and display the company time zone.", "The institutional Inbox keeps outbound echoes from its authorized Coexistence channel while retaining the API boundary.", "Maintenance checks respect Retry-After."]
+},
+{
   "version": "2.31.188",
   "date": "2026-12-13",
   "title": "Recuperación del renderizado de Bandeja",

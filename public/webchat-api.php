@@ -1379,6 +1379,7 @@ if ($action === 'send') {
             $publishedFlow = ['reply'=>null,'handoff'=>true,'source'=>'nivo:flow-error'];
         }
     }
+    $replyOrigin=null;
     if ($publishedFlow !== null) {
         $engine = $publishedFlow;
     } elseif ($humanOnly && $assignedUserId === 0) {
@@ -1418,7 +1419,8 @@ if ($action === 'send') {
             // Esto también recupera conversaciones antiguas que quedaron en pending por el comportamiento previo.
             try {
                 $automation = AutomationEngine::evaluate($pdo, $tid, $cid, 'webchat', $body);
-                $engine = ($automation && (!empty($automation['stop']) || !empty($automation['reply']))) ? $automation : NivoEngine::evaluate(
+                $useRule=$automation&&(!empty($automation['stop'])||!empty($automation['reply']));
+                $engine = $useRule ? $automation : NivoEngine::evaluate(
                     $pdo,
                     $tid,
                     $cid,
@@ -1427,6 +1429,7 @@ if ($action === 'send') {
                     $rawName,
                     $assistantCompany
                 );
+                $replyOrigin=$useRule?'automation':'nivo';
             } catch (Throwable $engineError) {
                 error_log('NIVO pending engine failed in webchat: ' . get_class($engineError));
                 $engine = [
@@ -1445,7 +1448,8 @@ if ($action === 'send') {
             $engine=['enabled'=>true,'reply'=>'Recibí tus archivos adjuntos y quedaron guardados en esta conversación para que puedan revisarse desde la Bandeja. No voy a afirmar que interpreto su contenido automáticamente.','handoff'=>false,'source'=>'webchat:attachments','sources'=>[],'confidence'=>'high','reason'=>'attachments_received'];
         } else try {
             $automation = AutomationEngine::evaluate($pdo, $tid, $cid, 'webchat', $body);
-            $engine = ($automation && (!empty($automation['stop']) || !empty($automation['reply']))) ? $automation : NivoEngine::evaluate(
+            $useRule=$automation&&(!empty($automation['stop'])||!empty($automation['reply']));
+            $engine = $useRule ? $automation : NivoEngine::evaluate(
                 $pdo,
                 $tid,
                 $cid,
@@ -1454,6 +1458,7 @@ if ($action === 'send') {
                 $rawName,
                 $assistantCompany
             );
+            $replyOrigin=$useRule?'automation':'nivo';
         } catch (Throwable $engineError) {
             error_log('NIVO engine failed in webchat: ' . get_class($engineError));
             $engine = [
@@ -1475,6 +1480,7 @@ if ($action === 'send') {
     // cubre perfiles deshabilitados por datos heredados, reglas de canal, cooldowns y fallos
     // secundarios sin permitir que el visitante vea su mensaje enviado y quede en silencio.
     if ($publishedFlow === null && !$alreadyHuman && trim((string)($engine['reply'] ?? '')) === '' && empty($engine['handoff'])) {
+        $replyOrigin=null;
         $engine['enabled'] = true;
         $engine['reply'] = 'Recibí tu mensaje. En este momento no pude construir una respuesta segura con el conocimiento aprobado de ' . $assistantCompany . '. Puedes reformular la pregunta y seguiré intentando ayudarte sin cerrar la conversación.';
         $engine['source'] = 'engine:non-silent-fallback';
@@ -1496,6 +1502,7 @@ if ($action === 'send') {
         }
 
         if ($publishedFlow === null && trim((string) $reply) === '' && !$humanOnly) {
+            $replyOrigin=null;
             $reply = $handoffAgent
                 ? 'Te transfiero con ' . $handoffAgent['name'] . '. Puedes seguir escribiendo aquí; la conversación continúa en tiempo real.'
                 : 'Necesito que una persona continúe contigo para ayudarte correctamente. Tu conversación quedó en cola y el próximo agente disponible podrá verla completa.';
@@ -1528,7 +1535,8 @@ if ($action === 'send') {
             zynkoRealtimePublishMessage($pdo, $tid, $replyMessageId, [
                 'visitor_id' => $visitorId,
                 'channel' => 'webchat',
-                'sender' => 'bot'
+                'sender' => 'bot',
+                'trace' => ['origin'=>$replyOrigin]
             ]);
             zynkoRealtimePublish($pdo,$tid,'conversation.updated',[
                 'conversation_id'=>$cid,'visitor_id'=>$visitorId,'channel'=>'webchat','reason'=>'bot_reply','message_id'=>$replyMessageId
