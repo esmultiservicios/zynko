@@ -132,6 +132,11 @@ class ZynkoCpanelDeployment
             $db=$this->database();
             if(ZynkoDeploymentMigrations::setting($db,'crypto_credentials_v2')!=='1')throw new DomainException('El recifrado histórico requiere una ventana especial.');
             $steps=ZynkoDeploymentMigrations::plan($db,$this->source,$this->live,$from,$this->policy['allow_additive']);
+            if(version_compare($to,'2.31.188','>=')){
+                ZynkoDeploymentMigrations::verifyManualInboxTrace($db);
+                $db->exec('SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci');
+                $this->log($job,'inbox_preflight',['result'=>ZynkoDeploymentHealth::inbox($db)]);
+            }
             $this->verifyNoLocalBridgeWriter();
             $running=$this->workerChecks($job,$from,$active['entry']??null);
             // Drain the daemon even for code-only releases so it cannot retain old code or touch runtime files.
@@ -481,6 +486,9 @@ class ZynkoCpanelDeployment
 
     protected function ready(string $version,?string $entry,bool $socket): void
     {
+        $requiresInbox=version_compare($version,'2.31.188','>=');
+        $inboxVerified=false;
+        if($requiresInbox&&$entry===null)throw new RuntimeException('falta la huella para verificar Bandeja por HTTPS');
         for($attempt=0;$attempt<3;++$attempt){
             if($entry!==null){
                 $time=(string)time();
@@ -488,8 +496,10 @@ class ZynkoCpanelDeployment
                     'X-Zynko-Release-Signature: '.ZynkoDeploymentHealth::signature($this->env['APP_KEY'],$time)]);
                 $data=json_decode($body,true);
                 $webPhp=(string)($data['php']??'');
+                $inboxVerified=in_array($data['inbox']??null,['message-read','schema-only'],true);
                 $ok=$code===200&&($data['version']??null)===$version&&($data['entry']??null)===$entry
-                    &&preg_match('/^8\.5\.[0-9]+$/D',$webPhp)&&version_compare($webPhp,'8.5.13','>=');
+                    &&preg_match('/^8\.5\.[0-9]+$/D',$webPhp)&&version_compare($webPhp,'8.5.13','>=')
+                    &&(!$requiresInbox||$inboxVerified);
             }else{
                 [$code]=$this->http('/');
                 $ok=$code===200&&ZynkoDeploymentHealth::version($this->live)===$version;
@@ -497,6 +507,7 @@ class ZynkoCpanelDeployment
             if($ok){if($socket)$this->verifySocket(true);return;}
             if($attempt<2)sleep(2);
         }
+        if($requiresInbox&&!$inboxVerified)throw new RuntimeException('no se confirmó la lectura funcional de Bandeja por HTTPS');
         throw new RuntimeException('verificación PHP, HTTPS o base por el dominio');
     }
 

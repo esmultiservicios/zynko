@@ -1,4 +1,10 @@
-# ZYNKO v2.31.187 · Bandeja omnicanal y trazabilidad
+# ZYNKO v2.31.188 · Recuperación de Bandeja
+
+- La comparación de las citas de WhatsApp usa la misma colación que la clave indexada de recibos. MariaDB puede cargar el hilo completo y el panel devuelve HTTP 503 si falla su renderizado.
+- El [procedimiento de publicación](docs/CPANEL_GIT_DEPLOYMENT.md#231188--aceptación-de-bandeja--inbox-release-checks) verifica la lectura real antes y después de copiar el candidato. Ejecuta también la prueba autenticada en una base aislada.
+- Desde v2.31.187 no hay un delta SQL adicional. Desde v2.31.186 verifica y aplica el bloque manual de trazabilidad vigente si falta.
+
+## v2.31.187 · Bandeja omnicanal y trazabilidad
 
 - La Bandeja presenta el origen verificable del mensaje, las citas, los cambios notificados por Coexistence, los destacados privados y el seguimiento disponible. Conserva los componentes originales del editor y del chat.
 - Los nuevos registros de trazabilidad llevan UTC. La Bandeja presenta su hora con la zona de la empresa y conserva la hora civil de registros anteriores sin zona acreditada.

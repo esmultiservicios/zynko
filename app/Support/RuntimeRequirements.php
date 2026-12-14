@@ -156,6 +156,18 @@ final class ZynkoRuntimeRequirements
                     if($q->fetchAll(PDO::FETCH_COLUMN)!==$columns)$missing[]=$table.'.'.$index;
                 }
                 $add('schema','Estructuras verificadas de la versión',$missing?implode(', ',$missing):'Tablas, columnas e índices presentes',!$missing,'Compara el esquema, respalda y ensaya database/upgrade-omnichannel.sql antes de activar el código.');
+                require_once __DIR__.'/DeploymentMigrations.php';
+                require_once __DIR__.'/DeploymentHealth.php';
+                try{
+                    ZynkoDeploymentMigrations::verifyManualInboxTrace($db);
+                    $inboxCheck=ZynkoDeploymentHealth::inbox($db);
+                    $add('inbox_read','Lectura de Bandeja',$inboxCheck==='message-read'?'Mensaje existente verificado':'Estructura verificada · Bandeja sin mensajes',true,'');
+                }catch(Throwable $error){
+                    $state=$error instanceof PDOException?(string)($error->errorInfo[0]??''):'';
+                    $code=$error instanceof PDOException?(int)($error->errorInfo[1]??0):0;
+                    $detected='Falló la consulta de Bandeja'.(preg_match('/^[A-Z0-9]{5}$/D',$state)?" (SQLSTATE $state, código $code)":'');
+                    $add('inbox_read','Lectura de Bandeja',$detected,false,'Verifica el esquema oficial y la consulta de mensajes con la versión del servidor de base de datos.');
+                }
             }
         }else{
             $add('db','Conexión de base de datos','Sin conexión de verificación',$schema?false:null,'Comprueba la configuración externa y la conectividad del usuario MySQL.');

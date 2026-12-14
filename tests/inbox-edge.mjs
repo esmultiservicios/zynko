@@ -1,0 +1,147 @@
+// Exercises the real authenticated Laragon application with Microsoft Edge.
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const [edge, origin, evidence] = process.argv.slice(2);
+let input = '';
+for await (const chunk of process.stdin) input += chunk;
+const { password } = JSON.parse(input);
+const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
+const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
+    '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
+    '--disable-crash-reporter', '--remote-debugging-port=0',
+    '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+let ws;
+let command;
+
+async function until(query, label) {
+    for (let attempt = 0; attempt < 80; attempt++) {
+        const value = await query();
+        if (value) return value;
+        await delay(250);
+    }
+    throw new Error('Timed out waiting for ' + label);
+}
+
+try {
+    const port = await until(async () => (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')
+        .catch(() => '')).split(/\r?\n/)[0], 'Edge debugging port');
+    const targets = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
+    ws = new WebSocket(targets.find(target => target.type === 'page').webSocketDebuggerUrl);
+    const tasks = new Map();
+    const errors = [];
+    let next = 0;
+    ws.addEventListener('message', ({ data }) => {
+        const event = JSON.parse(data);
+        if (event.id && tasks.has(event.id)) {
+            const { resolve, reject, timer } = tasks.get(event.id);
+            clearTimeout(timer);
+            tasks.delete(event.id);
+            if (event.error) reject(Error(event.error.message));
+            else resolve(event.result);
+        } else if (event.method === 'Runtime.exceptionThrown') {
+            errors.push(event.params.exceptionDetails.exception?.description ?? event.params.exceptionDetails.text);
+        } else if (event.method === 'Network.responseReceived' &&
+            event.params.response.url.startsWith(origin) && event.params.response.status >= 500) {
+            errors.push('HTTP ' + event.params.response.status + ' ' + event.params.response.url);
+        }
+    });
+    await new Promise((resolve, reject) => {
+        ws.addEventListener('open', resolve, { once: true });
+        ws.addEventListener('error', reject, { once: true });
+    });
+    command = (method, params = {}) => new Promise((resolve, reject) => {
+        const id = ++next;
+        const timer = setTimeout(() => {
+            tasks.delete(id);
+            reject(Error('DevTools timeout: ' + method));
+        }, 15000);
+        tasks.set(id, { resolve, reject, timer });
+        ws.send(JSON.stringify({ id, method, params }));
+    });
+    const evaluate = async expression => {
+        const result = await command('Runtime.evaluate', { expression, returnByValue: true, userGesture: true });
+        if (result.exceptionDetails) throw Error(result.exceptionDetails.exception?.description ?? 'Evaluation failed');
+        return result.result.value;
+    };
+    const waitFor = (expression, label) => until(() => evaluate(expression), label);
+    const navigate = path => command('Page.navigate', { url: origin + path });
+    await command('Runtime.enable');
+    await command('Network.enable');
+    await command('Page.enable');
+    await command('Browser.grantPermissions', { origin, permissions: ['notifications'] });
+    await navigate('?page=login');
+    await waitFor("Boolean(document.querySelector('input[name=password]'))", 'real login form');
+    await evaluate(`(() => {
+        const form = document.querySelector('input[name=password]').form;
+        form.elements.email.value = 'inbox@example.invalid';
+        form.elements.password.value = ${JSON.stringify(password)};
+        form.requestSubmit();
+        return true;
+    })()`);
+    await waitFor("location.search.includes('dashboard') && document.readyState === 'complete'", 'authenticated dashboard');
+    for (const [width, height, dark] of [[1440, 900, false], [820, 1024, false], [390, 844, true]]) {
+        await command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width === 390 });
+        await command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
+        await navigate('?page=inbox&conversation=1');
+        await waitFor(`Boolean(document.querySelector('#messages [data-message-id]') &&
+            document.querySelector('#messageInput') && document.querySelector('#contactProfileForm') &&
+            document.querySelector('.inbox-browser-notification-toggle') &&
+            document.querySelector('.inbox-browser-notification-sound') &&
+            document.querySelector('#messages [data-message-action="menu"]') &&
+            document.querySelector('#messages').textContent.includes('QA entrada firmada'))`, 'complete Inbox at ' + width);
+        if (width === 1440) {
+            await evaluate("document.querySelector('.inbox-browser-notification-toggle').click()");
+            await waitFor("!document.querySelector('.inbox-browser-notification-sound').hidden", 'enabled alerts and sound control');
+            await evaluate("document.querySelector('.inbox-browser-notification-sound').click()");
+            await waitFor("document.querySelector('.inbox-browser-notification-sound').getAttribute('aria-pressed') === 'false'", 'mute control');
+        }
+        if (dark) await waitFor("document.documentElement.classList.contains('theme-dark')", 'dark theme');
+        if (evidence) {
+            await mkdir(evidence, { recursive: true });
+            const screenshot = await command('Page.captureScreenshot', { format: 'png' });
+            await writeFile(join(evidence, 'bandeja-' + width + (dark ? '-oscuro' : '') + '.png'),
+                Buffer.from(screenshot.data, 'base64'));
+        }
+        console.log('OK Edge authenticated Inbox', width, dark ? 'dark' : 'light');
+    }
+    await command('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click(); true`);
+    await click('#messages [data-message-id="2"] [data-message-action="menu"]');
+    await waitFor("document.querySelector('#inboxMessageContextMenu').getAttribute('aria-hidden') === 'false'", 'message menu');
+    await click('#inboxMessageContextMenu [data-message-action="info"]');
+    await waitFor("Boolean(document.querySelector('#inboxMessageInfoRows [data-delivery=delivered]'))", 'delivery record in modal');
+    console.log('OK Edge message menu and actual delivery trace');
+    await click('#inboxMessageInfoModal .modal-close');
+    await click('.conversation[data-conversation-id="2"]');
+    await waitFor("document.querySelector('#messages')?.textContent.includes('QA salida local')", 'second thread with sent message');
+    console.log('OK Edge opened the second thread from the list');
+    await evaluate("(document.querySelector('#messageForm .zynko-rte-editor') || document.querySelector('#messageInput')).focus()");
+    await command('Input.insertText', { text: 'QA envío desde Edge' });
+    await waitFor("document.querySelector('#messageInput').value.includes('QA envío desde Edge')", 'rich editor synchronized with form');
+    await click('#messageForm .composer-send-btn');
+    await waitFor("document.querySelector('#messages')?.textContent.includes('QA envío desde Edge')", 'send from composer');
+    if (errors.length) throw Error(errors.join('\n'));
+    console.log('OK Edge switched threads and sent from the composer without JavaScript exceptions');
+} catch (error) {
+    console.error(error);
+    process.exitCode = 1;
+} finally {
+    // Close the complete browser before deleting the profile, including Chromium's child processes.
+    if (command && ws?.readyState === WebSocket.OPEN) {
+        await Promise.race([
+            command('Browser.close').catch(() => {}),
+            new Promise(resolve => ws.addEventListener('close', resolve, { once: true })),
+            delay(2000),
+        ]);
+    }
+    ws?.close();
+    if (browser.exitCode === null) {
+        await Promise.race([new Promise(resolve => browser.once('exit', resolve)), delay(2000)]);
+        if (browser.exitCode === null) browser.kill();
+    }
+    await rm(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
+}

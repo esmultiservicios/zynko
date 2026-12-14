@@ -71,6 +71,8 @@ final class InboxMessageTrace
 
     public static function projection(): string
     {
+        // SHA2 returns text in the connection collation on MariaDB. Compare it
+        // in the indexed receipt column's charset and collation on both engines.
         return 'tr.sent_utc,tr.origin,tr.source_name,tr.template_name,tr.historical,tr.inbound_name,
             m.meta_coexistence_changed_at AS edited_epoch,m.meta_coexistence_revoked AS revoked,
             (SELECT qm.id FROM messages qm WHERE qm.tenant_id=m.tenant_id AND qm.conversation_id=m.conversation_id
@@ -78,7 +80,8 @@ final class InboxMessageTrace
              UNION
              SELECT qm.id FROM channel_message_receipts r JOIN messages qm ON qm.id=r.message_id AND qm.tenant_id=r.tenant_id
                  WHERE r.tenant_id=m.tenant_id AND qm.conversation_id=m.conversation_id
-                 AND r.provider_key=SHA2(tr.quoted_provider_id,256) AND r.provider_id=tr.quoted_provider_id LIMIT 1) AS quote_id';
+                 AND r.provider_key=CONVERT(SHA2(tr.quoted_provider_id,256) USING ascii) COLLATE ascii_bin
+                 AND r.provider_id=tr.quoted_provider_id LIMIT 1) AS quote_id';
     }
 
     public static function presentation(array $message,bool $english): array

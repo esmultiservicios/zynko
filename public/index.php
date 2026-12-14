@@ -13,7 +13,7 @@ require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 require_once __DIR__.'/../app/Support/ZynkoCredentialMigration.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);
-$releaseVersion='2.31.187';
+$releaseVersion='2.31.188';
 require_once $root.'/app/Support/Language.php';
 require_once $root.'/app/Support/SecuritySessions.php';
 require_once $root.'/app/Support/LegalDocuments.php';
@@ -2663,5 +2663,25 @@ if(isset($_SESSION['user'])&&!in_array($page,$publicPages,true)&&!isPlatformOwne
 }
 if(in_array($page,['integrations','email','logs'],true)&&!zynkoCanReadAdministrativeHistory()){
     http_response_code(403);exit(zynkoUiText('No autorizado.'));
+}
+if($page==='inbox'){
+    // Do not commit the page or a navigation fragment before the thread has rendered.
+    $bufferLevel=ob_get_level();
+    ob_start();
+    try{
+        require $root.'/app/Views/inbox.php';
+        ob_end_flush();
+    }catch(Throwable $error){
+        while(ob_get_level()>$bufferLevel)ob_end_clean();
+        $sqlState=$error instanceof PDOException ? (string)($error->errorInfo[0]??'') : '';
+        $driverCode=$error instanceof PDOException ? (int)($error->errorInfo[1]??0) : 0;
+        error_log('ZYNKO inbox render: '.get_class($error).' at '.basename($error->getFile()).':'.$error->getLine()
+            .(preg_match('/^[A-Z0-9]{5}$/D',$sqlState)?' SQLSTATE '.$sqlState.' driver '.$driverCode:''));
+        http_response_code(503);
+        header('Cache-Control: private, no-store');
+        header('Content-Type: text/plain; charset=utf-8');
+        echo zynkoLanguage()==='en'?'The inbox is temporarily unavailable.':'La Bandeja no está disponible temporalmente.';
+    }
+    exit;
 }
 require $root.'/app/Views/'.$page.'.php';

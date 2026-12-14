@@ -1,5 +1,13 @@
 [
 {
+  "version": "2.31.188",
+  "date": "2026-12-13",
+  "title": "Recuperación del renderizado de Bandeja",
+  "title_en": "Inbox rendering recovery",
+  "changes": ["La lectura de citas usa la colación de los recibos en MariaDB y MySQL. La Bandeja valida la respuesta completa y el despliegue comprueba la lectura de mensajes."],
+  "changes_en": ["Quoted replies use the receipt collation on MariaDB and MySQL. Inbox validates the complete response and deployment checks that messages can be read."]
+},
+{
   "version": "2.31.187",
   "date": "2026-12-13",
   "title": "Bandeja omnicanal y trazabilidad",

@@ -20,7 +20,10 @@ try{
     }
     $db=ZynkoDeploymentHealth::database($env);
     if(!(int)$db->query('SELECT 1')->fetchColumn())throw new RuntimeException('DB');
-    echo json_encode(['version'=>ZynkoDeploymentHealth::version($root),'php'=>PHP_VERSION,'entry'=>hash_file('sha256',$root.'/public/index.php')],JSON_THROW_ON_ERROR);
+    $db->exec('SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci');
+    $inbox=ZynkoDeploymentHealth::inbox($db);
+    echo json_encode(['version'=>ZynkoDeploymentHealth::version($root),'php'=>PHP_VERSION,
+        'entry'=>hash_file('sha256',$root.'/public/index.php'),'inbox'=>$inbox],JSON_THROW_ON_ERROR);
 }catch(Throwable $error){
     http_response_code(503);
 }

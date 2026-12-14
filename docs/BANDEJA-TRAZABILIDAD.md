@@ -1,4 +1,4 @@
-# Bandeja omnicanal en ZYNKO v2.31.187
+# Bandeja omnicanal en ZYNKO
 
 ## Operación
 
@@ -9,6 +9,8 @@ El canal conserva su icono. El origen se muestra cuando existe evidencia. El nom
 La ventana de atención se calcula con la hora de un mensaje entrante válido y autenticado. Un hilo sin esa evidencia muestra la ventana sin confirmar. Una ventana cerrada admite plantillas aprobadas del propio canal. [Contrato de citas de WhatsApp Cloud API](https://www.postman.com/meta/whatsapp-business-platform/request/73yi2uj/send-reply-to-text-message)
 
 ## Actualización
+
+En v2.31.188, las instalaciones que ya aplicaron el delta de v2.31.187 conservan su esquema. El cambio corrige una comparación de colaciones en la consulta de citas. Aplica el bloque manual siguiente únicamente si falta. El preflight comprueba las estructuras y ejecuta la consulta de Bandeja antes de abrir mantenimiento. La sonda autenticada de publicación repite la lectura por HTTPS.
 
 1. Comprueba que la base corresponde a ZYNKO y que el delta anterior de Coexistence ya está aplicado. Respáldala de forma privada con el procedimiento vigente y verifica la copia. Revisa si ya existen tablas de trazabilidad.
 
