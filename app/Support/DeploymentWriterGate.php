@@ -25,6 +25,7 @@ final class ZynkoDeploymentWriterGate
         }
         http_response_code(503);
         header('Retry-After: 120');
+        header('X-ZYNKO-Error: MAINTENANCE');
         header('Cache-Control: no-store');
         header('Content-Type: text/plain; charset=utf-8');
         exit('ZYNKO está temporalmente en mantenimiento.');

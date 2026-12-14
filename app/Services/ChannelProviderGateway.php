@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/NivoAttention.php';
+require_once __DIR__.'/OmniIdentity.php';
 require_once dirname(__DIR__).'/Support/ConversationAttachment.php';
 require_once __DIR__ . '/../Support/Environment.php';
 
@@ -44,12 +46,32 @@ final class ChannelProviderGateway
     }
     public function dispatchQueued(int $tenantId,int $messageId,?int $conversationId=null): array
     {
-        $params=[$messageId,$tenantId];$where='message_id=? AND tenant_id=?';if($conversationId!==null){$where.=' AND conversation_id=?';$params[]=$conversationId;}
-        $q=$this->pdo->prepare("UPDATE channel_outbox SET state='sending',attempts=attempts+1,claimed_at=NOW() WHERE $where AND state IN ('queued','retrying') AND next_attempt_at<=NOW()");$q->execute($params);
-        if(!$q->rowCount()){$q=$this->pdo->prepare("SELECT state,last_error FROM channel_outbox WHERE $where");$q->execute($params);$r=$q->fetch();$state=(string)($r['state']??'failed');return [in_array($state,['sent','queued','retrying','sending'],true),$r['last_error']??'Estado: '.$state,['delivery_state'=>$state]];}
+        $lookup=$this->pdo->prepare('SELECT conversation_id FROM channel_outbox WHERE tenant_id=? AND message_id=?');
+        $lookup->execute([$tenantId,$messageId]);
+        $outboxConversation=(int)$lookup->fetchColumn();
+        $this->pdo->beginTransaction();
+        try{
+            NivoAttention::lockConversation($this->pdo,$tenantId,$outboxConversation);
+            $params=[$messageId,$tenantId];$where='message_id=? AND tenant_id=?';if($conversationId!==null){$where.=' AND conversation_id=?';$params[]=$conversationId;}
+            $q=$this->pdo->prepare("UPDATE channel_outbox SET state='sending',attempts=attempts+1,claimed_at=NOW() WHERE $where AND state IN ('queued','retrying') AND next_attempt_at<=NOW()");$q->execute($params);
+            if(!$q->rowCount()){$this->pdo->commit();$q=$this->pdo->prepare("SELECT state,last_error FROM channel_outbox WHERE $where");$q->execute($params);$r=$q->fetch();$state=(string)($r['state']??'failed');return [in_array($state,['sent','queued','retrying','sending'],true),$r['last_error']??'Estado: '.$state,['delivery_state'=>$state]];}
+        }catch(Throwable $error){$this->pdo->rollBack();throw $error;}
         $state='failed';$detail='No se pudo enviar el mensaje.';$retry=60;$accepted=0;$attempts=1;
         try{
-            $q=$this->pdo->prepare("SELECT ch.*,m.id AS local_message_id,m.body,m.media_json,m.sender_type,c.assigned_user_id,c.id AS local_conversation_id,o.attempts,ci.external_id AS destination FROM channel_outbox o JOIN messages m ON m.id=o.message_id AND m.tenant_id=o.tenant_id JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id AND c.id=o.conversation_id AND c.channel_id=o.channel_id JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id JOIN contact_identities ci ON ci.contact_id=c.contact_id AND ci.channel_id=ch.id AND ci.tenant_id=c.tenant_id WHERE o.message_id=? AND o.tenant_id=? AND m.direction='out' AND c.deleted_at IS NULL ORDER BY ci.id LIMIT 1");$q->execute([$messageId,$tenantId]);$row=$q->fetch();if(!$row)throw new ChannelDispatchException('Mensaje o destino no disponible.');$attempts=(int)$row['attempts'];$plan=zynkoPlanContext($this->pdo,$tenantId,false);if(!zynkoPlanAllowsChannel($plan,(string)$row['type']))throw new ChannelDispatchException('Canal no incluido en el plan.');if($row['sender_type']==='bot'&&!zynkoPlanAllowsModule($plan,'chatbot')&&!zynkoPlanAllowsModule($plan,'automations'))throw new ChannelDispatchException('La IA y automatización no están incluidas en este plan.');if($row['sender_type']==='bot'&&((int)$row['assigned_user_id']>0||(ChannelSecurity::settings($row)['attention_mode']??'nivo')!=='nivo'))throw new ChannelDispatchException('La conversación pasó a atención humana o externa.');
+            $q=$this->pdo->prepare("SELECT ch.*,m.id AS local_message_id,m.body,m.media_json,m.sender_type,tr.origin,c.assigned_user_id,c.id AS local_conversation_id,o.attempts,ci.external_id AS destination FROM channel_outbox o JOIN messages m ON m.id=o.message_id AND m.tenant_id=o.tenant_id JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id AND c.id=o.conversation_id AND c.channel_id=o.channel_id JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id JOIN contact_identities ci ON ci.contact_id=c.contact_id AND ci.channel_id=ch.id AND ci.tenant_id=c.tenant_id LEFT JOIN inbox_message_trace tr ON tr.tenant_id=m.tenant_id AND tr.message_id=m.id WHERE o.message_id=? AND o.tenant_id=? AND m.direction='out' AND c.deleted_at IS NULL ORDER BY ci.id LIMIT 1");$q->execute([$messageId,$tenantId]);$row=$q->fetch();if(!$row)throw new ChannelDispatchException('Mensaje o destino no disponible.');$attempts=(int)$row['attempts'];$plan=zynkoPlanContext($this->pdo,$tenantId,false);if(!zynkoPlanAllowsChannel($plan,(string)$row['type']))throw new ChannelDispatchException('Canal no incluido en el plan.');if($row['sender_type']==='bot'&&!zynkoPlanAllowsModule($plan,'chatbot')&&!zynkoPlanAllowsModule($plan,'automations'))throw new ChannelDispatchException('La IA y automatización no están incluidas en este plan.');if($row['sender_type']==='bot'){
+                $attention=NivoAttention::state($this->pdo,$tenantId,(int)$row['local_conversation_id'],true);
+                $required=match($row['origin']){
+                    'nivo','flow'=>'chatbot',
+                    'automation'=>'automations',
+                    default=>null,
+                };
+                if(($required!==null&&!zynkoPlanAllowsModule($plan,$required))
+                    ||($row['origin']==='flow'&&!($attention['policy']['flows']??true))){
+                    throw new ChannelDispatchException('La automatización dejó de estar autorizada.');
+                }
+                $notice=!empty($attention['transfer'])&&$attention['after']<$messageId&&!empty($attention['eligible'])&&$attention['bot']&&!$row['assigned_user_id'];
+                if(!$notice&&(!$attention['allowed']||$attention['after']>=$messageId))throw new ChannelDispatchException('La conversación pasó a atención humana o externa.');
+            }
             $prior=$this->pdo->prepare('SELECT COUNT(*) FROM channel_message_receipts WHERE tenant_id=? AND message_id=?');$prior->execute([$tenantId,$messageId]);if((int)$prior->fetchColumn()>0)throw new ChannelDispatchException('Existe un envío previo; no se repetirá automáticamente.','uncertain');
             $media=json_decode((string)($row['media_json']??''),true)?:[];
             
@@ -71,6 +93,8 @@ final class ChannelProviderGateway
                 &&InboxMessageTrace::window($this->pdo,$tenantId,(int)$row['local_conversation_id'])['state']==='closed'){
                 throw new ChannelDispatchException('La ventana de atención cerró. Usa una plantilla aprobada.');
             }
+            // Persist the authorized dispatch before any provider I/O. Subsequent holds cancel only unsent work.
+            $this->pdo->commit();
             if($payload&&($payload['kind']??'')!=='api_send'){$record($this->sendStructured($row,(string)$row['destination'],$payload,$messageId));}
             else {
                 $ref=$this->pdo->prepare('SELECT quoted_provider_id FROM inbox_message_trace WHERE tenant_id=? AND message_id=?');
@@ -80,6 +104,7 @@ final class ChannelProviderGateway
             }
             $state='sent';$detail='Mensaje aceptado por el proveedor.';
         }catch(Throwable $e){$state=$e instanceof ChannelDispatchException?$e->deliveryState:'uncertain';$detail=$e instanceof ChannelDispatchException?$e->getMessage():'Resultado del proveedor no verificable.';$retry=$e instanceof ChannelDispatchException?$e->retryAfter:60;if($accepted>0){$state='partial';$detail='El proveedor aceptó parte del mensaje. No se reenviará automáticamente.';}elseif($state==='retrying'&&$attempts>=5){$state='failed';$detail='Se agotaron los reintentos de envío.';}}
+        if($this->pdo->inTransaction())$this->pdo->commit();
         $this->pdo->prepare("UPDATE channel_outbox SET state=?,last_error=?,next_attempt_at=DATE_ADD(NOW(),INTERVAL ? SECOND),claimed_at=NULL WHERE message_id=? AND tenant_id=?")->execute([$state,$state==='sent'?null:mb_substr($detail,0,500),max($retry,min(900,30*(2**$attempts))),$messageId,$tenantId]);
         // Do not regress a status which a webhook has already advanced.
         $this->pdo->prepare("UPDATE messages SET status=? WHERE id=? AND tenant_id=? AND COALESCE(status,'') NOT IN ('delivered','read')")->execute([$state,$messageId,$tenantId]);

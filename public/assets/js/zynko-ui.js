@@ -65,6 +65,7 @@
       const title=popup.querySelector('h2');
       const head=document.createElement('div');head.className='modal-head zynko-workspace-head';
       head.innerHTML=`<div class="modal-title-with-icon"><span class="modal-title-icon"><i class="${esc(options.workspace.icon||'fa-solid fa-layer-group')}"></i></span><span class="modal-title-copy"><b id="zynko-dialog-title">${esc(options.title||'')}</b><small>${esc(options.workspace.subtitle||'')}</small></span></div><button type="button" class="modal-close zynko-workspace-close" aria-label="${uiText('Cerrar','Close')}"><i class="fa-solid fa-xmark"></i></button>`;
+      if(options.workspace.closeButton===false)head.querySelector('.zynko-workspace-close')?.remove();
       title.replaceWith(head);popup.classList.add('zynko-workspace');
     }
     const titleLabel=popup.querySelector('#zynko-dialog-title');if(titleLabel){titleLabel.id='zynko-dialog-title-'+dialogSequence;popup.setAttribute('aria-labelledby',titleLabel.id);}

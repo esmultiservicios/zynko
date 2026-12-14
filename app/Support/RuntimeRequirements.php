@@ -160,6 +160,7 @@ final class ZynkoRuntimeRequirements
                 require_once __DIR__.'/DeploymentHealth.php';
                 try{
                     ZynkoDeploymentMigrations::verifyManualInboxTrace($db);
+                    ZynkoDeploymentMigrations::verifyAttention($db);
                     $inboxCheck=ZynkoDeploymentHealth::inbox($db);
                     $add('inbox_read','Lectura de Bandeja',$inboxCheck==='message-read'?'Mensaje existente verificado':'Estructura verificada · Bandeja sin mensajes',true,'');
                 }catch(Throwable $error){

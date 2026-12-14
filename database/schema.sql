@@ -39,8 +39,8 @@ CREATE TABLE channels (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id 
 CREATE TABLE contacts (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, uuid CHAR(36) NOT NULL UNIQUE, name VARCHAR(160), phone VARCHAR(40), email VARCHAR(190), avatar_url VARCHAR(500), custom_fields JSON NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX(tenant_id,phone), INDEX(tenant_id,email));
 CREATE TABLE contact_identities (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL, channel_id BIGINT UNSIGNED NOT NULL, external_id VARCHAR(190) NOT NULL, profile_json JSON NULL, UNIQUE KEY uq_identity(channel_id,external_id));
 CREATE TABLE contact_external_refs (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL, external_system VARCHAR(80) NOT NULL, external_id VARCHAR(190) NOT NULL, UNIQUE KEY uq_ext(tenant_id,external_system,external_id));
-CREATE TABLE conversations (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, uuid CHAR(36) NOT NULL UNIQUE, channel_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL, assigned_user_id BIGINT UNSIGNED NULL, team_id BIGINT UNSIGNED NULL, status ENUM('open','pending','resolved','closed') NOT NULL DEFAULT 'open', priority ENUM('low','normal','high','urgent') NOT NULL DEFAULT 'normal', unread_count INT NOT NULL DEFAULT 0, last_message_at DATETIME NULL, archived_at DATETIME NULL, deleted_at DATETIME NULL, deleted_by BIGINT UNSIGNED NULL, api_only TINYINT(1) NOT NULL DEFAULT 0, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_conv_api_visibility(tenant_id,api_only), INDEX(tenant_id,status,last_message_at), INDEX idx_conv_archived(tenant_id,archived_at), INDEX idx_conv_deleted(tenant_id,deleted_at));
-CREATE TABLE messages (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, meta_coexistence_changed_at BIGINT UNSIGNED NOT NULL DEFAULT 0, meta_coexistence_revoked TINYINT(1) NOT NULL DEFAULT 0, tenant_id BIGINT UNSIGNED NOT NULL, conversation_id BIGINT UNSIGNED NOT NULL, uuid CHAR(36) NOT NULL UNIQUE, external_message_id VARCHAR(190) NULL, direction ENUM('in','out') NOT NULL, sender_type ENUM('contact','user','bot','system') NOT NULL, sender_user_id BIGINT UNSIGNED NULL, type VARCHAR(40) NOT NULL DEFAULT 'text', body TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL, media_json JSON NULL, status VARCHAR(40) NULL, sent_at DATETIME NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uq_external(tenant_id,external_message_id), INDEX(conversation_id,sent_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE conversations (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, uuid CHAR(36) NOT NULL UNIQUE, channel_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL, assigned_user_id BIGINT UNSIGNED NULL, team_id BIGINT UNSIGNED NULL, status ENUM('open','pending','resolved','closed') NOT NULL DEFAULT 'open', priority ENUM('low','normal','high','urgent') NOT NULL DEFAULT 'normal', unread_count INT NOT NULL DEFAULT 0, last_message_at DATETIME NULL, archived_at DATETIME NULL, deleted_at DATETIME NULL, deleted_by BIGINT UNSIGNED NULL, api_only TINYINT(1) NOT NULL DEFAULT 0, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_inbox_scope(tenant_id,api_only,deleted_at,archived_at,id,status,channel_id,contact_id,last_message_at,created_at), INDEX idx_conv_api_visibility(tenant_id,api_only), INDEX(tenant_id,status,last_message_at), INDEX idx_conv_archived(tenant_id,archived_at), INDEX idx_conv_deleted(tenant_id,deleted_at));
+CREATE TABLE messages (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, meta_coexistence_changed_at BIGINT UNSIGNED NOT NULL DEFAULT 0, meta_coexistence_revoked TINYINT(1) NOT NULL DEFAULT 0, tenant_id BIGINT UNSIGNED NOT NULL, conversation_id BIGINT UNSIGNED NOT NULL, uuid CHAR(36) NOT NULL UNIQUE, external_message_id VARCHAR(190) NULL, direction ENUM('in','out') NOT NULL, sender_type ENUM('contact','user','bot','system') NOT NULL, sender_user_id BIGINT UNSIGNED NULL, type VARCHAR(40) NOT NULL DEFAULT 'text', body TEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL, media_json JSON NULL, status VARCHAR(40) NULL, sent_at DATETIME NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uq_external(tenant_id,external_message_id), INDEX idx_inbox_rank(tenant_id,conversation_id,sent_at,type), INDEX(conversation_id,sent_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, user_id BIGINT UNSIGNED NOT NULL,
  token_hash CHAR(64) NOT NULL, expires_at DATETIME NOT NULL, used_at DATETIME NULL,
@@ -513,7 +513,7 @@ CREATE TABLE IF NOT EXISTS whatsapp_ai_calls (
 );
 
 CREATE TABLE system_settings (setting_key VARCHAR(80) PRIMARY KEY, setting_value TEXT NOT NULL, updated_by BIGINT UNSIGNED NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
-INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES('app_version','2.31.191');
+INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES('app_version','2.31.192');
 -- Los planes incluidos ya reflejan la configuración comercial vigente; evitar migraciones históricas que los reescriban.
 INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES ('commercial_catalog_2_31_144','1'),('commercial_whatsapp_2_31_145','1'),('commercial_catalog_2_31_146','1'),('commercial_catalog_2_31_152','1'),('commercial_plan_config_2_31_154','1');
 UPDATE subscription_plans SET distinct_external_types=1 WHERE code IN ('free','starter','pro','business');
@@ -1328,3 +1328,21 @@ CREATE TABLE IF NOT EXISTS meta_coexistence_inbox (
     KEY idx_coexistence_ready(state,available_at,id),
     CONSTRAINT fk_coexistence_inbox_channel FOREIGN KEY(channel_id) REFERENCES channels(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- v2.31.192 · Only conversation holds. Configuration lives in bot_profiles.
+CREATE TABLE IF NOT EXISTS nivo_attention_state (
+ tenant_id BIGINT UNSIGNED NOT NULL,
+ conversation_id BIGINT UNSIGNED NOT NULL,
+ reason VARCHAR(20) NOT NULL,
+ until_utc DATETIME NULL,
+ after_message_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+ PRIMARY KEY(tenant_id,conversation_id),
+ FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS nivo_attention_events (
+ tenant_id BIGINT UNSIGNED NOT NULL,
+ message_id BIGINT UNSIGNED NOT NULL,
+ PRIMARY KEY(tenant_id,message_id),
+ FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB;

@@ -1,3 +1,77 @@
+## v2.31.192 · Expiración de sesiones administrativas
+
+## 2026-12-14 · 2.31.192 · Rendimiento de Bandeja
+
+- Se sustituyeron los dos candidatos JSON por hilo y su extracción repetida por agrupación SQL de claves estrechas, conteo de ventana y presentación después del límite. El enlace directo usa suma de ventana para evitar el coste observado en MariaDB con MAX sobre la partición. Se conserva la página numerada, orden estable, selección, zonas horarias, autorizaciones y búsqueda parcial. Sin cambios al cliente productivo, sesiones, NIVO, canales o WebSocket.
+- [Instrucciones, índices y reproducción](ATENCION-192.md#rendimiento-de-bandeja). Nuevo requisito previo al código en el mismo bloque manual v2.31.192. El manifiesto y la validación de estructura incluyen ambos índices. No usar un delta preliminar incompleto.
+- Laragon aislado, PHP 8.5.13, motores medidos sucesivamente. Diez solicitudes HTTP autenticadas por celda, diez filas, mediana / p95 en ms. Percentil por rango superior, equivalente al máximo con diez muestras. Carga de un mensaje sintético por conversación de escala y contacto común, además de los casos de control. Estadísticas actualizadas después de cada carga. La búsqueda de escala coincide con todos los registros añadidos. Se comprobó asimismo la búsqueda parcial interna y el filtro de espera, empresa ajena, asignación, prioridad y actualización desde otra conexión SQL.
+
+| Motor | Hilos | Primera | Segunda | Profunda | Búsqueda |
+|---|---:|---:|---:|---:|---:|
+| MariaDB 10.11.20 | 1 000 | 48,5 / 86 | 45 / 51 | 34,5 / 49 | 62 / 83 |
+| MariaDB | 10 000 | 93,5 / 109 | 90,5 / 111 | 96 / 108 | 131,5 / 148 |
+| MariaDB | 100 000 | 512,5 / 642 | 530 / 580 | 599 / 852 | 1 756,5 / 3 044 |
+| MySQL 8.0.30 | 1 000 | 61 / 69 | 49 / 51 | 48 / 72 | 48,5 / 62 |
+| MySQL | 10 000 | 192 / 306 | 201,5 / 289 | 181,5 / 203 | 347,5 / 755 |
+| MySQL | 100 000 | 1 601 / 1 885 | 1 585,5 / 4 218 | 4 266,5 / 7 114 | 6 711,5 / 8 466 |
+
+Medianas previas informadas para primera, profunda y búsqueda a 100 000 hilos en ms: MariaDB 6 763 / 21 833 / 25 029 y MySQL 6 483 / 5 970 / 9 456. Sin p95 histórico equiparable. Un enlace directo completo tardó 796 ms en MariaDB y 3 683 ms en MySQL (una muestra). En ambos EXPLAIN el agrupamiento ordinario usa los dos índices de cobertura, traza por PK y un ordenamiento de claves, con diez filas estimadas en la página externa. En búsqueda se lee el cuerpo y se agregan categorías. El volumen de mensajes elegibles sigue afectando el coste de clasificación y coincidencia.
+
+**Regresiones aprobadas en ambos motores.** Instalación limpia y actualización desde a719b38 con doble ejecución del SQL, comprobación del manifiesto manual, lectura HTTP durante una transacción abierta y después del commit, orden estable, búsqueda del último mensaje, ajuste de página fuera de rango, enlace directo y exclusión por empresa y plan. Edge autenticado a 1440, 820 y 390 px verificó página dos y búsqueda. Sin cambios de interfaz. Al finalizar, ambos servidores aislados tenían cero bases de prueba. Se apagaron y se retiró el directorio temporal propio con sus binarios y datos desechables.
+
+**Aceptación de rendimiento parcial.** A 100 000, MariaDB cumple las medianas, pero el p95 de búsqueda excede 2 s. MySQL excede objetivos. Hubo contención del equipo (100 % de CPU observado en una serie previa). No se atribuye toda la variación a la CPU. No proyectar estos tiempos a WEB01 ni a históricos con numerosos mensajes por hilo. Queda pendiente reducir el trabajo por solicitud en MySQL y comprobar la cola de latencia de búsqueda en un entorno de carga controlada. La alternativa de persistir el último mensaje requiere invalidación transaccional de altas, reclasificaciones, revocaciones, historial, trazas y cambios de zona. No se introdujo una caché con datos potencialmente obsoletos.
+
+
+El fallo ocurría cuando el navegador conservaba la vista mientras la sesión PHP había vencido o desaparecido. Algunas solicitudes recibían una redirección al login y otras un rechazo de permisos genérico. La Bandeja interpretaba esa respuesta como HTML inválido. Las solicitudes internas ahora reconocen el vencimiento, los cambios de contexto, CSRF, permisos, mantenimiento y fallos independientes. La expiración detiene los sondeos autenticados y el WebSocket. Un cierre de autorización del socket se confirma vía HTTP antes de tratarlo como vencimiento.
+
+Edge autenticado con PHP 8.5.13 y MariaDB 10.11.20 comprobó vencimiento real de los tiempos de la sesión en QA, solicitudes simultáneas, propagación a una segunda pestaña, un diálogo por pestaña, corte de WebSocket y credenciales requeridas al volver a entrar. Se comprobaron CSRF inválido, mantenimiento con 503 y Retry-After, aviso previo, renovación explícita, recuperación del hilo, borrador cifrado y rechazo del contexto anterior al cambiar de empresa en QA. El diálogo se verificó a 1440, 820 y 390 px, con evidencia en tema claro y oscuro. El texto se guarda hasta 15 minutos en la pestaña, se restaura solo para la misma cuenta y empresa autorizadas y se conserva como borrador. No incluye adjuntos, citas ni formularios ajenos al editor. La autenticación de API externas y widgets usa su política existente.
+
+Se amplió el arnés con `--session-only --edge` para repetir esta validación sin ejecutar el resto de la suite. Las instancias SQL de loopback se apagaron tras verificar cero bases QA. Se retiró el directorio temporal. No requiere otro delta SQL. La aceptación de infraestructura y las autorizaciones de Meta permanecen pendientes para el servidor. Ver [procedimiento y códigos](ATENCION-192.md).
+
+## v2.31.192 · Cierre técnico de concurrencia y Bandeja
+
+La tabla `nivo_attention_events` comparte entre Flows y NIVO la reserva por entrada. El flow puede emitir sus pasos configurados dentro de una sola ejecución. La pausa persistente cancela envíos en cola. Antes de pasar a transporte se vuelven a comprobar asignación, estado, permisos y política. La prueba de interrupción revierte una reserva sin consumir el evento. Los envíos cuya aceptación se desconoce requieren comprobantes antes de reintentar.
+
+Bandeja usa SQL para filtrar, buscar, ordenar, contar y seleccionar página. Las consultas conservan orden estable por instante e identificador. Se reutilizan los índices de visibilidad por empresa y de mensajes por conversación y fecha. El orden de la combinación UTC y hora heredada y la búsqueda parcial requieren examinar candidatos. La consulta de detalle recibe hasta 100 filas. Las pruebas de carga incluyen un mensaje visible por conversación sintética. La reconciliación periódica de listas grandes se espacia y los eventos WebSocket siguen solicitando refresco inmediato.
+
+MySQL 8.0.30, mediana HTTP autenticada en milisegundos de tres muestras por operación y tamaño.
+
+| Conversaciones | Primera página | Página profunda | Búsqueda parcial |
+|---:|---:|---:|---:|
+| 1 000 | 109 | 104 | 95 |
+| 10 000 | 672 | 681 | 861 |
+| 100 000 | 6 483 | 5 970 | 9 456 |
+
+MariaDB 10.11.20, mediana HTTP autenticada en milisegundos de tres muestras por operación y tamaño.
+
+| Conversaciones | Primera página | Página profunda | Búsqueda parcial |
+|---:|---:|---:|---:|
+| 1 000 | 102 | 210 | 230 |
+| 10 000 | 669 | 1 913 | 1 902 |
+| 100 000 | 6 942 | 18 332 | 19 775 |
+
+Las mediciones absolutas corresponden a Laragon aislado en Windows. El volumen de 100 000 sigue siendo costoso para el servidor SQL, en especial en páginas profundas y búsquedas parciales de MariaDB. La medición del navegador autenticado a 1440, 820 y 390 px en claro y oscuro se ejecutó en el escenario funcional. El ensayo de carga midió HTTP autenticado con diez filas por página.
+
+Un segundo ensayo de MariaDB con 100 000 completó la página directa en 14 463 ms tras resolver su posición por conteo de filas anteriores. Las medianas observadas en esa vuelta fueron 6 763 ms, 21 833 ms y 25 029 ms para primera página, página profunda y búsqueda. La falla de estructura inyectada pasó en la base funcional. El ensayo con todo el lote todavía presente excedió el tiempo del cliente de la sonda de prueba. El arnés retira los registros de escala antes de repetir esa inyección.
+
+Se ampliaron `tests/inbox-http.py --scale` y `tests/attention-concurrency-qa.php` para ejecutar solicitudes HTTP paralelas en dos servidores PHP y trabajadores de atención en procesos independientes. La caída del transporte de IA se simula en loopback con una clave ficticia. El proveedor externo autorizado, los perfiles de Meta, la entrega real y la aceptación en WEB01 permanecen pendientes. El delta y el procedimiento de publicación están en [Atención y operación](ATENCION-192.md).
+
+## v2.31.192 · 14/12/2026 · Identidad y atención
+
+Base local a719b38. Messenger usaba el PSID como nombre y la personalización lo anteponía al texto. El filtro de datos sensibles lo convertía en un marcador. La palabra Business por sí sola activaba el descarte de idioma. Se separaron la identidad técnica y el tratamiento personal, se corrigió el criterio lingüístico y se filtraron marcadores. La política se guarda por empresa y conexión. El agente asignado sigue teniendo prioridad. Ver [operación y delta](ATENCION-192.md).
+
+| Prueba en instalación efímera | Evidencia |
+|---|---|
+| PHP 8.5.13, MySQL 8.0.30 | Esquema original de 191, actualización oficial dos veces, preservación, manifiesto sin migración automática pendiente y regresión HTTP con Edge. |
+| PHP 8.5.13, MariaDB 10.11.20 | Instalación nueva, manifiesto, HTTP y Edge. El último ajuste de presentación de Cliente 360° y vigencia de la foto se volvió a validar en MySQL. |
+| Política | Cuatro modos, excepciones y feriado, dos empresas con reglas, conocimientos y saludos distintos, bloqueo del plan Solo API, rechazo de otro canal y otra conversación, CRUD HTTP, horario simulado, pausa y reanudación. IA sin proveedor disponible con recuperación por regla local. |
+| Identidad | Respuestas controladas de perfil, rechazo, caché, nombre de agente, PSID en Cliente 360°. Ingreso firmado, eco, postback, entrega y lectura en Messenger. |
+| Edge autenticado | 1440, 820 y 390 px en claro y oscuro. Se corrigió el desbordamiento móvil y la sustitución de etiquetas por el interruptor maestro. 30 hilos, búsqueda de QA con 27 resultados, página 2 y tamaños 10/20/50/100 por HTTP. Última serie MySQL de 20 ecos HTTP hasta DOM con WebSocket, p50 354 ms y p95 633 ms. Intervención del agente Web Chat y eco WhatsApp dejaron pausa sin mensajes automáticos adicionales. Se mantuvieron lectura, menú, trazabilidad, cambio de hilo y envío local. |
+| Resiliencia | Inyección intencional de tabla ausente produjo 42S02/1146 esperado, bloqueo de HTML parcial y rechazo de sonda. Recuperación al restituir la tabla. |
+| Limpieza | Cero bases ZYNKO en ambas instancias temporales antes del apagado. Se retiró exclusivamente el entorno temporal zynko192qa. No se usaron empresas operativas. |
+
+Pruebas permanentes en tests/inbox-http.py, tests/inbox-edge.mjs y tests/policy-qa.php. Capturas locales en inbox192 de visualizaciones de esta conversación. No se validó el permiso real de perfil de Meta, una caída durante una petición facturable, la entrega a agentes externos, todos los proveedores ni todas las carreras simultáneas entre IA y agentes. El simulador de política comprueba el horario. La paginación recorta en PHP después de ordenar los tiempos mixtos, aún lee las filas candidatas. No activar proveedores pendientes ni repetir importaciones o la recuperación del mensaje 257. Sigue pendiente la conciliación histórica ambigua.
+
 ## v2.31.191 · 14/12/2026 · Vinculación, empresa institucional y Bandeja
 
 Base de trabajo 753045e. La autorización de los webhooks consultaba el plan comercial de la empresa, mientras algunas vistas dependían del rol y el ingreso de WhatsApp tenía una excepción por nombre y teléfono. Los eventos de Messenger eran rechazados antes de persistir. Ahora el servidor exige la pareja de ID y UUID de la empresa activa en el archivo privado. Ver OPERACION-191.md antes de publicar. El recuento de canales, las listas de Bandeja, el acceso directo y las notificaciones aplican la matriz de la empresa. El refresco parcial de la lista necesita resolver también los canales permitidos. Mantener los permisos de usuario por separado.

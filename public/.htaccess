@@ -25,6 +25,7 @@ RewriteRule ^uploads/(?:chat|quick[-_]replies)(?:/|$) - [F,L,NC]
 <IfModule mod_headers.c>
     <Files "maintenance.html">
         Header always set Retry-After "15"
+        Header always set X-ZYNKO-Error "MAINTENANCE"
         Header always set Cache-Control "no-store"
     </Files>
 </IfModule>

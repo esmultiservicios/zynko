@@ -73,6 +73,15 @@ final class ZynkoDeploymentMigrations
             if(str_contains($oldSql,$manual))$historicalTail.=$manual;
             else ++$newSteps;
         }
+        if(isset($manifest['manual_attention_sha256'])){
+            $start=strpos($newSql,"\n-- v2.31.192 · Only conversation holds.");
+            $manual=$start===false?'':substr($newSql,$start);
+            if(!$manual||hash('sha256',$manual)!==$manifest['manual_attention_sha256'])throw new DomainException('Cambió el delta manual de atención.');
+            self::verifyAttention($db);
+            $expectedTail.=$manual;
+            if(str_contains($oldSql,$manual))$historicalTail.=$manual;
+            else ++$newSteps;
+        }
         $baseLength=strlen($newSql)-strlen($expectedTail);
         $base=$baseLength>0?substr($newSql,0,$baseLength):'';
         if($base===''||hash('sha256',$base)!==($manifest['baseline_sha256']??null)
@@ -88,6 +97,37 @@ final class ZynkoDeploymentMigrations
             }
         }
         return $pending;
+    }
+
+    public static function verifyAttention(PDO $db): void
+    {
+        $valid=$db->query("SELECT COUNT(*) FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA=DATABASE()
+            AND t.TABLE_NAME='nivo_attention_state' AND t.ENGINE='InnoDB'
+            AND (SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=t.TABLE_NAME AND INDEX_NAME='PRIMARY')='tenant_id,conversation_id'
+            AND (SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=t.TABLE_NAME AND
+                ((COLUMN_NAME IN ('tenant_id','conversation_id','after_message_id') AND COLUMN_TYPE LIKE 'bigint%unsigned' AND IS_NULLABLE='NO')
+                OR (COLUMN_NAME='reason' AND COLUMN_TYPE='varchar(20)' AND IS_NULLABLE='NO')
+                OR (COLUMN_NAME='until_utc' AND DATA_TYPE='datetime' AND IS_NULLABLE='YES')))=5
+            AND EXISTS(SELECT 1 FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+                ON r.CONSTRAINT_SCHEMA=k.TABLE_SCHEMA AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME AND r.TABLE_NAME=k.TABLE_NAME
+                WHERE k.TABLE_SCHEMA=DATABASE() AND k.TABLE_NAME=t.TABLE_NAME AND k.COLUMN_NAME='conversation_id'
+                AND k.REFERENCED_TABLE_NAME='conversations' AND k.REFERENCED_COLUMN_NAME='id' AND r.DELETE_RULE='CASCADE')")->fetchColumn();
+        $events=$db->query("SELECT COUNT(*) FROM information_schema.TABLES t
+            WHERE t.TABLE_SCHEMA=DATABASE() AND t.TABLE_NAME='nivo_attention_events' AND t.ENGINE='InnoDB'
+            AND (SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS
+                WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=t.TABLE_NAME AND INDEX_NAME='PRIMARY')='tenant_id,message_id'
+            AND EXISTS(SELECT 1 FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+                ON r.CONSTRAINT_SCHEMA=k.TABLE_SCHEMA AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME AND r.TABLE_NAME=k.TABLE_NAME
+                WHERE k.TABLE_SCHEMA=DATABASE() AND k.TABLE_NAME=t.TABLE_NAME AND k.COLUMN_NAME='message_id'
+                AND k.REFERENCED_TABLE_NAME='messages' AND k.REFERENCED_COLUMN_NAME='id' AND r.DELETE_RULE='CASCADE')")->fetchColumn();
+        $indexes=$db->query("SELECT INDEX_NAME,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX)
+            FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND SUB_PART IS NULL
+            AND ((TABLE_NAME='messages' AND INDEX_NAME='idx_inbox_rank') OR (TABLE_NAME='conversations' AND INDEX_NAME='idx_inbox_scope'))
+            GROUP BY INDEX_NAME")->fetchAll(PDO::FETCH_KEY_PAIR);
+        if(!$valid||!$events||
+            ($indexes['idx_inbox_rank']??null)!=='tenant_id,conversation_id,sent_at,type'||
+            ($indexes['idx_inbox_scope']??null)!=='tenant_id,api_only,deleted_at,archived_at,id,status,channel_id,contact_id,last_message_at,created_at')throw new DomainException('Aplique y verifique el bloque manual v2.31.192 de database/upgrade-omnichannel.sql antes de publicar.');
     }
 
     public static function verifyManualCoexistence(PDO $db): void

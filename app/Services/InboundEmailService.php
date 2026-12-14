@@ -107,7 +107,7 @@ final class InboundEmailService {
                 $this->pdo->commit();
                 return false;
             }
-            $q=$this->pdo->prepare('SELECT id FROM contacts WHERE tenant_id=? AND email=? ORDER BY id LIMIT 1');$q->execute([$tenantId,$email]);$contactId=(int)$q->fetchColumn();
+            $q=$this->pdo->prepare('SELECT id FROM contacts ct WHERE tenant_id=? AND email=? AND NOT EXISTS(SELECT 1 FROM contact_identities ci WHERE ci.tenant_id=ct.tenant_id AND ci.contact_id=ct.id AND ci.channel_id<>?) ORDER BY id LIMIT 1');$q->execute([$tenantId,$email,$channelId]);$contactId=(int)$q->fetchColumn();
             if(!$contactId){$this->pdo->prepare('INSERT INTO contacts(tenant_id,uuid,name,email) VALUES(?,?,?,?)')->execute([$tenantId,$this->uuid4(),mb_substr($name?:$email,0,160),$email]);$contactId=(int)$this->pdo->lastInsertId();}
             $q=$this->pdo->prepare("SELECT id FROM conversations WHERE tenant_id=? AND channel_id=? AND contact_id=? AND status IN ('open','pending') AND archived_at IS NULL AND deleted_at IS NULL ORDER BY id DESC LIMIT 1");$q->execute([$tenantId,$channelId,$contactId]);$convId=(int)$q->fetchColumn();
             if(!$convId){try{$convId=zynkoPlanCreateChat($this->pdo,$tenantId,$channelId,$contactId,'email',$this->uuid4());}catch(OverflowException $e){$this->pdo->rollBack();return null;}}

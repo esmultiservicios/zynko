@@ -1,10 +1,12 @@
-# ZYNKO v2.31.191 · Vinculación y acceso institucional
+# ZYNKO v2.31.192 · Identidad y política de atención
+
+[Atención, sesiones administrativas y publicación ES/EN](docs/ATENCION-192.md). Al actualizar desde 2.31.191, aplicar antes del código el bloque final de atención de `database/upgrade-omnichannel.sql`. El manifiesto comprueba las tablas de pausas y deduplicación de eventos y los índices obligatorios de Bandeja `idx_inbox_scope` e `idx_inbox_rank`. Consulte el [ensayo y la actualización de Bandeja](docs/ATENCION-192.md#rendimiento-de-bandeja). Mantener la política de migración manual y las claves privadas existentes.
 
 La autorización comercial de la empresa propietaria requiere vincular su ID y UUID en el entorno privado. Sin esa coincidencia se sigue aplicando la suscripción. El acceso institucional no confiere roles ni autoriza a Meta. Messenger admite eventos de página, selección y reconexión. En Bandeja se puede plegar el editor sin desmontar el borrador.
 
 [Guía para clientes ES/EN](docs/VINCULACION-191.md) · [Preparación interna](docs/OPERACION-191.md) · [Conciliación selectiva](docs/BANDEJA-TRAZABILIDAD.md)
 
-Desde 2.31.190 no hay delta estructural. Respeta preflight, recuperación y recarga del proceso WebSocket mediante el procedimiento oficial. No iniciar importaciones institucionales.
+El paso de 2.31.190 a 2.31.191 no requería delta estructural. Respeta preflight, recuperación y recarga del proceso WebSocket mediante el procedimiento oficial. No iniciar importaciones institucionales.
 
 ## ZYNKO v2.31.190 · Ecos de WhatsApp Business y emojis
 

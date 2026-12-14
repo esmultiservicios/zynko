@@ -1,5 +1,25 @@
 [
 {
+  "version": "2.31.192",
+  "date": "2026-12-14",
+  "title": "Identidad, atención NIVO y paginación",
+  "title_en": "Identity, NIVO service and pagination",
+  "changes": [
+    "Cliente 360° separa el identificador de Messenger del nombre del contacto y permite solicitar su perfil.",
+    "Política general y excepciones por canal, horario y pausa por conversación en empresas autorizadas.",
+    "Bandeja procesa filtros y páginas de 10, 20, 50 o 100 conversaciones en el servidor.",
+    "NIVO y Flows coordinan la atención por evento, cancelan salidas pendientes al pausar y revalidan la autorización antes del despacho.",
+    "Bandeja filtra y pagina en SQL. La sesión administrativa vencida muestra un diálogo común, detiene el tiempo real y permite recuperar el hilo y el borrador de texto tras volver a iniciar sesión."
+  ],
+  "changes_en": [
+    "Customer 360 separates the Messenger identifier from the contact name and supports profile refresh.",
+    "Company policies with channel overrides, schedules and conversation holds for eligible companies.",
+    "Inbox processes filters and pages of 10, 20, 50 or 100 conversations on the server.",
+    "NIVO and Flows coordinate service per event, cancel queued replies on hold and recheck authorization before dispatch.",
+    "Inbox filters and paginates in SQL. Expired admin sessions use a shared dialog, stop realtime and can recover the thread and text draft after sign-in."
+  ]
+},
+{
   "version": "2.31.191",
   "date": "2026-12-14",
   "title": "Vinculación de canales y editor plegable",

@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/NivoAttention.php';
+require_once __DIR__.'/OmniIdentity.php';
 require_once __DIR__ . '/../Support/Environment.php';
 
 require_once __DIR__.'/ChannelWebhookEvents.php';
@@ -121,6 +123,17 @@ final class ChannelIngress
                 $coexistence=ChannelSecurity::mode($ch)==='meta_coexistence';
                 $removeContact=$coexistence&&$kind==='contact'&&($ev['contact_action']??'')==='remove';
                 $contact=$removeContact?0:$this->contact($ch,$from,$name,$coexistence?(string)($ev['bsuid']??''):'');
+                if($contact){
+                    $q=$this->pdo->prepare('SELECT name FROM contacts WHERE tenant_id=? AND id=?');
+                    $q->execute([$tid,$contact]);
+                    $savedName=(string)$q->fetchColumn();
+                    if($savedName===$from&&$name!==$from&&!$historical&&!$echo){
+                        $this->pdo->prepare("UPDATE contacts SET name=? WHERE tenant_id=? AND id=? AND name=? AND JSON_EXTRACT(custom_fields,'$.agent_named') IS NULL")
+                            ->execute([$name,$tid,$contact,$from]);
+                    }else $name=$savedName?:$name;
+                    if(!empty($ev['username']))$this->pdo->prepare("UPDATE contact_identities SET profile_json=JSON_SET(COALESCE(profile_json,JSON_OBJECT()),'$.username',?) WHERE tenant_id=? AND channel_id=? AND contact_id=? AND external_id=?")
+                        ->execute([mb_substr((string)$ev['username'],0,120),$tid,$id,$contact,$from]);
+                }
                 if($kind==='contact'){
                     if($coexistence&&!empty($ev['contact_action'])){
                         $stamp=(int)($ev['timestamp']??0);
@@ -174,6 +187,8 @@ final class ChannelIngress
                         unread_count=unread_count+?,archived_at=NULL,status=IF(?=1 AND status='resolved','open',status)
                         WHERE id=? AND tenant_id=? AND deleted_at IS NULL")->execute([$sentAt,$sentAt,$echo?0:1,(int)$reopen,$cid,$tid]);
                 }
+                if($echo&&!$historical&&!$apiOnlyConversation&&($businessEcho||$type==='messenger'))
+                    NivoAttention::hold($this->pdo,$tid,$cid,'external');
                 $publishStart=hrtime(true);
                 zynkoRealtimePublishMessage($this->pdo,$tid,$mid,['channel'=>$type,'sender'=>$sender,'historical'=>$historical]);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$type,'reason'=>$historical?'history_import':'provider_message','message_id'=>$mid],'conversation',(string)$cid);
                 if($businessEcho)$details['timing']['publish_us']=intdiv(hrtime(true)-$publishStart,1000);
@@ -184,7 +199,7 @@ final class ChannelIngress
             }catch(Throwable $e){if($this->pdo->inTransaction())$this->pdo->rollBack();$record('rejected',$e instanceof OverflowException?'chat_limit':'processing_failed');throw $e;}
             // Never respond to a historical message, an echo, a reaction, or media without a text caption.
             if($echo||$historical||!empty($ev['passive'])||!$mid||$kind!=='message'||in_array($ev['message_type']??'text',['reaction','location','contacts'],true)||(!empty($ev['media'])&&preg_match('/^\[[^\]]+\]$/D',$text)))continue;
-            if(!$apiOnlyConversation&&(empty($plan['institutional'])||isset(ChannelSecurity::settings($ch)['attention_mode'])))$this->automate($ch,$cid,$mid,$text,$name);
+            if(!$apiOnlyConversation)$this->automate($ch,$cid,$mid,$text,$name);
         }
         $this->pdo->prepare('UPDATE channels SET last_event_at=NOW() WHERE id=? AND tenant_id=?')->execute([$id,$tid]);return $count;
     }
@@ -255,7 +270,7 @@ final class ChannelIngress
             if($bsuid!==''&&$bsuid!==$from&&!$alias)$this->pdo->prepare('INSERT INTO contact_identities(tenant_id,contact_id,channel_id,external_id) VALUES(?,?,?,?)')->execute([$tid,$contact,$id,$bsuid]);
             return $contact;
         }
-        $phone=$ch['type']==='whatsapp'&&!str_starts_with($from,'bsuid:')?$from:null;if($phone!==null){$q=$this->pdo->prepare('SELECT id FROM contacts WHERE tenant_id=? AND phone=? ORDER BY id LIMIT 1');$q->execute([$tid,$phone]);$contact=(int)$q->fetchColumn();}
+        $phone=$ch['type']==='whatsapp'&&!str_starts_with($from,'bsuid:')?$from:null;if($phone!==null){$q=$this->pdo->prepare('SELECT id FROM contacts ct WHERE tenant_id=? AND phone=? AND NOT EXISTS(SELECT 1 FROM contact_identities ci WHERE ci.tenant_id=ct.tenant_id AND ci.contact_id=ct.id) ORDER BY id LIMIT 1');$q->execute([$tid,$phone]);$contact=(int)$q->fetchColumn();}
         if(!$contact){$this->pdo->prepare('INSERT INTO contacts(tenant_id,uuid,name,phone) VALUES(?,?,?,?)')->execute([$tid,self::uuid(),$name,$phone]);$contact=(int)$this->pdo->lastInsertId();}
         $insert=$this->pdo->prepare('INSERT INTO contact_identities(tenant_id,contact_id,channel_id,external_id,profile_json) VALUES(?,?,?,?,JSON_OBJECT())');
         $insert->execute([$tid,$contact,$id,$from]);
@@ -264,7 +279,10 @@ final class ChannelIngress
     }
     private function automate(array $ch,int $cid,int $mid,string $text,string $name): void
     {
-        $tid=(int)$ch['tenant_id'];$mode=(string)(ChannelSecurity::settings($ch)['attention_mode']??'nivo');if($mode!=='nivo'||$ch['status']!=='connected')return;
+        $tid=(int)$ch['tenant_id'];if($ch['status']!=='connected')return;
+        $state=NivoAttention::state($this->pdo,$tid,$cid);
+        if(!$state['allowed']||$state['after']>=$mid)return;
+        $name=OmniIdentity::personal($name);
         try{
             $company=$this->pdo->prepare('SELECT name FROM tenants WHERE id=?');
             $company->execute([$tid]);
@@ -278,8 +296,19 @@ final class ChannelIngress
             $key='zynko_auto_'.$tid.'_'.$cid;$q=$this->pdo->prepare('SELECT GET_LOCK(?,2)');$q->execute([$key]);if((int)$q->fetchColumn()!==1)return;
             try{
                 $q=$this->pdo->prepare('SELECT assigned_user_id,deleted_at FROM conversations WHERE id=? AND tenant_id=?');$q->execute([$cid,$tid]);$r=$q->fetch();if(!$r||!empty($r['assigned_user_id'])||!empty($r['deleted_at']))return;
-                $auto=AutomationEngine::evaluate($this->pdo,$tid,$cid,(string)$ch['type'],$text);$usedRule=$auto&&(!empty($auto['stop'])||!empty($auto['reply']));$engine=$usedRule?$auto:NivoEngine::evaluate($this->pdo,$tid,$cid,$text,(string)$ch['type'],$name,$companyName);$reply=trim((string)($engine['reply']??''));if($reply==='')return;
-                $this->pdo->beginTransaction();$q=$this->pdo->prepare('SELECT assigned_user_id,deleted_at FROM conversations WHERE id=? AND tenant_id=? FOR UPDATE');$q->execute([$cid,$tid]);$r=$q->fetch();if(!$r||!empty($r['assigned_user_id'])||!empty($r['deleted_at'])){$this->pdo->rollBack();return;}
+                $auto=AutomationEngine::evaluate($this->pdo,$tid,$cid,(string)$ch['type'],$text);$usedRule=$auto&&(!empty($auto['stop'])||!empty($auto['reply']));$engine=$usedRule?$auto:NivoEngine::evaluate($this->pdo,$tid,$cid,$text,(string)$ch['type'],$name,$companyName);$reply=trim((string)($engine['reply']??''));if($reply===''&&empty($engine['handoff']))return;
+                $this->pdo->beginTransaction();$q=$this->pdo->prepare('SELECT assigned_user_id,deleted_at FROM conversations WHERE id=? AND tenant_id=? FOR UPDATE');$q->execute([$cid,$tid]);$r=$q->fetch();
+                $current=NivoAttention::state($this->pdo,$tid,$cid,true);
+                if(!$r||!$current['allowed']||$current['after']>=$mid||!NivoAttention::claim($this->pdo,$tid,$cid,$mid)){$this->pdo->rollBack();return;}
+                if(!empty($engine['handoff'])&&$current['configured']&&$current['policy']['transfer']){
+                    $this->pdo->prepare("UPDATE conversations SET status='pending' WHERE tenant_id=? AND id=?")->execute([$tid,$cid]);
+                    NivoAttention::hold($this->pdo,$tid,$cid,'transfer');
+                }
+                if($reply===''){
+                    zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'reason'=>'handoff'],'conversation',(string)$cid);
+                    $this->pdo->commit();
+                    return;
+                }
                 $this->pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'out','bot','text',?,'queued',NOW())")->execute([$tid,$cid,self::uuid(),$reply]);$out=(int)$this->pdo->lastInsertId();
                 InboxMessageTrace::record($this->pdo,$tid,$out,['origin'=>$usedRule?'automation':'nivo']);
                 $this->gateway->enqueue($tid,$cid,$out);$this->pdo->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$cid,$tid]);zynkoRealtimePublishMessage($this->pdo,$tid,$out,['channel'=>$ch['type'],'sender'=>'bot']);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'message_id'=>$out],'conversation',(string)$cid);$this->pdo->commit();$this->gateway->dispatchQueued($tid,$out,$cid);

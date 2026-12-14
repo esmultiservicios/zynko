@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [edge, origin, evidence] = process.argv.slice(2);
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { password, incoming, echoes } = JSON.parse(input);
+const { password, incoming, echoes, sessionKey, listOnly } = JSON.parse(input);
 const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
 const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
     '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
@@ -16,6 +16,7 @@ const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-ser
     '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
 let ws;
 let command;
+let expectedMaintenance=false;
 
 async function until(query, label) {
     for (let attempt = 0; attempt < 80; attempt++) {
@@ -47,7 +48,8 @@ try {
             errors.push(event.params.exceptionDetails.exception?.description ?? event.params.exceptionDetails.text);
         } else if (event.method === 'Network.responseReceived' &&
             event.params.response.url.startsWith(origin) && event.params.response.status >= 500) {
-            errors.push('HTTP ' + event.params.response.status + ' ' + event.params.response.url);
+            if(!(expectedMaintenance&&event.params.response.status===503))
+                errors.push('HTTP ' + event.params.response.status + ' ' + event.params.response.url);
         } else if (event.method === 'Network.webSocketFrameReceived') {
             const payload=event.params.response.payloadData;
             if (payload.includes('QA entrada durante lectura')) receivedLiveMessage=true;
@@ -87,9 +89,88 @@ try {
         return true;
     })()`);
     await waitFor("location.search.includes('dashboard') && document.readyState === 'complete'", 'authenticated dashboard');
-    for (const [width, height, dark] of [[1440, 900, false], [820, 1024, false], [390, 844, true],[1440,900,true],[390,844,false],[820,1024,true]]) {
+    if(listOnly){
+        for(const width of [1440,820,390]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+            await navigate('?page=inbox&channel=webchat');
+            await waitFor("document.querySelector('.conversation-scroll')?.dataset.total==='32' && !!document.querySelector('[data-inbox-page=\"2\"]')",'initial page');
+            await evaluate(`document.querySelector('[data-inbox-page="2"]').click();true`);
+            await waitFor("document.querySelector('.conversation-scroll').dataset.page==='2'",'page two');
+            await evaluate(`const field${width}=document.querySelector('.conv-list .list-search');field${width}.value='ample 123';field${width}.dispatchEvent(new Event('input'));true`);
+            await waitFor("document.querySelector('.conversation-scroll').dataset.total==='1' && document.querySelector('.conversation-scroll').textContent.includes('Sample 123')",'filtered page');
+            console.log('OK Edge list',width);
+        }
+    }else if(sessionKey){
+        await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+        await navigate('?page=inbox&conversation=1');
+        await waitFor("document.querySelector('#realtimePill')?.textContent.includes('Tiempo real') && !!document.querySelector('#messageInput')",'authenticated Inbox and WebSocket');
+        await evaluate("window.peer=window.open('?page=inbox&conversation=2','_blank');true");
+        await waitFor("!!window.peer?.ZynkoSession",'second authenticated tab');
+        const request=code=>evaluate("(()=>{window.qaCode=null;"+code+".then(x=>window.qaCode=x);return true})()");
+        await request("fetch('?page=dashboard&session_status=1',{method:'POST',body:new FormData()}).then(async r=>[r.status,(await r.json()).code])");
+        await waitFor("JSON.stringify(window.qaCode)==='[403,\"CSRF_INVALID\"]' && !document.querySelector('.zynko-session-dialog')",'CSRF distinct from expiry');
+        await evaluate("document.querySelector('#messageInput').value='Borrador local QA';window.qaEnded=0;document.addEventListener('zynko:session-ended',()=>window.qaEnded++);true");
+        const fixture=mode=>"fetch('/__qa_session?mode="+mode+"',{headers:{'X-QA-Key':"+JSON.stringify(sessionKey)+"}}).then(r=>r.status)";
+        expectedMaintenance=true;
+        await request(fixture('maintenance-on'));
+        await waitFor("window.qaCode===204",'maintenance enabled in isolated fixture');
+        await request("fetch('?page=inbox&inbox_snapshot=1&conversation=1').then(r=>[r.status,r.headers.get('X-ZYNKO-Error'),r.headers.has('Retry-After')])");
+        await waitFor("JSON.stringify(window.qaCode)==='[503,\"MAINTENANCE\",true]' && !ZynkoSession.ended",'maintenance distinct from expiry');
+        await request(fixture('maintenance-off'));
+        await waitFor("window.qaCode===204",'maintenance disabled in isolated fixture');
+        expectedMaintenance=false;
+        await command('Page.bringToFront');
+        await waitFor('!document.hidden','foreground tab for session warning');
+        await request(fixture('warn'));
+        await waitFor("window.qaCode===204",'idle warning fixture');
+        await evaluate("void ZynkoSession.check();true");
+        await waitFor("Swal.getPopup()?.textContent.includes('Su sesión está por vencer')",'idle warning');
+        await evaluate("Swal.getConfirmButton().click();true");
+        await delay(350);
+        await request("fetch('?page=dashboard&session_status=1').then(r=>r.json()).then(d=>d.remaining)");
+        await waitFor("window.qaCode>1700",'valid explicit renewal within policy');
+        await request(fixture('idle'));
+        await waitFor("window.qaCode===204",'idle deadline and WebSocket authorization elapsed');
+        await request("Promise.all([fetch('?page=inbox&conversation=2',{headers:{'X-ZYNKO-INBOX-NAV':'1'}}),fetch('channel-media.php?message_id=1'),fetch('?realtime_ticket=1'),peer.fetch('?page=inbox&inbox_snapshot=1&conversation=2')]).then(rs=>rs.map(r=>r.headers.get('X-ZYNKO-Error')))");
+        await waitFor("window.qaCode?.every?.(v=>v==='SESSION_EXPIRED') && window.qaCode?.length===4",'canonical concurrent expiry responses');
+        await waitFor("document.querySelectorAll('.zynko-session-dialog').length===1 && peer.document.querySelectorAll('.zynko-session-dialog').length===1 && qaEnded===1",'one dialog per tab');
+        await waitFor("!document.querySelector('#realtimePill').textContent.includes('Tiempo real')",'expired WebSocket stopped');
+        await waitFor("!document.querySelector('.zynko-session-dialog .zynko-workspace-close') && document.querySelector('.app').inert",'locked dialog without close control');
+        if(evidence){
+            await mkdir(evidence,{recursive:true});
+            await writeFile(join(evidence,'sesion-expirada-1440.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        }
+        await evaluate("document.documentElement.classList.add('theme-dark');true");
+        for(const width of [820,390]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width===390});
+            await waitFor("(()=>{const b=document.querySelector('.zynko-session-dialog').getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.bottom<=innerHeight})()",'expiry dialog fits '+width);
+        }
+        if(evidence)await writeFile(join(evidence,'sesion-expirada-390.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        await evaluate("document.querySelector('.zynko-session-dialog .zynko-dialog-confirm').click();true");
+        await waitFor("location.search.includes('page=login') && !!document.querySelector('[name=password]')",'real sign-in required');
+        await evaluate(`(()=>{const f=document.querySelector('[name=password]').form;f.elements.email.value='inbox@example.invalid';f.elements.password.value=${JSON.stringify(password)};f.requestSubmit();return true})()`);
+        await waitFor("location.search.includes('conversation=1') && document.querySelector('#messageInput')?.value==='Borrador local QA'",'same account route and decrypted draft');
+        await request(fixture('change'));
+        await waitFor("window.qaCode===204",'QA tenant context switch');
+        await request("fetch('?page=inbox&conversation=1&inbox_snapshot=1').then(async r=>[r.status,(await r.json()).code])");
+        await waitFor("JSON.stringify(window.qaCode)==='[409,\"SESSION_CHANGED\"]' && !!document.querySelector('.zynko-session-dialog')",'old context rejected before reading data');
+        console.log('OK Edge real expiry, simultaneous HTTP, multiple tabs, WebSocket, encrypted draft, CSRF and tenant change');
+    } else for (const [width, height, dark] of [[1440, 900, false], [820, 1024, false], [390, 844, true],[1440,900,true],[390,844,false],[820,1024,true]]) {
         await command('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width === 390 });
         await command('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
+        await navigate('?page=chatbot#attention-policy');
+        await waitFor("document.readyState==='complete' && document.querySelector('#attentionForm')?.getClientRects().length>0",'visible NIVO policy');
+        await evaluate("document.querySelector('#attention-policy').scrollIntoView({block:'start'});true");
+        await new Promise(resolve=>setTimeout(resolve,420));
+        if(evidence){
+            await mkdir(evidence,{recursive:true});
+            await writeFile(join(evidence,'politica-'+width+(dark?'-oscuro':'')+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        }
+        if(!await evaluate("document.querySelector('#attentionForm').scrollWidth<=document.querySelector('#attentionForm').clientWidth+2"))throw Error('Policy overflow '+width+await evaluate("JSON.stringify(Array.from(document.querySelectorAll('#attentionForm *')).filter(n=>n.getBoundingClientRect().right>document.querySelector('#attentionForm').getBoundingClientRect().right+2).map(n=>[n.tagName,n.className,n.clientWidth]).slice(0,6))"));
+        if(width===1440&&!dark){
+            await evaluate("document.querySelector('#attentionForm [value=simulate]').click();true");
+            await waitFor("document.querySelector('#attentionForm output')?.textContent.includes('NIVO')",'policy preview');
+        }
         await navigate('?page=inbox&conversation=1');
         await waitFor(`Boolean(document.querySelector('#messages [data-message-id]') &&
             document.querySelector('#messageInput') && document.querySelector('#contactProfileForm') &&
@@ -98,7 +179,18 @@ try {
             document.querySelector('#messages [data-message-action="menu"]') &&
             document.querySelector('#messages').textContent.includes('QA entrada firmada') &&
             document.querySelector('#messages').textContent.includes('QA salida WhatsApp Business'))`, 'complete Inbox at ' + width);
+        await waitFor("document.querySelectorAll('.conversation-scroll .conversation').length===10",'backend 10 rows');
         if (width === 1440 && !dark) {
+            await evaluate("document.querySelector('[data-inbox-page=\"2\"]').click();true");
+            await waitFor("document.querySelector('.conversation-scroll').dataset.page==='2'",'second page');
+            await evaluate("document.querySelector('.conv-list .list-search').value='Paginación QA 23';document.querySelector('.conv-list .list-search').dispatchEvent(new Event('input'));true");
+            await waitFor("document.querySelector('.conversation-scroll').dataset.total==='1' && document.querySelector('.conversation-scroll').textContent.includes('QA 23')",'server search');
+            await evaluate("document.querySelector('.conv-list .clear-search').click();true");
+            await waitFor("document.querySelectorAll('.conversation-scroll .conversation').length===10",'clear filter');
+            await evaluate("document.querySelector('[data-attention-op=manual]').click();true");
+            await waitFor("!!document.querySelector('[data-attention-op=resume]')",'pause');
+            await evaluate("document.querySelector('[data-attention-op=resume]').click();true");
+            await waitFor("!!document.querySelector('[data-attention-op=manual]')",'resume');
             await evaluate("document.querySelector('.inbox-browser-notification-toggle').click()");
             await waitFor("!document.querySelector('.inbox-browser-notification-sound').hidden", 'enabled alerts and sound control');
             await evaluate("document.querySelector('.inbox-browser-notification-sound').click()");
@@ -163,6 +255,7 @@ try {
         await evaluate(`(()=>{const e=document.querySelector('#messageForm .zynko-rte-editor');e.replaceChildren();e.dispatchEvent(new Event('input'))})()`);
         console.log('OK Edge authenticated Inbox', width, dark ? 'dark' : 'light');
     }
+    if(!sessionKey&&!listOnly){
     await command('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click(); true`);
     await waitFor("Boolean(document.querySelector('#messages[data-history-ready]'))", 'ready conversation history');
@@ -217,6 +310,9 @@ try {
     await waitFor("document.querySelector('#channelCatalogModal').classList.contains('open')",'link catalog');
     await delay(300);
     if(evidence)await writeFile(join(evidence,'link.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+    await navigate('?page=inbox&channel=messenger');
+    await waitFor("document.querySelector('[data-attention-op=profile]') && document.querySelector('.chat-identity b').textContent==='Nombre de agente'",'Messenger identity');
+    if(evidence)await writeFile(join(evidence,'messenger-1440.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
     await navigate('?page=chatbot#conversation-flows');
     await waitFor("document.readyState==='complete' && !!document.querySelector('[data-flow-empty] [data-flow-action=new]')",'NIVO editor');
     await click('[data-flow-empty] [data-flow-action=new]');
@@ -231,6 +327,8 @@ try {
     console.log('OK NIVO shared picker');
     if (errors.length) throw Error(errors.join('\n'));
     console.log('OK Edge switched threads and sent from the composer without JavaScript exceptions');
+    }
+    if(errors.length)throw Error(errors.join('\n'));
 } catch (error) {
     console.error(error);
     process.exitCode = 1;

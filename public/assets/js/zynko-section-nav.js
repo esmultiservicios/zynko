@@ -18,7 +18,7 @@
   const data=panels.map((el,index)=>({el,index,name:title(el)}));
   if(sectionPage==='chatbot'){
     const select=nav.querySelector('#zynkoSectionSelect');
-    const icons={behavior:['sliders','blue'],solutions:['layer-group','teal'],rules:['bolt','amber'],'knowledge-sites':['globe','sky'],knowledge:['book-open','purple'],learning:['graduation-cap','purple'],'external-ai':['cloud','sky'],playground:['flask','teal'],'demo-agents':['headset','amber'],'nivo-flow-builder':['diagram-project','teal']};
+    const icons={'attention-policy':['clock','teal'],behavior:['sliders','blue'],solutions:['layer-group','teal'],rules:['bolt','amber'],'knowledge-sites':['globe','sky'],knowledge:['book-open','purple'],learning:['graduation-cap','purple'],'external-ai':['cloud','sky'],playground:['flask','teal'],'demo-agents':['headset','amber'],'nivo-flow-builder':['diagram-project','teal']};
     const anchor=item=>item.el.dataset.sectionAnchor||item.el.id;
     const entries=new Map(data.map(item=>[anchor(item),item]));
     for(const [id,item] of entries)select.add(new Option(item.name,id));

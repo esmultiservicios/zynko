@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/../app/Support/DeploymentWriterGate.php';
 ZynkoDeploymentWriterGate::enter(dirname(__DIR__));
+require_once __DIR__.'/../app/Services/NivoAttention.php';
+require_once __DIR__.'/../app/Services/OmniIdentity.php';
 require_once __DIR__.'/../app/Support/ConversationAttachment.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);require_once $root.'/app/Support/Realtime.php';require_once $root.'/app/Support/Plan.php';require_once $root.'/app/Support/Cors.php';require_once $root.'/app/Services/NivoEngine.php';
@@ -62,8 +64,11 @@ function nivoAssignAvailableAgent(PDO $pdo, int $tenantId, int $conversationId):
 
         $userId = (int) $agent['id'];
         $name = trim((string) $agent['name']);
-        $pdo->prepare("UPDATE conversations SET assigned_user_id=?,status='open',archived_at=NULL WHERE id=? AND tenant_id=?")
-            ->execute([$userId, $conversationId, $tenantId]);
+        $assign=$pdo->prepare("UPDATE conversations SET assigned_user_id=?,status='open'
+            WHERE id=? AND tenant_id=? AND assigned_user_id IS NULL AND archived_at IS NULL
+            AND deleted_at IS NULL AND status IN ('open','pending')");
+        $assign->execute([$userId,$conversationId,$tenantId]);
+        if(!$assign->rowCount())return null;
 
         return ['id' => $userId, 'name' => $name !== '' ? $name : 'Agente'];
     } catch (Throwable $error) {
@@ -1368,7 +1373,8 @@ if ($action === 'send') {
 
     // Una conversación entregada a un humano nunca debe volver a ser contestada por NIVO.
     // Si estaba en cola, cada nuevo mensaje vuelve a intentar una asignación a un agente disponible.
-    $humanOnly = !zynkoPlanAllowsModule($planCtx,'chatbot');
+    $attention=NivoAttention::state($pdo,$tid,$cid);
+    $humanOnly = !zynkoPlanAllowsModule($planCtx,'chatbot')||!$attention['allowed'];
     $publishedFlow = null;
     if (!$humanOnly && !$assignedUserId && !$attachmentOnly) {
         try {
@@ -1479,10 +1485,10 @@ if ($action === 'send') {
     // cada mensaje entrante debe terminar con respuesta o handoff explícito. Esta protección
     // cubre perfiles deshabilitados por datos heredados, reglas de canal, cooldowns y fallos
     // secundarios sin permitir que el visitante vea su mensaje enviado y quede en silencio.
-    if ($publishedFlow === null && !$alreadyHuman && trim((string)($engine['reply'] ?? '')) === '' && empty($engine['handoff'])) {
+    if (!$humanOnly && $publishedFlow === null && !$alreadyHuman && trim((string)($engine['reply'] ?? '')) === '' && empty($engine['handoff'])) {
         $replyOrigin=null;
         $engine['enabled'] = true;
-        $engine['reply'] = 'Recibí tu mensaje. En este momento no pude construir una respuesta segura con el conocimiento aprobado de ' . $assistantCompany . '. Puedes reformular la pregunta y seguiré intentando ayudarte sin cerrar la conversación.';
+        $engine['reply'] = '¿Podría darme algún detalle más sobre su consulta?';
         $engine['source'] = 'engine:non-silent-fallback';
         $engine['sources'] = $engine['sources'] ?? [];
         $engine['confidence'] = 'low';
@@ -1497,7 +1503,8 @@ if ($action === 'send') {
     if ($handoff && !$alreadyHuman) {
         $handoffAgent = nivoAssignAvailableAgent($pdo, $tid, $cid);
         if (!$handoffAgent) {
-            $pdo->prepare("UPDATE conversations SET status='pending',assigned_user_id=NULL WHERE id=? AND tenant_id=?")
+            $pdo->prepare("UPDATE conversations SET status='pending' WHERE id=? AND tenant_id=? AND assigned_user_id IS NULL
+                 AND archived_at IS NULL AND deleted_at IS NULL AND status IN ('open','pending')")
                 ->execute([$cid, $tid]);
         }
 
@@ -1524,6 +1531,12 @@ if ($action === 'send') {
     if ($reply && $publishedFlow === null) {
         $pdo->beginTransaction();
         try {
+            $live=NivoAttention::state($pdo,$tid,$cid,true);
+            $handoffNotice=$handoff&&!$humanOnly&&!empty($live['can_answer'])
+                && (int)($live['assigned']??0)===(int)($handoffAgent['id']??0);
+            if((!$live['allowed']&&!$handoffNotice)||$live['paused']||$live['after']>=$inboundMessageId||!NivoAttention::claim($pdo,$tid,$cid,$inboundMessageId)){
+                $reply=null;
+            }else{
             $pdo->prepare(
                 "INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'out','bot','text',?,'sent',NOW())"
             )->execute([$tid, $cid, uuid4(), $reply]);
@@ -1542,6 +1555,8 @@ if ($action === 'send') {
                 'conversation_id'=>$cid,'visitor_id'=>$visitorId,'channel'=>'webchat','reason'=>'bot_reply','message_id'=>$replyMessageId
             ],'conversation',(string)$cid);
 
+            if($handoff&&$live['configured'])NivoAttention::hold($pdo,$tid,$cid,'transfer');
+            }
             $pdo->commit();
         } catch (Throwable $replyPersistenceError) {
             if ($pdo->inTransaction()) {

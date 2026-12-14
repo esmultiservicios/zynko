@@ -1,8 +1,9 @@
 {
     "baseline_sha256": "3e5d99300da19eab5e21c3d2971a0760ca6b0fb16cf5277a629fa346d1827e5a",
-    "upgrade_sha256": "a343e9d96a7e6e6f6a9c5428ec8a2b65f57e034fe7b6c269e57cdeca4465fe37",
-    "schema_sha256": "222b0117618336a2d9456901d8faa1bc9132ba328b5b192df5fcc5e411137fbc",
+    "upgrade_sha256": "0b2ee37b6bcdd17935d0199b65b5621c777f4dbbdc5b3b0fb40a1a5d5e1a584b",
+    "schema_sha256": "6d1e77935ce28da366348f053d7101dbd1aaa68d58f6a56a9a63c9725228e18b",
     "steps": [],
     "manual_coexistence_sha256": "285911ced32e51c7dbc46ca0da2059b64871c7835c7c6ca957e44359c7e0be34",
-    "manual_inbox_trace_sha256": "ecfb0ac1d7e4283348ec08c778a15bef5f121b87af86279c983ece236381a1e0"
+    "manual_inbox_trace_sha256": "ecfb0ac1d7e4283348ec08c778a15bef5f121b87af86279c983ece236381a1e0",
+    "manual_attention_sha256": "c8bc3d9757c2921fb9c6c05008824cd2364672d3c0828c5d23ca141ba8241bcd"
 }

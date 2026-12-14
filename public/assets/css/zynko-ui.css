@@ -8811,3 +8811,50 @@ body.page-inbox #messageForm .composer-tools button[data-fold-editor],#composerC
 #composerClosed button[data-fold-editor]{white-space:nowrap}
 .aside-company-card .aside-institutional-note{display:flex;align-items:center;gap:7px;margin-top:10px;color:#c2e8e8;font-size:11px}
 .aside-institutional-note i{color:#5edaca}
+
+#attentionForm{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;min-width:0}
+.theme-dark #attentionForm .switch-line.is-checked .switch-label-text{color:#75e5cb!important}
+#attentionForm .switch-line{justify-content:space-between!important;width:100%!important;max-width:100%;white-space:normal!important;display:flex!important;align-items:center;gap:12px;min-height:44px}
+#attentionForm .switch-label-text{order:-1;flex:1!important;white-space:normal!important;color:var(--text);font-weight:600}
+#attentionForm>*,#attentionForm .form-actions>*,#attentionForm .settings-grid>*{min-width:0;max-width:100%;box-sizing:border-box}
+#attentionForm .settings-grid{grid-template-columns:minmax(0,1fr)}
+#attentionForm .form-actions{flex-wrap:wrap!important}
+#attentionForm .form-actions button{width:auto!important;white-space:normal}
+#attentionForm fieldset:first-of-type{flex-direction:column}
+#attentionForm>small{overflow-wrap:anywhere}
+#attentionForm fieldset{display:flex;flex-wrap:wrap;gap:12px;min-width:0;border:0;border-block:1px solid var(--line);padding:16px 0}
+#attentionForm fieldset label{display:flex;align-items:center;gap:8px}
+#attentionForm fieldset input{width:16px;height:16px;accent-color:#008779}
+#attentionForm .form-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+#attentionForm summary{cursor:pointer;font-weight:700}
+#attentionForm details>*+*{margin-top:12px}
+#attentionForm .field{display:grid;gap:8px;min-width:0}
+#attentionForm .field input,#attentionForm .field textarea{max-width:100%;min-width:0}
+#attentionForm .select2-container,#inboxPageSize+.select2-container{width:100%!important;min-width:0}
+#attentionForm button{width:auto;display:inline-flex;align-items:center;gap:8px;background:#087f74;color:#fff}
+#attentionForm button[value=simulate]{background:#21689a}
+#attentionForm button[type=reset]{background:#485e72}
+#attentionForm button[value=inherit]{background:#b03249}
+#attentionForm button:hover{filter:brightness(.9)}
+#attention-policy .pill.success{background:#d2f3e4;color:#06543a}
+#inboxConversationPagination .company-page-btn{background:#193b50;color:white}
+#inboxConversationPagination .company-page-btn.active{background:#007d73}
+@media(max-width:700px){#attentionForm .settings-grid{grid-template-columns:minmax(0,1fr)}}
+
+body.page-inbox .info .identity-fact{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:12px;margin-bottom:12px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+body.page-inbox .identity-fact small{flex-basis:100%}
+body.page-inbox .identity-fact button{width:auto;display:inline-flex;gap:6px;align-items:center}
+body.page-inbox .identity-fact [data-attention-op=profile]{background:#21699c;color:white}
+body.page-inbox .identity-fact [data-attention-op=resume]{background:#087a69;color:white}
+.theme-dark body.page-inbox .info:has(.identity-fact),.theme-dark body.page-inbox .info:has(.identity-fact) .info-title{background:#131e2d!important;color:#eef5fa}
+.theme-dark body.page-inbox .info:has(.identity-fact) :is(.identity-fact,.info-form label,.profile small,.inbox-contact-status){color:#dceaf4!important}
+.theme-dark body.page-inbox .info:has(.identity-fact) .info-form :is(input,select,.select2-selection){background:#172839!important;color:#e6f3fc!important}
+.theme-dark body.page-inbox .info:has(.identity-fact) .select2-selection__rendered{color:#e6f3fc!important}
+
+.zynko-session-dialog .modal-title-icon{color:#9c5208;background:#fff1dc}
+.theme-dark .zynko-session-dialog .modal-title-icon{color:#ffbf70;background:#352616}
+.zynko-session-dialog .zynko-session-copy{display:grid;gap:12px;text-align:start;line-height:1.55}
+.zynko-session-dialog .zynko-session-copy p{margin:0}
+.zynko-session-dialog .zynko-session-instruction{font-weight:700}
+.zynko-session-dialog .zynko-dialog-confirm{width:100%!important;max-width:100%;flex:1 1 auto;justify-content:center}
+body[data-zynko-session-ended="SESSION_CHANGED"] .app{visibility:hidden}

@@ -1220,3 +1220,39 @@ CREATE TABLE IF NOT EXISTS inbox_message_delivery (
     CONSTRAINT fk_inbox_delivery_message FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 -- End Inbox message trace v1.
+
+-- v2.31.192 · Only conversation holds. Configuration lives in bot_profiles.
+CREATE TABLE IF NOT EXISTS nivo_attention_state (
+ tenant_id BIGINT UNSIGNED NOT NULL,
+ conversation_id BIGINT UNSIGNED NOT NULL,
+ reason VARCHAR(20) NOT NULL,
+ until_utc DATETIME NULL,
+ after_message_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+ PRIMARY KEY(tenant_id,conversation_id),
+ FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS nivo_attention_events (
+ tenant_id BIGINT UNSIGNED NOT NULL,
+ message_id BIGINT UNSIGNED NOT NULL,
+ PRIMARY KEY(tenant_id,message_id),
+ FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Online secondary index only. Fail rather than fall back to a blocking table copy.
+SET @inbox_ddl = IF(EXISTS(
+ SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE()
+ AND table_name='messages' AND index_name='idx_inbox_rank'),
+ 'SELECT 1','ALTER TABLE messages ADD INDEX idx_inbox_rank(tenant_id,conversation_id,sent_at,type), ALGORITHM=INPLACE, LOCK=NONE');
+PREPARE inbox_index FROM @inbox_ddl;
+EXECUTE inbox_index;
+DEALLOCATE PREPARE inbox_index;
+
+-- Online secondary index only. Fail rather than fall back to a blocking table copy.
+SET @inbox_ddl = IF(EXISTS(
+ SELECT 1 FROM information_schema.statistics WHERE table_schema=DATABASE()
+ AND table_name='conversations' AND index_name='idx_inbox_scope'),
+ 'SELECT 1','ALTER TABLE conversations ADD INDEX idx_inbox_scope(tenant_id,api_only,deleted_at,archived_at,id,status,channel_id,contact_id,last_message_at,created_at), ALGORITHM=INPLACE, LOCK=NONE');
+PREPARE inbox_index FROM @inbox_ddl;
+EXECUTE inbox_index;
+DEALLOCATE PREPARE inbox_index;

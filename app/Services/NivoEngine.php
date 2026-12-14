@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/NivoAttention.php';
+require_once __DIR__.'/OmniIdentity.php';
 require_once dirname(__DIR__).'/Support/Plan.php';
 require_once __DIR__.'/OpenAIProviderService.php';
 require_once __DIR__.'/NivoConversationIntelligence.php';
@@ -37,8 +39,8 @@ final class NivoEngine
     private static function explicitHandoffRequested(string $message,array $keywords): bool
     {
         $n=self::intentNorm($message);
-        if(preg_match('/\b(quiero|necesito|deseo|puedes|podrias|quiero que|necesito que)\s+(hablar|comunicarme|contactar|pasar|transferir|conectar)\w*\s+(con\s+)?(una\s+)?(persona|humano|agente|asesor|representante)\b/u',$n))return true;
-        if(preg_match('/\b(pasame|transfiereme|conectame|comunícame|comunicarme)\s+(con\s+)?(una\s+)?(persona|humano|agente|asesor|representante)\b/u',$n))return true;
+        if(preg_match('/\b(quiero|necesito|deseo|puedes|podrias|quiero que|necesito que)\s+(hablar|comunicarme|contactar|pasar|transferir|conectar)\w*\s+(con\s+)?(un[ao]?\s+)?(persona|humano|agente|asesor|representante)\b/u',$n))return true;
+        if(preg_match('/\b(pasame|transfiereme|conectame|comunícame|comunicarme)\s+(con\s+)?(un[ao]?\s+)?(persona|humano|agente|asesor|representante)\b/u',$n))return true;
         if(preg_match('/\b(hablar con un humano|hablar con una persona|hablar con un agente|atencion humana|asesor humano|quiero hablar con alguien|necesito hablar con alguien|quiero que me atienda alguien|me puede atender alguien|me comunicas con alguien|hablar con un encargado|hablar con alguien del equipo)\b/u',$n))return true;
         // Si el mensaje es muy corto y consiste prácticamente en la palabra de handoff, también cuenta.
         foreach($keywords as $kw){if($kw!==''&&preg_match('/^(quiero\s+)?'.preg_quote($kw,'/').'$/u',$n))return true;}
@@ -74,7 +76,7 @@ final class NivoEngine
             $topics=[];foreach($solutions as $solution){$name=trim((string)($solution['name']??''));if($name!=='')$topics[self::norm($name)]=$name;}
             // Los módulos propios de la plataforma pueden dar continuidad sin depender de productos del tenant.
             $topics['nivo web chat']='NIVO Web Chat';$topics['nivo ia']='NIVO IA';
-            $q=$pdo->prepare("SELECT body FROM messages WHERE tenant_id=? AND conversation_id=? AND body IS NOT NULL ORDER BY id DESC LIMIT 12");
+            $q=$pdo->prepare("SELECT body FROM messages WHERE tenant_id=? AND conversation_id=? AND meta_coexistence_revoked=0 AND body IS NOT NULL ORDER BY id DESC LIMIT 12");
             $q->execute([$tenantId,$conversationId]);
             foreach($q->fetchAll() as $row){$body=self::norm((string)($row['body']??''));foreach($topics as $needle=>$label){if($needle!==''&&str_contains($body,$needle))return self::norm($label);}}
         }catch(Throwable $ignore){}
@@ -453,6 +455,18 @@ final class NivoEngine
             $result['enabled']=true;
             $settings=json_decode($bot['handoff_rules_json']??'{}',true)?:[];
             $policy=json_decode($bot['channel_policy_json']??'{}',true)?:[];
+            $state=$conversationId>0?NivoAttention::state($pdo,$tenantId,$conversationId):null;
+            if($state&&(!$state['allowed']||!$state['bot']))return array_replace($result,['reason'=>'human_only','enabled'=>false]);
+            $attention=$state['policy']??[];
+            if($attention){
+                $policy['_attention']=$attention;
+                $policy['_company']=$companyName;
+                $policy['_open']=$state['open'];
+                $policy['topic_continuity']=$attention['context'];
+                $policy['duplicate_guard']=true;
+                $policy['business_hours_only']=false;
+            }
+            $contactName=OmniIdentity::personal($contactName);
             $allowed=$policy['channels']??['webchat','whatsapp','messenger','instagram','telegram','email','api'];
             if(!in_array($channelType,$allowed,true)){ $result['reason']='channel_disabled'; return $result; }
 
@@ -494,14 +508,27 @@ final class NivoEngine
             if($cool>0&&$channelType!=='webchat'){$q=$pdo->prepare("SELECT sent_at FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='out' AND sender_type='bot' ORDER BY id DESC LIMIT 1");$q->execute([$tenantId,$conversationId]);$last=$q->fetchColumn();if($last&&time()-strtotime((string)$last)<$cool){$result['reason']='cooldown';return $result;}}
 
             $norm=(!array_key_exists('typo_tolerance',$policy)||!empty($policy['typo_tolerance']))?self::intentNorm($message):self::norm($message);$displayName=trim($contactName);if($displayName===''||in_array(self::norm($displayName),['visitante','visitante web'],true))$displayName='';$personalized=!array_key_exists('personalized_greeting',$policy)||!empty($policy['personalized_greeting']);
-            $english=!empty($policy['language_auto'])&&(bool)preg_match('/\b(hello|hi|what|how|where|when|help|please|thanks|thank you)\b/i',$message);
+            $english=($policy['language_auto']??true)&&(bool)preg_match('/\b(hello|hi|what|how|where|when|help|please|thanks|thank you)\b/i',$message);
+            if(!$english&&($policy['language_auto']??true)&&($policy['topic_continuity']??true)&&!preg_match('/[¿¡]|\b(hola|buenas|como|que|necesito|deseo|quiero|donde|por|gracias|para|cuanto)\b/u',$norm)){
+                $q=$pdo->prepare("SELECT body FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='in' AND meta_coexistence_revoked=0 ORDER BY id DESC LIMIT 5");
+                $q->execute([$tenantId,$conversationId]);
+                foreach($q->fetchAll(PDO::FETCH_COLUMN) as $prior){
+                    if(preg_match('/\b(hello|hi|what|how|which|please|thanks|where|when)\b/i',(string)$prior)){$english=true;break;}
+                    if(preg_match('/[¿¡]|\b(hola|buenas|necesito|quiero|gracias)\b/iu',(string)$prior))break;
+                }
+            }
+            if($english&&$attention){
+                $attention['welcome_text']=$attention['welcome_en']??'';
+                $attention['away_text']=$attention['away_en']??'';
+                $policy['_attention']=$attention;
+            }
             $contextTopic=(!array_key_exists('topic_continuity',$policy)||!empty($policy['topic_continuity']))?self::recentConversationTopic($pdo,$tenantId,$conversationId):'';
             $genericFollowUp=self::isGenericFollowUp($norm);
             $effectiveNorm=$norm;
             if($genericFollowUp&&$contextTopic!==''&&!str_contains($effectiveNorm,$contextTopic))$effectiveNorm=trim($effectiveNorm.' '.$contextTopic);
             // V2.31.130: las respuestas comerciales ya no dependen de productos hardcodeados.
             // El orquestador multiempresa se ejecuta después de reglas explícitas del tenant.
-            $isGreeting=(bool)preg_match('/^(hola|buenas|buenos dias|buen dia|buenas tardes|buenas noches|hey|hello|hi)[!., ]*$/u',$norm);
+            $isGreeting=(bool)preg_match('/^(hola|buenas|buenos dias|buen dia|buenas tardes|buenas noches|hey|hello|hi)[\p{P}\p{S}\p{M}\s]*$/u',trim(preg_replace('/^[\p{P}\p{S}\p{M}\s]+/u','',$norm)));
             $isCapabilities=(bool)preg_match('/\b(que sabes hacer|que puedes hacer|en que puedes ayudar|como me puedes ayudar|tus funciones|tus capacidades|para que sirves|en que te especializas|cual es tu especialidad|cuales son tus especialidades|que haces|que puedes responder|que temas manejas|que temas conoces|como funcionas|que puedes explicarme)\b/u',$norm);
             $isIdentity=(bool)preg_match('/\b(quien eres|quien sos|que eres|eres un bot|eres una ia|eres ia|como te llamas|cual es tu nombre|quien es nivo|que es nivo)\b/u',$norm);
             if($isIdentity){
@@ -517,10 +544,10 @@ final class NivoEngine
                     static fn(array $row): string => trim((string)($row['name']??'')),
                     $solutions
                 )));
-                $family=$solutionNames?implode(', ',$solutionNames):'los productos y servicios configurados';
+                $family=$solutionNames?implode(', ',$solutionNames):($english?'products and services':'productos y servicios');
                 $reply=$english
-                  ? 'I can help with '.$companyName.' and the solutions configured for this company ('.$family.'). I can explain products and services, NIVO Web Chat, NIVO AI, plans, channels and integrations, answer common questions, guide you step by step and use approved web sources and knowledge from this tenant. If something is outside my approved knowledge, I will say so; I only transfer you to a person when you ask for one or when the configured rules require it.'
-                  : 'Puedo orientarte sobre '.$companyName.' y las soluciones configuradas para esta empresa ('.$family.'). Puedo explicarte productos y servicios, NIVO Web Chat, NIVO IA, planes, canales e integraciones, responder preguntas frecuentes, guiarte paso a paso y utilizar las fuentes web y el conocimiento aprobado de este tenant. Si algo está fuera de mi conocimiento aprobado, te lo diré; solo te transfiero con una persona cuando lo pides o cuando las reglas configuradas realmente lo requieren.';
+                  ? 'I can help with questions about '.$companyName.' and its services ('.$family.'). Which one interests you?'
+                  : 'Puedo orientarle sobre '.$companyName.' y sus servicios ('.$family.'). ¿Cuál le interesa?';
                 return self::finish($pdo,$tenantId,$conversationId,$policy,$result,$reply,'capabilities','high',false,$displayName,$english);
             }
 
@@ -528,17 +555,21 @@ final class NivoEngine
                 $q=$pdo->prepare("SELECT COUNT(*) FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='in'");
                 $q->execute([$tenantId,$conversationId]);
                 $inboundCount=(int)$q->fetchColumn();
-                if($inboundCount<=1){
+                if($inboundCount<=1&&($attention['welcome']??true)){
+                    if(!empty($attention['welcome_text']))return self::finish($pdo,$tenantId,$conversationId,$policy,$result,$attention['welcome_text'],'greeting','high',false,$displayName,$english);
                     if($english)$reply='Hello'.($personalized&&$displayName!==''?', '.$displayName:'').'! 👋 I’m NIVO, the virtual assistant for '.$companyName.'. How can I help you today?';
                     else $reply='¡Hola'.($personalized&&$displayName!==''?', '.$displayName:'').'! 👋 Soy NIVO, el asistente virtual de '.$companyName.'. ¿En qué puedo ayudarte hoy?';
                 }else{
-                    $reply=$english?'Hello again. What would you like to continue with?':'¡Hola de nuevo! ¿Qué parte quieres que sigamos revisando?';
+                    $reply=$english?'How can I help?':'¿En qué puedo ayudarle?';
                 }
                 return self::finish($pdo,$tenantId,$conversationId,$policy,$result,$reply,'greeting','high',false,$displayName,$english);
             }
 
             $handoffWords=array_values(array_filter(array_map([self::class,'norm'],explode(',',(string)($settings['handoff_keywords']??'agente, asesor, persona, humano, representante')))));
             if(self::explicitHandoffRequested($message,$handoffWords)){
+                if($attention)return self::finish($pdo,$tenantId,$conversationId,$policy,$result,
+                    $attention['transfer']?($english?'Your request is pending human assistance.':'Su solicitud queda pendiente de atención humana.'):($english?'I cannot transfer this conversation right now.':'En este momento no puedo transferir la conversación.'),
+                    'handoff','high',$attention['transfer'],$displayName,$english);
                 $hours=json_decode($bot['business_hours_json']??'{}',true)?:[];$inHours=self::inBusinessHours($hours);
                 $reply=$english?'Of course. I’ll hand this conversation over to a person from '.$companyName.'.':($inHours?'Claro. Te transfiero con una persona de '.$companyName.' para que continúe contigo.':($hours['outside_message']??'En este momento estamos fuera del horario de atención. Dejé tu conversación pendiente para que una persona continúe contigo.'));
                 return self::finish($pdo,$tenantId,$conversationId,$policy,$result,$reply,'handoff','high',true,$displayName,$english);
@@ -568,20 +599,20 @@ final class NivoEngine
 
             // En modo híbrido el orquestador conversacional es la ruta primaria: debe entender el turno
             // completo antes de aplicar reglas por palabras. Las reglas quedan como fallback controlado.
-            if(($bot['mode']??'hybrid')==='hybrid')try{
-                $brain=(new NivoConversationIntelligence($pdo,dirname(__DIR__,2)))->turn($tenantId,$conversationId,$channelType,$message,$contactName,$companyName);
+            if(($attention['ai']??true)&&($bot['mode']??'hybrid')==='hybrid')try{
+                $brain=(new NivoConversationIntelligence($pdo,dirname(__DIR__,2)))->turn($tenantId,$conversationId,$channelType,$message,$contactName,$companyName,$attention['context']??true,$attention['knowledge']??true);
                 if($brain&&trim((string)($brain['reply']??''))!==''){
                     $handoff=!empty($brain['handoff']);
                     $confidence=(string)($brain['confidence']??'ai');
                     $result['sources']=[];
                     return self::finish($pdo,$tenantId,$conversationId,$policy,$result,(string)$brain['reply'],(string)($brain['_source']??'nivo:conversation-orchestrator'),$confidence,$handoff,$displayName,$english);
                 }
-            }catch(Throwable $ignore){}
+            }catch(Throwable $error){error_log('NIVO: fallo en proveedor conversacional · '.get_class($error));}
 
             $rq=$pdo->prepare('SELECT name,keywords,response FROM nivo_rules WHERE tenant_id=? AND active=1 ORDER BY priority,id');$rq->execute([$tenantId]);
             foreach($rq->fetchAll() as $r){foreach(array_filter(array_map([self::class,'norm'],explode(',',(string)$r['keywords']))) as $kw){if($kw!==''&&mb_strpos($effectiveNorm,$kw)!==false)return self::finish($pdo,$tenantId,$conversationId,$policy,$result,(string)$r['response'],'rule:'.($r['name']??''),'high',false,$displayName,$english);}}
 
-            $entityReply = self::entityIntentReply($pdo, $tenantId, $effectiveNorm, $companyName, $settings,$english);
+            $entityReply = empty($attention)||$attention['knowledge'] ? self::entityIntentReply($pdo, $tenantId, $effectiveNorm, $companyName, $settings,$english) : null;
             if ($entityReply !== null) {
                 $result['sources'] = $entityReply['sources'] ?? [];
                 return self::finish(
@@ -601,8 +632,8 @@ final class NivoEngine
 
             // Si el orquestador externo no está disponible, continuamos con conocimiento local del tenant.
 
-            {
-                $searchText=self::contextualSearchText($pdo,$tenantId,$conversationId,$message);
+            if($attention['knowledge']??true){
+                $searchText=empty($attention)||$attention['context']?self::contextualSearchText($pdo,$tenantId,$conversationId,$message):$message;
                 $words=self::expandedWords($searchText);
                 $ranked=self::rankedKnowledge($pdo,$tenantId,$searchText,$words,3);
                 $min=$settings['min_confidence']??'medium';$required=$min==='high'?7:($min==='low'?2:4);if(!array_key_exists('strict_source_relevance',$policy)||!empty($policy['strict_source_relevance']))$required=max($required,4);
@@ -626,7 +657,10 @@ final class NivoEngine
                     $parts=preg_split('/(?:\r?\n){2,}|(?<=[.!?])\s+(?=[A-ZÁÉÍÓÚÑ¿])/u',trim($reply))?:[];$clean=[];$seen=[];
                     foreach($parts as $part){$part=trim(preg_replace('/\s+/u',' ',$part)??$part);if($part===''||mb_strlen($part)<18)continue;$key=self::norm($part);if(isset($seen[$key]))continue;$seen[$key]=1;$clean[]=$part;if(count($clean)>=2)break;}
                     if($clean)$reply=implode(' ',$clean);
-                    if(!$english&&preg_match('/\b(the|and|we can|solutions developed|business)\b/i',$reply)){$reply='Encontré información relacionada, pero prefiero no mezclar fragmentos en otro idioma. ¿Puedes decirme qué aspecto específico necesitas conocer?';}
+                    $en=preg_match_all('/\b(the|and|with|this|your|from|our|you|are|can)\b/i',$reply);
+                    $es=preg_match_all('/\b(el|la|los|las|de|para|con|puede|una|su|que)\b/i',$reply);
+                    if(($english&&$es>=3&&$es>$en)||(!$english&&$en>=3&&$en>$es))
+                        return self::finish($pdo,$tenantId,$conversationId,$policy,$result,$english?'Which product or process should I explain?':'¿Sobre qué producto o proceso necesita orientación?','clarify','low',false,'',$english);
                     $tone=$settings['tone']??'professional';if($tone==='friendly'&&$reply!==''&&!str_starts_with(self::norm($reply),'con gusto'))$reply='Con gusto. '.$reply;elseif($tone==='concise'&&mb_strlen($reply)>420)$reply=mb_substr($reply,0,420).'…';
                     $result['sources']=$sources;
                     $source='knowledge:'.implode(' | ',array_slice($sources,0,3));
@@ -639,10 +673,8 @@ final class NivoEngine
 
             self::captureLearningQuestion($pdo,$tenantId,$conversationId,$channelType,$message,'low-confidence');
             $fallback=trim((string)($bot['fallback_message']??''));
-            if($fallback==='')$fallback=$english
-                ? 'I do not have enough approved information yet. Could you give me one more detail about what you need? I will use it to search the approved knowledge again.'
-                : 'Todavía no tengo suficiente información aprobada para responder con seguridad. ¿Puedes darme un detalle más de lo que necesitas? Lo usaré para buscar mejor en el conocimiento autorizado.';
-            if(!empty($policy['identity_enabled'])&&!str_contains(self::norm($fallback),'nivo')){
+            if($fallback==='')$fallback=$english?'Could you clarify which part you need help with?':'¿Podría precisar qué aspecto de su consulta necesita resolver?';
+            if(!$attention&&!empty($policy['identity_enabled'])&&!str_contains(self::norm($fallback),'nivo')){
                 $q=$pdo->prepare("SELECT COUNT(*) FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='out' AND sender_type='bot'");
                 $q->execute([$tenantId,$conversationId]);
                 if((int)$q->fetchColumn()===0)$fallback=($english?'I’m NIVO, the virtual assistant for '.$companyName.'. ':'Soy NIVO, el asistente virtual de '.$companyName.'. ').$fallback;
@@ -650,13 +682,13 @@ final class NivoEngine
             $configuredUnknownBefore = (int) ($policy['unknown_before_handoff'] ?? 3);
             $unknownBefore = max(3, min(10, $configuredUnknownBefore));
             $consecutiveUnknown = self::consecutiveUnknownCount($pdo, $tenantId, $conversationId);
-            $handoff = !empty($settings['auto_handoff'])
+            $handoff = ($attention['transfer']??true) && !empty($settings['auto_handoff'])
                 && ($consecutiveUnknown + 1 >= $unknownBefore);
 
             if ($handoff) {
                 $fallback .= $english
-                    ? ' I have reached the configured number of unresolved attempts, so I will also notify a human agent. You can keep writing here.'
-                    : ' Ya agoté los intentos configurados sin una respuesta segura, así que también avisaré a una persona. Puedes seguir escribiendo aquí.';
+                    ? ' Your request is pending human assistance.'
+                    : ' Su solicitud queda pendiente de atención humana.';
             }
 
             return self::finish($pdo,$tenantId,$conversationId,$policy,$result,$fallback,'fallback','low',$handoff,$displayName,$english);
@@ -665,8 +697,8 @@ final class NivoEngine
             $result['reason']='engine_error';
             $english=(bool)preg_match('/\b(hello|hi|what|how|where|when|help|please|thanks)\b/i',$message);
             $result['reply']=$english
-                ? 'I received your message, but I had a temporary problem consulting the approved knowledge. Please rephrase it or give me one more detail; I will keep the conversation active.'
-                : 'Recibí tu mensaje, pero tuve un problema temporal al consultar el conocimiento aprobado. Puedes reformularlo o darme un detalle más; mantendré la conversación activa.';
+                ? 'I’m sorry, I can’t answer that right now. Please try again later.'
+                : 'Lo siento, ahora mismo no puedo responder a su consulta. Inténtelo más tarde.';
             $result['source']='engine:recovery';
             $result['confidence']='low';
             $result['handoff']=false;
@@ -676,19 +708,31 @@ final class NivoEngine
 
     private static function finish(PDO $pdo,int $tenantId,int $conversationId,array $policy,array $result,string $reply,string $source,string $confidence,bool $handoff,string $contactName='',bool $english=false): array
     {
-        $personalized=!array_key_exists('personalized_greeting',$policy)||!empty($policy['personalized_greeting']);
-        $cleanName=trim($contactName);
-        if($cleanName!==''&&in_array(self::norm($cleanName),['visitante','visitante web'],true))$cleanName='';
-        if($personalized&&$cleanName!==''&&!in_array($source,['greeting','handoff'],true)){
-            $replyNorm=self::norm($reply);
-            $first=trim(preg_split('/\s+/u',$cleanName)[0]??'');
-            if($first!==''&&!str_contains($replyNorm,self::norm($first)))$reply=$cleanName.', '.$reply;
+        $p=$policy['_attention']??[];
+        if($p){
+            $handoff=$handoff&&$p['transfer'];
+            $q=$pdo->prepare("SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id JOIN conversations current_c ON current_c.contact_id=c.contact_id AND current_c.tenant_id=c.tenant_id AND current_c.channel_id=c.channel_id WHERE current_c.tenant_id=? AND current_c.id=? AND m.direction='in'");
+            $q->execute([$tenantId,$conversationId]);
+            $first=(int)$q->fetchColumn()<=1;
+            if($first){
+                $prior=$pdo->prepare("SELECT 1 FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='out' AND sender_type='bot' LIMIT 1");
+                $prior->execute([$tenantId,$conversationId]);
+                $first=!$prior->fetchColumn();
+            }
+            if($source==='greeting'&&!$first)$reply=$english?'How can I help?':'¿En qué puedo ayudarle?';
+            if($first&&$p['welcome']&&$source!=='greeting'&&!preg_match('/^(?:¡?hola|hello|hi\b|soy nivo|i.m nivo)/iu',$reply)){
+                $intro=$p['welcome_text']?:($english?'Welcome to '.$policy['_company'].'! I’m NIVO.':'¡Bienvenido a '.$policy['_company'].'! Soy NIVO.');
+                $reply=$intro.' '.$reply;
+            }
+            if(!$policy['_open']&&$first&&$p['away_text']!=='')$reply=$p['away_text'].' '.$reply;
         }
         if(!empty($policy['direct_answer_mode']))$reply=preg_replace('/^(Con gusto|Claro|Por supuesto)\.\s*/u','',$reply)??$reply;
         if(!empty($policy['avoid_repeat_intro'])&&$conversationId>0){try{$q=$pdo->prepare("SELECT body FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='out' AND sender_type='bot' ORDER BY id DESC LIMIT 1");$q->execute([$tenantId,$conversationId]);$last=trim((string)($q->fetchColumn()?:''));$firstCurrent=trim((string)(preg_split('/(?<=[.!?])\s+/u',$reply,2)[0]??''));$firstLast=trim((string)(preg_split('/(?<=[.!?])\s+/u',$last,2)[0]??''));if($firstCurrent!==''&&$firstLast!==''&&self::norm($firstCurrent)===self::norm($firstLast)){$reply=trim(mb_substr($reply,mb_strlen($firstCurrent)));}}catch(Throwable $ignore){}}
         if(!empty($policy['duplicate_guard'])){$q=$pdo->prepare("SELECT body FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='out' AND sender_type='bot' ORDER BY id DESC LIMIT 1");$q->execute([$tenantId,$conversationId]);$last=trim((string)($q->fetchColumn()?:''));if($last!==''&&self::norm($last)===self::norm($reply)){$result['reason']='duplicate_guard';return $result;}}
         if(!empty($policy['safe_links_only'])){$reply=preg_replace('/(?:javascript|data):\s*[^\s]+/iu','[enlace bloqueado]',$reply)??$reply;}
         if(!empty($policy['sensitive_data_guard'])){$reply=preg_replace('/\b(?:\d[ -]*?){13,19}\b/u','[dato protegido]',$reply)??$reply;}
+        if(preg_match('/\[(?:dato protegido|enlace bloqueado|redacted|protected data)\]/iu',$reply))
+            $reply=$english?'Please rephrase your question without sensitive information.':'¿Podría reformular la consulta sin incluir información sensible?';
         $result['reply']=$reply;$result['source']=$source;$result['confidence']=$confidence;$result['handoff']=$handoff;$result['reason']='reply';return $result;
     }
 

@@ -43,8 +43,9 @@ final class ChannelWebhookEvents
             if($object!=='whatsapp_business_account')continue;
             foreach($e['changes']??[] as $c){if(!is_array($c))continue;$v=$c['value']??[];$field=(string)($c['field']??'');$phone=(string)($v['metadata']['phone_number_id']??'');if($field==='message_template_status_update'){if($account!==''&&!empty($v['message_template_id']))$out[]=['type'=>'whatsapp_template','asset'=>'','account'=>$account,'events'=>[['kind'=>'template_status','external'=>(string)$v['message_template_id'],'name'=>(string)($v['message_template_name']??''),'language'=>(string)($v['message_template_language']??''),'status'=>(string)($v['event']??'')]]];continue;}if($phone==='')continue;$events=[];
                 if($field==='messages'||$field==='smb_message_echoes'){
-                    $echo=$field==='smb_message_echoes';$names=[];foreach($v['contacts']??[] as $p){
+                    $echo=$field==='smb_message_echoes';$names=[];$handles=[];foreach($v['contacts']??[] as $p){
                         $key=self::peer((string)($p['wa_id']??''),(string)($p['user_id']??''));
+                        if($key!=='')$handles[$key]=(string)($p['profile']['username']??$p['username']??'');
                         if($key!=='')$names[$key]=(string)($p['profile']['name']??$p['profile']['username']??$p['username']??'');
                     }
                     foreach(($echo?($v['message_echoes']??$v['messages']??[]):($v['messages']??[])) as $m){
@@ -52,6 +53,7 @@ final class ChannelWebhookEvents
                         $peer=(string)($m[$echo?'to':'from']??'');
                         $from=self::peer($peer,(string)($m[$echo?'to_user_id':'from_user_id']??''));
                         $ev=self::whatsapp($m,$from,$names[$from]??(string)($m['username']??''),$echo);
+                        if($ev)$ev['username']=$handles[$from]??(string)($m['username']??'');
                         if($ev)$ev['bsuid']=self::peer('',(string)($m[$echo?'to_user_id':'from_user_id']??''));
                         $events[]=$ev?:['kind'=>(int)($m['errors'][0]['code']??0)===131060?'coexistence_unsupported':'unsupported'];
                     }

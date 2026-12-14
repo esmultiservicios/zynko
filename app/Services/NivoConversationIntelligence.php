@@ -151,16 +151,16 @@ final class NivoConversationIntelligence
 
     public function recentContext(int $tenantId,int $conversationId,int $limit=14): array
     {
-        $q=$this->pdo->prepare('SELECT direction,sender_type,body FROM messages WHERE tenant_id=? AND conversation_id=? AND body IS NOT NULL ORDER BY id DESC LIMIT '.max(2,min(30,$limit)));$q->execute([$tenantId,$conversationId]);$rows=array_reverse($q->fetchAll());$out=[];foreach($rows as $r){$body=trim((string)$r['body']);if($body==='')continue;$out[]=['role'=>(($r['direction']??'in')==='in'?'customer':(($r['sender_type']??'bot')==='bot'?'nivo':'agent')),'text'=>mb_substr($body,0,1200)];}return $out;
+        $q=$this->pdo->prepare('SELECT direction,sender_type,body FROM messages WHERE tenant_id=? AND conversation_id=? AND meta_coexistence_revoked=0 AND body IS NOT NULL ORDER BY id DESC LIMIT '.max(2,min(30,$limit)));$q->execute([$tenantId,$conversationId]);$rows=array_reverse($q->fetchAll());$out=[];foreach($rows as $r){$body=trim((string)$r['body']);if($body==='')continue;$out[]=['role'=>(($r['direction']??'in')==='in'?'customer':(($r['sender_type']??'bot')==='bot'?'nivo':'agent')),'text'=>mb_substr($body,0,1200)];}return $out;
     }
 
-    public function turn(int $tenantId,int $conversationId,string $channelType,string $message,string $contactName,string $companyName): ?array
+    public function turn(int $tenantId,int $conversationId,string $channelType,string $message,string $contactName,string $companyName,bool $context=true,bool $useKnowledge=true): ?array
     {
-        $memory=$this->memory($tenantId,$conversationId);
+        $memory=$context?$this->memory($tenantId,$conversationId):[];
         $entities=(array)($memory['entities']??[]);$requirements=(array)($memory['requirements']??[]);$commercial=(array)($memory['commercial_state']??[]);
         $focus=[];foreach(['product_interest','business_type','city'] as $k)if(!empty($commercial[$k]??$entities[$k]??null))$focus[]=(string)($commercial[$k]??$entities[$k]);
         foreach($requirements as $k=>$v){if(is_scalar($v)&&$v!==''&&$v!==false)$focus[]=(string)$k.' '.(string)$v;elseif(is_array($v))$focus[]=implode(' ',array_map('strval',array_filter($v,'is_scalar')));}
         $search=trim($message.' '.implode(' ',array_slice($focus,0,12)));
-        $knowledge=$this->retrieve($tenantId,$search,8);$provider=new OpenAIProviderService($this->pdo,$this->root);$turn=$provider->conversationTurn($tenantId,$conversationId,$channelType,$message,$contactName,$companyName,$memory,$this->recentContext($tenantId,$conversationId),$knowledge);if(!$turn)return null;$this->saveTurn($tenantId,$conversationId,$message,$turn);return $turn;
+        $knowledge=$useKnowledge?$this->retrieve($tenantId,$search,8):[];$provider=new OpenAIProviderService($this->pdo,$this->root);$turn=$provider->conversationTurn($tenantId,$conversationId,$channelType,$message,$contactName,$companyName,$memory,$context?$this->recentContext($tenantId,$conversationId):[],$knowledge);if(!$turn)return null;if($context)$this->saveTurn($tenantId,$conversationId,$message,$turn);return $turn;
     }
 }

@@ -2,6 +2,8 @@
 declare(strict_types=1);
 require_once __DIR__.'/../app/Support/DeploymentWriterGate.php';
 ZynkoDeploymentWriterGate::enter(dirname(__DIR__));
+require_once __DIR__.'/../app/Services/NivoAttention.php';
+require_once __DIR__.'/../app/Services/OmniIdentity.php';
 require_once __DIR__.'/../app/Support/ZynkoTransport.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 require_once __DIR__ . '/../app/Support/WebchatSurvey.php';
@@ -423,7 +425,8 @@ try{
   $ownership=db()->prepare('SELECT status,assigned_user_id FROM conversations WHERE id=? AND tenant_id=? LIMIT 1');$ownership->execute([$cid,$tid]);$ownerState=$ownership->fetch()?:[];$assignedUserId=(int)($ownerState['assigned_user_id']??0);
   $company=(string)(db()->query('SELECT name FROM tenants WHERE id='.(int)$tid)->fetchColumn()?:'la empresa');
   $flow=null;
-  if(!$assignedUserId&&(ChannelSecurity::settings($ch)['attention_mode']??'nivo')==='nivo'){
+  $decision=NivoAttention::state(db(),$tid,$cid);
+  if(!$assignedUserId&&$decision['allowed']){
    try{
     require_once $root.'/app/Services/NivoFlowRuntime.php';
     $flow=(new NivoFlowRuntime(db(),$root))->receive($tid,$cid,$inboundMessageId,$name,$company);
@@ -433,26 +436,57 @@ try{
    }
   }
   if($flow!==null){$engine=$flow;}
-  elseif($assignedUserId>0){$engine=['reply'=>null,'handoff'=>true,'source'=>'handoff:assigned','sources'=>[],'reason'=>'human_assigned'];}
+  elseif($assignedUserId>0||!$decision['allowed']){$engine=['reply'=>null,'handoff'=>true,'source'=>'handoff:assigned','sources'=>[],'reason'=>'human_assigned'];}
   else{$automation=AutomationEngine::evaluate(db(),$tid,$cid,(string)$ch['type'],$text);$engine=($automation&&(!empty($automation['stop'])||!empty($automation['reply'])))?$automation:NivoEngine::evaluate(db(),$tid,$cid,$text,(string)$ch['type'],$name,$company);}
   $reply=$engine['reply']??null;$replyDelivery=null;if(!empty($engine['handoff'])&&$assignedUserId===0)db()->prepare("UPDATE conversations SET status='pending' WHERE id=? AND tenant_id=?")->execute([$cid,$tid]);
   if($flow!==null){
    $gateway=new ChannelProviderGateway(db(),$root);
    foreach($flow['outputs'] as $output)$replyDelivery=$gateway->dispatchQueued($tid,$output,$cid);
   }
-  if($flow===null&&$reply&&$assignedUserId===0&&(ChannelSecurity::settings($ch)['attention_mode']??'nivo')==='nivo'){db()->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'out','bot','text',?,'queued',NOW())")->execute([$tid,$cid,uuid4(),$reply]);$replyMessageId=(int)db()->lastInsertId();$replyDelivery=(new ChannelProviderGateway(db(),$root))->dispatch($ch,$from,$reply,[],$replyMessageId);db()->prepare("UPDATE messages SET status=? WHERE id=? AND tenant_id=?")->execute([$replyDelivery[2]['delivery_state']??($replyDelivery[0]?'sent':'failed'),$replyMessageId,$tid]);db()->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$cid,$tid]);zynkoRealtimePublishMessage(db(),$tid,$replyMessageId,['channel'=>$ch['type'],'sender'=>'bot']);zynkoRealtimePublish(db(),$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$ch['type'],'reason'=>'bot_reply','message_id'=>$replyMessageId],'conversation',(string)$cid);}
+  if($flow===null&&$reply&&$assignedUserId===0){
+   $pdo=db();$pdo->beginTransaction();
+   try{
+    NivoAttention::lockConversation($pdo,$tid,$cid);
+    $live=NivoAttention::state($pdo,$tid,$cid,true);
+    if(!$live['allowed']||$live['after']>=$inboundMessageId||!NivoAttention::claim($pdo,$tid,$cid,$inboundMessageId)){
+     $reply=null;
+    }else{
+     if(!empty($engine['handoff'])&&$live['configured']&&$live['policy']['transfer'])NivoAttention::hold($pdo,$tid,$cid,'transfer');
+     $pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'out','bot','text',?,'queued',NOW())")->execute([$tid,$cid,uuid4(),$reply]);
+     $replyMessageId=(int)$pdo->lastInsertId();
+     $gateway=new ChannelProviderGateway($pdo,$root);
+     $gateway->enqueue($tid,$cid,$replyMessageId);
+     $pdo->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$cid,$tid]);
+     $origin=($engine['source']??null)==='automation'?'automation':'nivo';
+     zynkoRealtimePublishMessage($pdo,$tid,$replyMessageId,['channel'=>$ch['type'],'sender'=>'bot','trace'=>['origin'=>$origin]]);
+     zynkoRealtimePublish($pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'reason'=>'bot_reply','message_id'=>$replyMessageId],'conversation',(string)$cid);
+    }
+    $pdo->commit();
+   }catch(Throwable $error){if($pdo->inTransaction())$pdo->rollBack();throw $error;}
+   if($reply!==null)$replyDelivery=$gateway->dispatchQueued($tid,$replyMessageId,$cid);
+  }
   $resp=['ok'=>true,'message'=>'Mensaje recibido por ZYNKO.','data'=>['conversation_id'=>$cid,'channel'=>$ch['type'],'nivo'=>['reply'=>$reply,'handoff'=>(bool)($engine['handoff']??false),'source'=>$engine['source']??null,'sources'=>$engine['sources']??[],'reason'=>$engine['reason']??null],'delivery_note'=>$reply?($replyDelivery&&$replyDelivery[0]?'La respuesta de NIVO fue despachada por el canal conectado.':'La respuesta quedó registrada, pero el proveedor reportó un fallo de entrega.'):($assignedUserId>0?'La conversación está bajo atención humana; NIVO no respondió automáticamente.':null)]];$json=json_encode($resp,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);zynkoFinishMessageReceipt(db(),$tid,$receipt,$resp,200);logReq($tid,(int)$key['id'],'v1/messages/receive',$idem,200,$j);http_response_code(200);echo $json;exit;
  }
  if($path==='v1/nivo/flow-jobs'&&in_array($method,['GET','POST'],true)){
   hasScope($key,'nivo:context');
   if($apiOnly||!zynkoPlanAllowsModule(zynkoPlanContext(db(),$tid,false),'chatbot'))out(403,false,'NIVO no está disponible para esta clave.');
   if($method==='GET'){
-   $q=db()->prepare("SELECT id,input_text,created_at FROM nivo_flow_jobs WHERE tenant_id=? AND api_key_id=? AND status='pending' AND created_at>DATE_SUB(NOW(),INTERVAL 15 MINUTE) ORDER BY id LIMIT 25");
+   $q=db()->prepare("SELECT id,input_text,created_at,conversation_id FROM nivo_flow_jobs WHERE tenant_id=? AND api_key_id=? AND status='pending' AND created_at>DATE_SUB(NOW(),INTERVAL 15 MINUTE) ORDER BY id LIMIT 25");
    $q->execute([$tid,(int)$key['id']]);
-   out(200,true,'Solicitudes disponibles.',['jobs'=>$q->fetchAll(PDO::FETCH_ASSOC)]);
+   $jobs=[];
+   foreach($q->fetchAll(PDO::FETCH_ASSOC) as $job){
+    $decision=NivoAttention::state(db(),$tid,(int)$job['conversation_id']);
+    if(!$decision['allowed']||!($decision['policy']['flows']??true))continue;
+    unset($job['conversation_id']);$jobs[]=$job;
+   }
+   out(200,true,'Solicitudes disponibles.',['jobs'=>$jobs]);
   }
   $input=body();$id=filter_var($input['id']??0,FILTER_VALIDATE_INT);$status=$input['status']??'';$value=$input['value']??'';
   if(!$id||!in_array($status,['completed','failed'],true)||!is_string($value)||mb_strlen($value)>2000)out(422,false,'Resultado inválido.');
+  $q=db()->prepare('SELECT conversation_id FROM nivo_flow_jobs WHERE tenant_id=? AND api_key_id=? AND id=?');
+  $q->execute([$tid,(int)$key['id'],$id]);
+  $decision=NivoAttention::state(db(),$tid,(int)$q->fetchColumn());
+  if(!$decision['allowed']||!($decision['policy']['flows']??true))out(403,false,'Flujo no disponible.');
   $q=db()->prepare("UPDATE nivo_flow_jobs SET status=?,result_text=?,completed_at=NOW() WHERE tenant_id=? AND api_key_id=? AND id=? AND status='pending' AND created_at>DATE_SUB(NOW(),INTERVAL 15 MINUTE)");
   $q->execute([$status,$value,$tid,(int)$key['id'],$id]);
   if(!$q->rowCount()){
@@ -464,7 +498,7 @@ try{
  }
  if($method==='POST'&&$path==='v1/nivo/context'){
   hasScope($key,'nivo:context');
-  if((zynkoPlanContext(db(),$tid,false)['plan_code']??'')==='api_only')out(403,false,'El plan ZYNKO API no incluye contexto de NIVO.',[],'API_NIVO_PLAN_REQUIRED');
+  if(!zynkoPlanAllowsModule(zynkoPlanContext(db(),$tid,false),'chatbot'))out(403,false,'El plan no incluye contexto de NIVO.',[],'API_NIVO_PLAN_REQUIRED');
   $svc=new OpenAIProviderService(db(),dirname(__DIR__));
   $aiPolicy=$svc->tenantSettings($tid);
   $origins=$aiPolicy['allowed_origins']??[];

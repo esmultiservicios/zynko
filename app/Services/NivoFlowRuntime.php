@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/NivoAttention.php';
+require_once __DIR__.'/OmniIdentity.php';
 require_once __DIR__.'/NivoFlowCatalog.php';
 require_once __DIR__.'/ChannelProviderGateway.php';
 require_once __DIR__.'/NivoEngine.php';
@@ -39,7 +41,8 @@ final class NivoFlowRuntime
             $channel=(string)($record['type']??'');
             $settings=ChannelSecurity::settings($record?:[]);
             $policy=json_decode($record['channel_policy_json']??'{}',true)?:[];
-            if(!$record||empty($record['bot_enabled'])||($settings['attention_mode']??'nivo')!=='nivo'||
+            $attention=NivoAttention::state($db,$tenant,$conversation);
+            if(!$record||empty($record['bot_enabled'])||!$attention['allowed']||$attention['after']>=$message||!($attention['policy']['flows']??true)||
                 ($channel!=='webchat'&&$record['status']!=='connected')||!empty($settings['phone_conflict'])||
                 !zynkoPlanAllowsModule($plan,'chatbot')||!zynkoPlanAllowsChannel($plan,$channel)||
                 !in_array($channel,(array)($policy['channels']??['webchat','whatsapp','messenger','instagram','telegram','x']),true)){
@@ -51,6 +54,10 @@ final class NivoFlowRuntime
             if($done||$record['assigned_user_id']||!in_array($record['conversation_status'],['open','pending'],true)){
                 $db->commit();
                 return $result+['duplicate'=>(bool)$done];
+            }
+            if(!NivoAttention::claim($db,$tenant,$conversation,$message)){
+                $db->commit();
+                return $result+['duplicate'=>true];
             }
             $run=$this->query('SELECT flow_id,version,node_id,state,variables_json FROM nivo_flow_runs WHERE tenant_id=? AND conversation_id=?',[$tenant,$conversation])->fetch(PDO::FETCH_ASSOC);
             if($run&&$run['state']!=='waiting'){
@@ -83,6 +90,8 @@ final class NivoFlowRuntime
             $step=$nodes[$run['node_id']??$start['next']]??null;
             $waitingForSelection=($step['type']??'')==='menu'&&($step['menuMode']??'')==='required';
             $english=preg_match('/\b(what|which|how|tell me|features|please)\b/i',(string)$record['input'])===1;
+            if($attention['configured'])$policy['business_hours_only']=false;
+            $contact=OmniIdentity::personal($contact);
             $blocked=NivoEngine::flowRequiresHuman((string)$record['input'],$policy,$settings,$hours,$localNow,empty($start['handoff'])&&!$waitingForSelection);
             $cap=max(0,min(10000,(int)($policy['max_auto_replies']??0)));
             if($cap>0&&!$blocked){
@@ -95,14 +104,15 @@ final class NivoFlowRuntime
                  'human_requested'=>NivoEngine::flowHumanRequested((string)$record['input'],$settings),
                  'has_agent'=>fn()=>NivoFlowCatalog::hasAgent($db,$tenant,(int)$record['conversation_team'])],
                 fn($query,$instructions,$solution,$topic)=>NivoEngine::approvedKnowledge($db,$tenant,$query,(string)$record['tenant_name'],$settings,$solution,$topic,$instructions,
-                    !empty($record['knowledge_enabled']),true,$english),
+                    !empty($record['knowledge_enabled'])&&($attention['policy']['knowledge']??true),true,$english),
                 fn($node,$variables,$resuming)=>$this->job($tenant,$conversation,(int)$record['id'],$message,$node,$variables,$resuming));
             $this->query('INSERT INTO nivo_flow_runs(tenant_id,conversation_id,flow_id,version,node_id,variables_json,state) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE node_id=VALUES(node_id),variables_json=VALUES(variables_json),state=VALUES(state)',[$tenant,$conversation,$flow,$number,$turn['node'],NivoFlowGraph::encode($turn['variables']),$turn['state']]);
             $this->recordTurn($tenant,$flow,$number,$conversation,$message,$day,$turn['state'],$turn['trace']);
             $this->query('UPDATE nivo_flow_usage SET turns=turns+1,steps=steps+? WHERE tenant_id=? AND flow_id=? AND day=?',[count($turn['trace']),$tenant,$flow,$day]);
-            $result['handoff']=$turn['state']==='handoff';
+            $result['handoff']=$turn['state']==='handoff'&&($attention['policy']['transfer']??true);
             $result['end_requested']=!empty($turn['end_requested']);
             if($result['handoff']){
+                if($attention['configured'])NivoAttention::hold($db,$tenant,$conversation,'transfer');
                 $this->query("UPDATE conversations SET status='pending' WHERE tenant_id=? AND id=?",[$tenant,$conversation]);
                 zynkoRealtimePublish($db,$tenant,'conversation.updated',['conversation_id'=>$conversation,'reason'=>'handoff','channel'=>$channel],'conversation',(string)$conversation);
             }

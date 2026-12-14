@@ -19,6 +19,12 @@
   const unit=percent=>Math.max(0,Math.min(100,percent));
 
   window.showNotify=(type='info',title='',message='',options={})=>{
+    if(window.ZynkoSession?.ended){
+      const dismissed=document.createElement('article');
+      dismissed.dismiss=()=>{};
+      dismissed.update=()=>dismissed;
+      return dismissed;
+    }
     if(!host){
       host=document.createElement('section');
       host.className='zynko-notify-host';
@@ -125,6 +131,9 @@
     return paint(type,title,message,options);
   };
   document.addEventListener('visibilitychange',()=>timers.forEach(refresh=>refresh()));
+  document.addEventListener('zynko:session-ended',()=>{
+    host?.querySelectorAll('.zynko-notify').forEach(notice=>notice.dismiss?.());
+  });
   const showOffline=()=>{
     if(!document.body)return;
     offline?.dismiss();

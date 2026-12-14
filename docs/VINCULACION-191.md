@@ -17,3 +17,10 @@
 4. Use **Reconnect Page** on the existing card for expired or revoked access. Choose the same Page. Start again if consent was cancelled or timed out. Contact support for conflicting ownership or missing permissions.
 5. Choose WhatsApp Cloud API or Coexistence for your own number. Keep WhatsApp open. After validating an eligible new connection choose contacts, past messages or both and continue, or start fresh or skip. This one-time choice preserves existing conversations. Check progress under Channels and contact support if confirmation is missing.
 6. **Hide editor** and **Show editor** keep the current draft in memory while reading the same thread. This is not permanent storage.
+
+
+## 2.31.192 · Identidad y atención / Identity and service
+
+En Cliente 360° copie el PSID solo para identificar al contacto dentro de la página correspondiente. Actualizar perfil necesita autorización vigente. El nombre personalizado por un agente tiene prioridad. Revise la [política de atención](ATENCION-192.md) antes de activar respuestas. Vincular un canal no concede acceso a IA externa.
+
+In Customer 360, copy the PSID only to identify a contact within its Page. Refresh profile requires valid permissions. An agent's custom name takes priority. Review the [service policy](ATENCION-192.md) before enabling replies. Linking does not grant external AI access.

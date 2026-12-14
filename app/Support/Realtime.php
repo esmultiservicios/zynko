@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__.'/../Services/NivoAttention.php';
+require_once __DIR__.'/../Services/OmniIdentity.php';
 require_once __DIR__.'/InboxMessageTrace.php';
 /**
  * Realtime outbox helpers.
@@ -110,7 +112,7 @@ function zynkoRealtimePublishMessage(PDO $pdo, int $tenantId, int $messageId, ar
         'visitor_id' => $visitorId,
         'inbox_visible' => (bool)$inbox,
         'channel_type' => $inbox['type']??null,
-        'contact_name' => $inbox['name']??null,
+        'contact_name' => $inbox?OmniIdentity::label($inbox['type'],(string)$inbox['name']):null,
         'message_id' => (int) $message['id'],
         'message' => $message,
         'preview' => mb_substr(trim((string) ($message['body'] ?? '')), 0, 180)
@@ -159,6 +161,7 @@ function zynkoInboxNotificationFeed(PDO $pdo, int $tenantId, ?int $after): array
         unset($row['event_id']);
         $plan??=zynkoPlanContext($pdo,$tenantId);
         if(!zynkoPlanAllowsChannel($plan,$row['channel_type']))continue;
+        $row['contact_name']=OmniIdentity::label($row['channel_type'],(string)$row['contact_name']);
         $events[]=['event'=>'message.created','data'=>['contact_name'=>$row['contact_name'],'message'=>$row+['direction'=>'in']]];
     }
     return ['cursor'=>(string)$after,'events'=>$events,'more'=>count($rows)>50];
@@ -176,6 +179,7 @@ function zynkoInboxConversation(PDO $pdo, int $tenant, int $conversation): ?arra
     $q->execute([$tenant,$conversation]);
     $row=$q->fetch(PDO::FETCH_ASSOC);
     if(!$row)return null;
+    $row['contact_name']=OmniIdentity::label($row['channel_type'],(string)$row['contact_name']);
     require_once __DIR__.'/Plan.php';
     return zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tenant),$row['channel_type'])?$row:null;
 }
@@ -231,7 +235,11 @@ function zynkoInboxSnapshot(PDO $pdo, int $tenant, int $conversation, int $user=
 {
     $chat=zynkoInboxConversation($pdo,$tenant,$conversation);
     if(!$chat)return null;
-    $chat['incoming_sender_name']=zynkoInboxIncomingSenderName($pdo,$tenant,$conversation);
+    $chat['incoming_sender_name']=OmniIdentity::label($chat['channel_type'],zynkoInboxIncomingSenderName($pdo,$tenant,$conversation));
+    if(zynkoPlanAllowsModule(zynkoPlanContext($pdo,$tenant),'chatbot')){
+        $state=NivoAttention::state($pdo,$tenant,$conversation);
+        if($state['configured'])$chat['attention']=array_intersect_key($state,['allowed'=>true,'paused'=>true]);
+    }
     $now=new DateTimeImmutable('now',InboxMessageTrace::zone($pdo,$tenant));
     $window=in_array($chat['channel_mode'],['meta_cloud','meta_coexistence'],true) ? InboxMessageTrace::window($pdo,$tenant,$conversation) : null;
     return ['conversation'=>$chat,'messages'=>zynkoInboxMessages($pdo,$tenant,$conversation,$user),'today'=>$now->format('Y-m-d'),

@@ -14,6 +14,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from threading import Barrier
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,6 +26,11 @@ ROOT = Path(__file__).resolve().parent.parent
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--php", required=True)
+    parser.add_argument("--list-only",action="store_true")
+    parser.add_argument("--plans", action="store_true", help="Print EXPLAIN on isolated QA queries")
+    parser.add_argument("--benchmark", type=int, help="Only authenticated list benchmark, samples per scenario")
+    parser.add_argument("--scale", action="store_true")
+    parser.add_argument("--session-only", action="store_true")
     parser.add_argument("--mysql", required=True, help="MySQL or MariaDB command-line client")
     parser.add_argument("--port", required=True, type=int, help="Port of the isolated database server")
     parser.add_argument("--baseline", help="Git revision supplying the original installation schema")
@@ -34,6 +40,10 @@ def main():
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
+    if args.benchmark is not None and args.benchmark<1:
+        parser.error("--benchmark needs a positive sample count")
+    if args.session_only and not args.edge:
+        parser.error("--session-only requires --edge")
     db_name = f"zynko_inbox_{secrets.token_hex(6)}_lab"
     db_user = os.environ.get("ZYNKO_TEST_DB_USER", "root")
     db_pass = os.environ.get("ZYNKO_TEST_DB_PASS", "")
@@ -121,10 +131,31 @@ def main():
             else:
                 for directory in ["app", "public", "docs", "websocket"]:
                     shutil.copytree(ROOT / directory, app / directory)
+                (app / "database").mkdir()
+                (path / "previous/database").mkdir(parents=True)
+                for name in ("schema.sql","upgrade-omnichannel.sql","deployment-migrations.json"):
+                    shutil.copy(ROOT / "database" / name, app / "database")
+                    if name.endswith(".sql"):
+                        original = revision_file(args.baseline,"database/"+name) if args.baseline else (ROOT/"database"/name).read_text(encoding="utf-8")
+                        (path/"previous/database"/name).write_text(original,encoding="utf-8")
                 (app / "bin").mkdir()
                 shutil.copy(ROOT / "bin/inbox-recover-clock.php", app / "bin")
             if (ROOT / "vendor").is_dir() and not (app / "vendor").exists():
                 shutil.copytree(ROOT / "vendor", app / "vendor")
+            if args.plans:
+                view=app/"app/Views/inbox.php"
+                source=view.read_text(encoding="utf-8")
+                marker='$stmt=$pdo->prepare($sql);$stmt->execute($bindings);'
+                assert marker in source
+                view.write_text(source.replace(marker, """
+                    if(isset($_SERVER['HTTP_X_QA_PLAN'])){
+                        $plan=$pdo->prepare('EXPLAIN '.$sql);
+                        $plan->execute($bindings);
+                        foreach($plan->fetchAll(PDO::FETCH_ASSOC) as $row){
+                            error_log('QA_PLAN '.implode(' ',array_intersect_key($row,array_flip(['id','select_type','table','type','key','rows','Extra']))));
+                        }
+                    }
+                    """+marker),encoding="utf-8")
             (app / "storage").mkdir(exist_ok=True)
             (app / "storage/installed.lock").touch()
             (path / "sessions").mkdir()
@@ -157,12 +188,41 @@ def main():
                 encoding="utf-8")
             env_file.chmod(0o600)
             router = path / "router.php"
+            session_qa_key=secrets.token_hex(20)
+            fixture="""
+if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
+    if (!hash_equals((string)getenv('ZYNKO_QA_SESSION_KEY'),(string)($_SERVER['HTTP_X_QA_KEY']??''))) {http_response_code(404);exit;}
+    require_once getcwd().'/app/Support/DeploymentHealth.php';
+    $cfg=parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW);
+    if ($cfg['DB_HOST']!=='127.0.0.1'||!preg_match('/^zynko_inbox_[a-f0-9]{12}_lab$/D',$cfg['DB_DATABASE'])) {http_response_code(403);exit;}
+    session_start();
+    if (empty($_SESSION['user'])) {http_response_code(401);exit;}
+    $db=ZynkoDeploymentHealth::database($cfg);
+    $mode=$_GET['mode']??'';
+    if ($mode==='change') {
+        $_SESSION['user']['tenant_id']=2;
+    } elseif ($mode==='maintenance-on') {
+        touch(getcwd().'/storage/deployment.maintenance');
+    } elseif ($mode==='maintenance-off') {
+        unlink(getcwd().'/storage/deployment.maintenance');
+    } else {
+        $idle=($_GET['mode']??'')==='warn'?1755:3600;
+        $_SESSION['zynko_last_activity']=time()-$idle;
+        $db->prepare('UPDATE user_sessions SET last_active_epoch=? WHERE id=? AND user_id=?')
+            ->execute([time()-$idle,$_SESSION['zynko_session_row_id'],$_SESSION['user']['id']]);
+    }
+    session_write_close();
+    http_response_code(204);
+    exit;
+}
+""" if args.session_only else ""
+
             router.write_text(
                 "<?php\nsession_save_path(__DIR__.'/sessions');\n"
-                "ini_set('error_log', __DIR__.'/php.log');\nerror_reporting(E_ALL);\nreturn false;\n",
+                "ini_set('error_log', __DIR__.'/php.log');\nerror_reporting(E_ALL);\n"+fixture+"return false;\n",
                 encoding="utf-8")
             with (path / "server.log").open("w+") as log, (path / "websocket.log").open("w+") as ws_log:
-                app_env=dict(os.environ, ZYNKO_ENV_FILE=str(env_file))
+                app_env=dict(os.environ, ZYNKO_ENV_FILE=str(env_file),ZYNKO_QA_SESSION_KEY=session_qa_key)
                 server = subprocess.Popen(
                     [args.php, "-d", "display_errors=0", "-d", "log_errors=1",
                      "-S", address, "-t", str(app / "public"), str(router)],
@@ -178,7 +238,11 @@ def main():
                         return subprocess.check_output([args.php, *params], cwd=app,
                             env=app_env).decode()
 
-                    exercise(origin, password, secret, app_key, args, sql, run_qa, path)
+                    if args.session_only:
+                        subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+                            input=json.dumps({"password":password,"sessionKey":session_qa_key}),text=True,check=True,timeout=140)
+                    else:
+                        exercise(origin, password, secret, app_key, args, sql, run_qa, path)
                     assert sql("SELECT body FROM messages WHERE tenant_id=2 AND id=5;") == "QA secreto ajeno"
                     completed = True
                 finally:
@@ -195,6 +259,9 @@ def main():
                     lines = log.read().splitlines()
                     if php_log.exists():
                         lines.extend(php_log.read_text(encoding="utf-8", errors="replace").splitlines())
+                    for line in lines:
+                        if "QA_PLAN " in line:
+                            print(line.split("QA_PLAN ")[-1])
                     diagnostics = [line.strip() for line in lines if re.search(
                         r"PHP (?:Fatal|Warning|Notice|Deprecated|Parse)|ZYNKO inbox (?:list|read|render)", line)]
                     if diagnostics:
@@ -202,22 +269,93 @@ def main():
                     if not args.expect_failure and not args.expect_echo_misroute:
                         expected = [line for line in diagnostics if re.search(
                             r"ZYNKO inbox render: PDOException .*SQLSTATE 42S02 driver 1146", line)]
-                        if (completed and len(expected) != 1) or len(diagnostics) != len(expected):
+                        if (completed and not args.session_only and not args.benchmark and not args.list_only and len(expected) != 1) or len(diagnostics) != len(expected):
                             raise AssertionError("Unexpected PHP diagnostics or missing injected failure")
     finally:
         sql(f"DROP DATABASE {db_name};", False)
 
 
+def check_list(request,sql,size):
+    from concurrent.futures import ThreadPoolExecutor
+    def listing(filters="",term="",page=1):
+        status,html=request("?page=inbox&channel=webchat"+filters,headers={
+            "X-ZYNKO-INBOX-LIST":"1","X-ZYNKO-PAGE":str(page),"X-ZYNKO-SEARCH":term},timeout=60)
+        assert status==200 and "QA secreto ajeno" not in html
+        return int(re.search(r'data-total="(\d+)"',html)[1]),html
+    assert listing(term="secreto")[0]==0
+    assert listing("&assignment=mine")[0]==0
+    assert listing("&assignment=unassigned&attention=waiting",term="cala")[0]==size
+    assert listing("&priority=urgent")[0]==0
+    # Two sessions, committed and uncommitted state. Read must see a complete snapshot.
+    with ThreadPoolExecutor(1) as pool:
+        writer=pool.submit(sql,"START TRANSACTION; UPDATE conversations SET priority='urgent', assigned_user_id=1 WHERE id=2 AND tenant_id=1; SELECT SLEEP(0.35); COMMIT;")
+        time.sleep(.1)
+        total,_=listing("&priority=urgent&assignment=mine")
+        assert total in (0,1)
+        writer.result()
+    assert listing("&priority=urgent&assignment=mine")[0]==1
+    sql("UPDATE conversations SET priority='normal',assigned_user_id=NULL WHERE id=2 AND tenant_id=1")
+    assert listing("&priority=urgent&assignment=mine")[0]==0
+    print(size,"tenant/filter/assignment/waiting/concurrent commit OK",flush=True)
+
+
+def benchmark(request,sql,repeats,cleanup=True):
+    for previous, size in ((0,1000),(1000,10000),(10000,100000)):
+        digits = "(SELECT 0 n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9)"
+        seq = "a.n+10*b.n+100*c.n+1000*d.n+10000*e.n"
+        rows = " CROSS JOIN ".join(digits+" "+alias for alias in "abcde")
+        sql(f"""INSERT INTO conversations(tenant_id,uuid,channel_id,contact_id,status,last_message_at)
+            SELECT 1,UUID(),2,2,'pending',TIMESTAMPADD(SECOND,{seq},'2020-01-01')
+            FROM {rows} WHERE {seq}>={previous} AND {seq}<{size};
+            INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,body,status,sent_at)
+            SELECT c.tenant_id,c.id,UUID(),'in','contact','Escala QA','received',c.last_message_at
+            FROM conversations c WHERE c.tenant_id=1 AND c.last_message_at>='2020-01-01'
+                AND c.last_message_at<TIMESTAMPADD(SECOND,{size},'2020-01-01')
+                AND c.last_message_at>=TIMESTAMPADD(SECOND,{previous},'2020-01-01');""")
+        sql("ANALYZE TABLE conversations,messages,inbox_message_trace;")
+        if size==100000:
+            for term in ["","cala"]:
+                status,data=request("?page=inbox&channel=webchat",headers={"X-ZYNKO-INBOX-LIST":"1","X-QA-PLAN":"1","X-ZYNKO-SEARCH":term},timeout=90)
+                assert status==200 and (not term or f'data-total="{size}"' in data)
+        measurements = {}
+        for label, extra in (("first",{}),("next",{"X-ZYNKO-PAGE":"2"}),("deep",{"X-ZYNKO-PAGE":str(size//10)}),("search",{"X-ZYNKO-SEARCH":"Escala%20QA"})):
+            samples=[]
+            for _ in range(repeats):
+                start=time.perf_counter()
+                status,page=request("?page=inbox&channel=webchat",headers={"X-ZYNKO-INBOX-LIST":"1","X-ZYNKO-SIZE":"10","X-ZYNKO-PAGE":"1",**extra},timeout=60)
+                samples.append(round(1000*(time.perf_counter()-start)))
+                assert status==200 and page.count('class="conversation searchable')==10
+                if label=="deep":
+                    assert f'data-page="{size//10}"' in page
+                if label=="search":
+                    assert f'data-total="{size}"' in page
+            measurements[label]=samples
+        import statistics, math
+        for label, values in measurements.items():
+            print(size,label,"median",statistics.median(values),"p95",sorted(values)[math.ceil(.95*len(values))-1],values,flush=True)
+        if not cleanup:
+            check_list(request,sql,size)
+    start=time.perf_counter()
+    status,deep_link_page=request("?page=inbox&conversation=1",timeout=60)
+    assert status==200 and 'data-current-conversation="1"' in deep_link_page
+    print(f"Direct link at 100000: {round(1000*(time.perf_counter()-start))} ms",flush=True)
+    if not cleanup:
+        return
+    sql("""DELETE m FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id
+        WHERE c.tenant_id=1 AND c.channel_id=2 AND c.contact_id=2 AND c.last_message_at>='2020-01-01'
+          AND c.last_message_at<TIMESTAMPADD(SECOND,100000,'2020-01-01') AND m.body='Escala QA';
+        DELETE FROM conversations WHERE tenant_id=1 AND channel_id=2 AND contact_id=2 AND last_message_at>='2020-01-01'
+          AND last_message_at<TIMESTAMPADD(SECOND,100000,'2020-01-01');""")
 def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
     cookies = http.cookiejar.CookieJar()
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                          urllib.request.HTTPCookieProcessor(cookies))
 
-    def request(path, data=None, headers=None):
+    def request(path, data=None, headers=None, timeout=15):
         if isinstance(data, dict):
             data = urllib.parse.urlencode(data).encode()
         try:
-            result = client.open(urllib.request.Request(origin + path, data, headers or {}), timeout=15)
+            result = client.open(urllib.request.Request(origin + path, data, headers or {}), timeout=timeout)
         except urllib.error.HTTPError as error:
             result = error
         with result:
@@ -244,6 +382,59 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
                      'id="contactProfileForm"', 'data-message-id=', 'QA mensaje previo',
                      'QA mensaje citado', 'data-inbox-window=', 'app.js', "</html>"):
         assert status == 200 and selector in body, f"Full Inbox response missing {selector}"
+    if args.list_only:
+        print(run_qa(str(ROOT/"tests/policy-qa.php"),"--manifest-only"),flush=True)
+        # Coordinate the SQL writer and HTTP reader without committing an intermediate state.
+        from concurrent.futures import ThreadPoolExecutor
+        gate="qa_"+secrets.token_hex(8)
+        with ThreadPoolExecutor(1) as pool:
+            future=pool.submit(sql,f"""START TRANSACTION;
+                UPDATE conversations SET priority='urgent' WHERE tenant_id=1 AND id=2;
+                SELECT GET_LOCK('{gate}',0); SELECT SLEEP(3); COMMIT; SELECT RELEASE_LOCK('{gate}');""")
+            for _ in range(30):
+                if sql(f"SELECT IS_USED_LOCK('{gate}') IS NOT NULL")=="1":
+                    break
+                time.sleep(.03)
+            else:
+                raise AssertionError("SQL writer did not start")
+            def urgent():
+                status,data=request("?page=inbox&channel=webchat&priority=urgent",headers={"X-ZYNKO-INBOX-LIST":"1"})
+                assert status==200
+                return int(re.search(r'data-total="(\d+)"',data)[1])
+            assert urgent()==0 and not future.done()
+            future.result()
+            assert urgent()==1
+            print("OK independent HTTP reader before and after concurrent commit",flush=True)
+        sql("""INSERT INTO conversations(id,tenant_id,uuid,channel_id,contact_id,status,last_message_at)
+            VALUES """+",".join(f"({n},1,UUID(),2,2,'pending','2021-01-01')" for n in range(100,131))+";")
+        sql("""INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,body,status,sent_at)
+            SELECT 1,id,UUID(),'in','contact',CONCAT('Sample ',id),'received','2021-01-01'
+            FROM conversations WHERE id BETWEEN 100 AND 130;
+            INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at)
+            VALUES (1,100,UUID(),'in','contact','text','Earlier','received','2019-01-01'),
+                   (1,100,UUID(),'in','contact','greeting','Ignore greeting','received',NOW()),
+                   (1,101,UUID(),'in','contact','text','Tie winner','received','2021-01-01');""")
+        headers={"X-ZYNKO-INBOX-LIST":"1","X-ZYNKO-SIZE":"10"}
+        def rows(term="",page=1):
+            status,html=request("?page=inbox&channel=webchat",headers={**headers,"X-ZYNKO-SEARCH":term,"X-ZYNKO-PAGE":str(page)})
+            assert status==200
+            return [int(i) for i in re.findall(r'data-conversation-id="(\d+)"',html)]
+        assert rows("ample",1)==list(range(130,120,-1))
+        assert rows("ample",2)==list(range(120,110,-1))
+        assert rows("ample",999)==list(range(110,101,-1))+[100]
+        assert rows("winner")==[101] and not rows("Earlier") and not rows("greeting")
+        assert not rows("secreto")
+        assert 'data-page="4"' in request("?page=inbox&conversation=100&channel=webchat")[1]
+        if args.edge:
+            subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin],
+                input=json.dumps({"password":password,"listOnly":True}),text=True,check=True,timeout=140)
+        sql("""UPDATE tenants SET uuid=UUID() WHERE id=1;
+            UPDATE subscription_plans SET allowed_channels_json=JSON_ARRAY('whatsapp') WHERE code='pro';""")
+        assert not rows()
+        print("OK stable order, deep clamp, direct link, latest-only search, tenant and plan",flush=True)
+        return
+    if args.benchmark:
+        return benchmark(request,sql,args.benchmark,False)
     def health_request(authenticated=True):
         timestamp = str(int(time.time()))
         signature = hmac.new(bytes.fromhex(app_key), ("zynko/deployment/health/v1\n" + timestamp).encode(),
@@ -438,6 +629,31 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
     assert sum(m["body"] == "QA entrada firmada" for m in rows) == 1
     assert sum(m["origin"] == "whatsapp_business" and m["quote"] and m["status"] == "delivered" for m in rows if m["quote"]) == 1
     print("OK authenticated HTML, quoted reply, signed ingress, deduplicated echo, delivery, historical recovery and isolation", flush=True)
+    print(run_qa(str(ROOT / "tests/policy-qa.php")),flush=True)
+    def attention(action, **kw):
+        status, result=request("?page=chatbot",dict(action=action,csrf=form_token,**kw),{"X-ZYNKO-AJAX":"1"})
+        return json.loads(result)["ok"] if status==200 else False
+    params=dict(mode="human",zone="America/Tegucigalpa",start="08:00",end="17:00",resume="0")
+    assert not attention("attention_policy",operation="save",scope=3,**params)
+    assert attention("attention_policy",operation="save",scope=2,**params)
+    assert "channel_2" in sql("SELECT channel_policy_json FROM bot_profiles WHERE tenant_id=1")
+    assert attention("attention_policy",operation="save",scope=2,**dict(params,mode="outside"))
+    assert attention("attention_policy",operation="inherit",scope=2)
+    assert "channel_2" not in sql("SELECT channel_policy_json FROM bot_profiles WHERE tenant_id=1")
+    assert not attention("attention_hold",operation="manual",conversation_id=3)
+    assert "PSID" in request("?page=inbox&conversation="+messenger_cid)[1]
+    for size in (100,50,20,10):
+        status, page=request("?page=inbox&conversation=1",headers={"X-ZYNKO-INBOX-LIST":"1","X-ZYNKO-SIZE":str(size),"X-ZYNKO-SEARCH":"Paginaci%C3%B3n"})
+        assert status==200 and 'data-total="27"' in page and page.count('class="conversation searchable')==min(size,27)
+        if size==100:
+            deep_id=re.findall(r'data-conversation-id="(\d+)"',page)[-1]
+    status,linked=request("?page=inbox&conversation="+deep_id)
+    assert status==200 and f'data-current-conversation="{deep_id}"' in linked and 'data-page="3"' in linked,(status,deep_id,re.findall(r'data-(?:current-conversation|page|size|total)="[0-9]+"',linked)[:12],linked[-180:])
+    print("OK authenticated policy CRUD, cross-tenant rejection, PSID, filters, deep link and pagination 100/50/20/10",flush=True)
+    # Preserve the user's choice across page requests while the selected conversation stays open.
+    for size in (20,10):
+        status, page=request("?page=inbox&conversation=1",headers={"X-ZYNKO-INBOX-LIST":"1","X-ZYNKO-SIZE":str(size)})
+        assert f'data-size="{size}"' in page
     if args.edge:
         event, signature = webhook("messages", "messages", [message("wamid.qa_live_scroll", "QA entrada durante lectura")])
         echoes = []
@@ -449,14 +665,87 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
                         str(args.evidence or "")], input=json.dumps({"password": password, "echoes": echoes,
                         "incoming": {"body": event.decode(), "signature": signature}}),
                        text=True, check=True, timeout=180)
+        assert sql("SELECT reason FROM nivo_attention_state WHERE tenant_id=1 AND conversation_id=1")=="external"
+        assert sql("SELECT reason FROM nivo_attention_state WHERE tenant_id=1 AND conversation_id=2")=="agent"
+        assert sql("SELECT COUNT(*) FROM messages WHERE tenant_id=1 AND sender_type='bot' AND id>9")=="0"
+        print("OK real agent and echo pause, zero automated responses",flush=True)
+    concurrency = str(ROOT / "tests/attention-concurrency-qa.php")
+    event_id = sql("SELECT id FROM messages WHERE tenant_id=1 AND conversation_id=1 AND direction='in' ORDER BY id LIMIT 1")
+    assert run_qa(concurrency,event_id,"interrupt").strip()=="rolled back"
+    with ThreadPoolExecutor(4) as pool:
+        results = list(pool.map(lambda _: run_qa(concurrency, event_id).strip(), range(4)))
+    assert sorted(results) == ["duplicate"] * 3 + ["winner"], results
+    with ThreadPoolExecutor(2) as pool:
+        pause=pool.submit(run_qa,concurrency,event_id,"pause")
+        for _ in range(20):
+            if sql("SELECT IS_USED_LOCK(CONCAT(DATABASE(),':qa_hold')) IS NOT NULL")=="1":
+                break
+        else:
+            raise AssertionError("The competing pause did not acquire its lock")
+        send=pool.submit(run_qa,concurrency,event_id,"dispatch")
+        assert send.result().strip()=="cancelled"
+        assert pause.result().strip()=="paused"
+    flow_event = sql("SELECT id FROM messages WHERE tenant_id=1 AND conversation_id=2 AND direction='in' ORDER BY id LIMIT 1")
+    sql("""UPDATE conversations SET assigned_user_id=NULL,status='open' WHERE tenant_id=1 AND id=2;
+        DELETE FROM nivo_attention_state WHERE tenant_id=1 AND conversation_id=2;
+        SET @graph='{"dailyLimit":500,"nodes":[{"id":"start","type":"start","text":"","next":"reply"},{"id":"reply","type":"message","text":"QA flow once","next":"end"},{"id":"end","type":"end","text":""}]}';
+        INSERT INTO nivo_flows(tenant_id,name,draft_json) VALUES(1,'QA published concurrency',@graph);
+        SET @flow=LAST_INSERT_ID();
+        INSERT INTO nivo_flow_versions(tenant_id,flow_id,number,graph_json,published_by) VALUES(1,@flow,1,@graph,1);
+        INSERT INTO nivo_flow_channels(tenant_id,channel_id,flow_id,version) VALUES(1,2,@flow,1);""")
+    with ThreadPoolExecutor(4) as pool:
+        results=list(pool.map(lambda _:run_qa(concurrency,flow_event,"flow").strip(),range(4)))
+    assert sorted(results)==["0","0","0","1"], results
+    assert sql("SELECT COUNT(*) FROM messages WHERE tenant_id=1 AND conversation_id=2 AND body='QA flow once'")=="1"
+    sql("""UPDATE nivo_flow_runs SET node_id=NULL,state='waiting' WHERE tenant_id=1 AND conversation_id=2;
+        UPDATE nivo_flow_versions SET graph_json=JSON_SET(graph_json,'$.nodes[2].type','handoff')
+            WHERE tenant_id=1 AND flow_id=(SELECT flow_id FROM nivo_flow_channels WHERE tenant_id=1 AND channel_id=2);
+        INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,body,status,sent_at)
+            VALUES(1,2,UUID(),'in','contact','QA transfer','received',NOW());""")
+    handoff=sql("SELECT MAX(id) FROM messages WHERE tenant_id=1 AND conversation_id=2 AND direction='in'")
+    assert run_qa(concurrency,handoff,"flow").strip()=="1"
+    assert sql("SELECT CONCAT(c.status,':',a.reason) FROM conversations c JOIN nivo_attention_state a ON a.tenant_id=c.tenant_id AND a.conversation_id=c.id WHERE c.tenant_id=1 AND c.id=2")=="pending:transfer"
+    print("OK parallel attention and Flow, cancelled dispatch and persisted handoff", flush=True)
+
+    if args.scale:
+        # Windows PHP has a single built-in server worker. Use a second listener for true HTTP overlap.
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1",0))
+            sibling_address=f"127.0.0.1:{sock.getsockname()[1]}"
+        sibling=subprocess.Popen([args.php,"-S",sibling_address,"-t",str(path/"app-copy/public"),str(path/"router.php")],
+            cwd=path/"app-copy",env=dict(os.environ,ZYNKO_ENV_FILE=str(path/"qa.env")),
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(50):
+                try:
+                    with socket.create_connection(("127.0.0.1",int(sibling_address.rsplit(":",1)[1])),timeout=.5):
+                        break
+                except OSError:
+                    time.sleep(.1)
+            payload,signature=webhook("messages","messages",[message("wamid.qa_simultaneous","QA parallel signed request")])
+            barrier=Barrier(2)
+            def parallel_ingress(base):
+                req=urllib.request.Request(base+"provider-webhook.php",payload,
+                    {"Content-Type":"application/json","X-Hub-Signature-256":signature})
+                barrier.wait(timeout=5)
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=15) as response:
+                    return response.status
+            with ThreadPoolExecutor(2) as pool:
+                assert list(pool.map(parallel_ingress,[origin,"http://"+sibling_address+"/"]))==[200,200]
+            assert sql("SELECT COUNT(*) FROM messages WHERE tenant_id=1 AND external_message_id='wamid.qa_simultaneous'")=="1"
+            print("OK two simultaneous signed HTTP deliveries on independent PHP workers",flush=True)
+        finally:
+            sibling.terminate()
+            sibling.wait(timeout=10)
+        benchmark(request,sql,3)
     sql("RENAME TABLE inbox_message_stars TO qa_unavailable_stars;")
     try:
-        status, failure = request("?page=inbox&conversation=1")
+        status, failure = request("?page=inbox&conversation=1", timeout=60 if args.scale else 15)
         assert status == 503 and 'id="messages"' not in failure and "QA mensaje" not in failure
         assert health_request()[0] == 503
     finally:
         sql("RENAME TABLE qa_unavailable_stars TO inbox_message_stars;")
-    assert request("?page=inbox&conversation=1")[0] == 200
+    assert request("?page=inbox&conversation=1", timeout=60 if args.scale else 15)[0] == 200
     print("OK injected SQL failure rejects partial UI and release health; restoring dependency recovers")
 
 

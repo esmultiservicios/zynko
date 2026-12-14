@@ -90,6 +90,8 @@ function zynkoDepartmentTransfer(PDO $pdo,int $tenantId,int $actorId,string $rol
   $newUid=$agent?(int)$agent['id']:null;
   $q=$pdo->prepare("UPDATE conversations SET team_id=?,assigned_user_id=?,status=? WHERE id=? AND tenant_id=?");
   $q->execute([$teamId,$newUid,$newUid?'open':'pending',$cid,$tenantId]);
+  require_once __DIR__.'/../Services/NivoAttention.php';
+  NivoAttention::hold($pdo,$tenantId,$cid,'transfer');
   $pdo->prepare("INSERT INTO conversation_audit_logs(tenant_id,conversation_id,user_id,action,details_json,created_at) VALUES(?,?,?,'department.transfer',?,NOW())")
     ->execute([$tenantId,$cid,$actorId,json_encode(['from_team_id'=>$conv['team_id'],'to_team_id'=>$teamId,'from_user_id'=>$conv['assigned_user_id'],'to_user_id'=>$newUid,'mode'=>$mode],JSON_UNESCAPED_UNICODE)]);
   $pdo->commit();
