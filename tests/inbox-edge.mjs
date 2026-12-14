@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [edge, origin, evidence] = process.argv.slice(2);
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample } = JSON.parse(input);
+const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio } = JSON.parse(input);
 const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
 const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
     '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
@@ -95,7 +95,11 @@ try {
         await navigate('?page=chatbot#attention-policy');
         await waitFor("document.querySelector('#mediaPolicyForm [name=audio]')?.checked",'media policy');
         await navigate('?page=inbox&conversation=1');
-        await waitFor("!!document.querySelector('#messages[data-history-ready]') && document.querySelectorAll('.av-player').length===8",'players');
+        const count=realAudio?9:8;
+        await waitFor("!!document.querySelector('#messages[data-history-ready]') && document.querySelectorAll('.av-player').length==="+count,'players');
+        const downloads=[];
+        ws.addEventListener('message',({data})=>{const event=JSON.parse(data);if(event.method==='Browser.downloadWillBegin')downloads.push(event.params)});
+        await command('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:profile,eventsEnabled:true});
         await delay(1700);
         await evaluate("window.ed=document.querySelector('#messageForm .zynko-rte-editor');ed.focus();true");
         for(const text of 'Hola **Omar** 😊')await command('Input.insertText',{text});
@@ -108,7 +112,7 @@ try {
         await evaluate("ed.replaceChildren();ed.dispatchEvent(new Event('input',{bubbles:true}));true");
 
         await evaluate("window.av=[...document.querySelectorAll('.av-player')];true");
-        for(let i=0;i<6;i++){
+        for(let i=0;i<(realAudio?7:6);i++){
             await evaluate("window.av=[...document.querySelectorAll('.av-player')];window.a=av["+i+"];window.track=a.querySelector('audio,video');a.scrollIntoView({block:'center'});true");
             await delay(450);
             if(!await evaluate('track.isConnected && a.offsetWidth>0 && track.paused'))throw Error('Detached or autoplaying media');
@@ -123,8 +127,19 @@ try {
             await waitFor("Math.abs(track.currentTime-1.2)<.1 && track.volume===.25",'seek + volume');
             console.log('Playback OK',i);
         }
+        if(downloads.length)throw Error('Playback started an unsolicited download');
+        if(realAudio){
+            await waitFor("av[6].querySelector('audio').duration>40 && av[6].querySelector('audio').duration<65",'original recording duration');
+            await evaluate("av[6].scrollIntoView({block:'center',inline:'nearest'});true");
+            await waitFor("!av[6].querySelector('canvas').hidden",'real waveform decoded');
+            if(evidence)await writeFile(join(evidence,'audio-opus-original.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            await evaluate("av[6].querySelector('a.av-download').click();true");
+            await until(async()=>downloads.some(event=>event.suggestedFilename==='audio (1).ogg'),'correct explicit Ogg filename');
+        }
         await evaluate("av[4].querySelector('.fa-up-right-and-down-left-from-center').click();true");
         await waitFor("!!document.querySelector('#expandedMedia video')",'expanded player');
+        await evaluate("window.expanded=document.querySelector('#expandedMedia video');expanded.currentTime=0;expanded.play().catch(()=>{});true");
+        await waitFor("expanded.currentTime>.15 && !expanded.paused",'expanded video actually plays');
         await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
         await waitFor("!!av[4].querySelector('video')",'restore player');
         for(const width of [1440,820,390])for(const dark of [false,true]){
@@ -204,13 +219,30 @@ try {
         await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
         await navigate('?page=email#browserAlertSettings');
         await waitFor("!!document.querySelector('#browserAlertSettings:not([hidden])')",'personal preferences form');
+        for(const width of [1440,820,390])for(const theme of ['light','dark']){
+          await command('Emulation.setDeviceMetricsOverride',{width,height:920,deviceScaleFactor:1,mobile:width===390});
+          await alerts("applyZynkoTheme("+JSON.stringify(theme)+");document.querySelector('#browserAlertSettings').scrollIntoView({block:'start',inline:'nearest'})");
+          await delay(350);
+          await waitFor("(()=>{const f=document.querySelector('#browserAlertSettings'),r=f.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1 && r.width<=761 && f.scrollWidth<=f.clientWidth+1 && [...f.querySelectorAll('.browser-alert-row .browser-alert-copy')].every(p=>p.querySelector('b').getBoundingClientRect().bottom<p.querySelector('small').getBoundingClientRect().top)})()",'preferences geometry '+width+' '+theme);
+          if(evidence)await writeFile(join(evidence,'preferencias-'+width+'-'+theme+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        }
+        await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
         await alerts("const f=document.querySelector('#browserAlertSettings');f.elements.desktop.checked=true;f.elements.active.checked=true;f.elements.volume.value=42;f.requestSubmit(f.querySelector('[type=submit]'))");
-        await waitFor("localStorage.getItem('zynko.inbox.alertPrefs.'+ZynkoInboxNotices.scope)==='11011:42'",'persisted preferences');
+        await waitFor("localStorage.getItem('zynko.inbox.alertPrefs.'+ZynkoInboxNotices.scope)==='11011:42:012'",'persisted preferences');
         await navigate('?page=email#browserAlertSettings');
         await waitFor("document.querySelector('#browserAlertSettings')?.elements.volume.value==='42'",'preferences restored from server');
-        await alerts("window.nativeTags=[];window.soundCount=0; const show=ServiceWorkerRegistration.prototype.showNotification; ServiceWorkerRegistration.prototype.showNotification=async function(title,options){await show.call(this,title,options);nativeTags.push(options.tag)};const start=OscillatorNode.prototype.start;OscillatorNode.prototype.start=function(...args){soundCount++;return start.apply(this,args)}; window.workerReady=false;ZynkoInboxNotices.prepare();navigator.serviceWorker.ready.then(()=>window.workerReady=true)");
+        await alerts("window.nativeTags=[];window.soundCount=0;window.testGains=[];const gainConnect=GainNode.prototype.connect;GainNode.prototype.connect=function(...args){testGains.push(this.gain.value);return gainConnect.apply(this,args)}; const show=ServiceWorkerRegistration.prototype.showNotification; ServiceWorkerRegistration.prototype.showNotification=async function(title,options){await show.call(this,title,options);nativeTags.push(options.tag)};const start=AudioBufferSourceNode.prototype.start;AudioBufferSourceNode.prototype.start=function(...args){soundCount++;return start.apply(this,args)}; window.workerReady=false;ZynkoInboxNotices.prepare();navigator.serviceWorker.ready.then(()=>window.workerReady=true)");
         await waitFor("window.workerReady",'real service worker active');
-        await alerts("document.querySelector('[data-alert-test]').click()");
+        await alerts("const f=document.querySelector('#browserAlertSettings');f.elements.sound_incoming.value='3';f.elements.sound_sent.value='4';f.elements.sound_handoff.value='5';f.querySelector('[data-sound-preview=incoming]').click()");
+        await waitFor("soundCount===1 && nativeTags.length===0 && testGains.some(g=>Math.abs(g-.42)<.001)",'individual local preview plays without desktop alert');
+        await delay(400);
+        await alerts("const f=document.querySelector('#browserAlertSettings');f.requestSubmit(f.querySelector('[type=submit]'))");
+        await waitFor("localStorage.getItem('zynko.inbox.alertPrefs.'+ZynkoInboxNotices.scope)==='11011:42:345'",'independent selections persisted');
+        await alerts("const f=document.querySelector('#browserAlertSettings');f.querySelector('[data-sound-restore]').click()");
+        await waitFor("Array.from(document.querySelectorAll('[name^=sound_]')).map(el=>el.value).join('')==='012'",'original sounds restored');
+        await alerts("const f=document.querySelector('#browserAlertSettings');f.requestSubmit(f.querySelector('[type=submit]'))");
+        await waitFor("localStorage.getItem('zynko.inbox.alertPrefs.'+ZynkoInboxNotices.scope)==='11011:42:012'",'restored selections persisted');
+        await alerts("window.soundCount=0;document.querySelector('[data-alert-test]').click()");
         await waitFor("!!document.querySelector('[data-alert-permission]')?.textContent.includes('Permitido')",'real Chromium permission granted');
         await waitFor("nativeTags.some(tag=>tag.startsWith('zynko-test-')) && soundCount===1",'notification API accepted and sound started');
         if(evidence)await writeFile(join(evidence,'preferencias.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));

@@ -39,7 +39,7 @@ final class NivoMedia
     private static function kind(array $file):string{
         $mime=InboxMedia::mime($file['mime']??'');
         if($mime)return explode('/',$mime)[0];
-        return empty($file['mime'])&&!empty($file['provider_id'])&&in_array($file['provider_type']??'',['audio','video'],true)?$file['provider_type']:'';
+        return in_array(strtolower(trim($file['mime']??'')),['','application/octet-stream','binary/octet-stream'],true)&&!empty($file['provider_id'])&&in_array($file['provider_type']??'',['audio','video'],true)?$file['provider_type']:'';
     }
 
     private function asset(int $tid,int $mid,int $idx):array{

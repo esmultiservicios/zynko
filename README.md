@@ -1,4 +1,6 @@
-# ZYNKO v2.31.192 · Identidad y política de atención
+# ZYNKO v2.31.193 · Multimedia y avisos personales
+
+La reproducción privada distingue Play de Descargar, reconoce Ogg/Opus sin extensión e integra la vista de video. Correo y notificaciones conserva la configuración personal en un formulario compacto. Desde v2.31.192 publicada, la actualización es de código. [Publicación y comprobaciones](docs/ATENCION-192.md#publicación-de-v231193).
 
 [Multimedia, formato de mensajes y requisitos de publicación ES/EN](docs/ATENCION-192.md#multimedia-y-formato-de-bandeja--v231192). El SQL manual de 192 incluye ahora la tabla de trabajos multimedia. La reproducción no requiere IA. El consumo externo permanece desactivado por defecto.
 

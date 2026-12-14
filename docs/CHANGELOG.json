@@ -1,5 +1,21 @@
 [
 {
+  "version": "2.31.193",
+  "date": "2026-12-14",
+  "title": "Reproducción privada y preferencias de avisos",
+  "title_en": "Private playback and notification preferences",
+  "changes": [
+    "Bandeja reproduce notas Ogg/Opus con metadatos genéricos. La descarga explícita conserva el formato y añade la extensión.",
+    "Sonidos y notificaciones muestra preferencias separadas, volumen compacto y estado del permiso del navegador.",
+    "Seis tonos locales con vista previa, selección por tipo de aviso y restauración de los tres tonos originales."
+  ],
+  "changes_en": [
+    "Inbox plays Ogg/Opus voice notes with generic metadata. Explicit downloads retain the format and add the extension.",
+    "Sounds and notifications presents separate preferences, a compact volume control and browser permission status.",
+    "Six local tones with preview, per-alert selection and restoration of the three original tones."
+  ]
+},
+{
   "version": "2.31.192",
   "date": "2026-12-14",
   "title": "Identidad, atención NIVO y paginación",

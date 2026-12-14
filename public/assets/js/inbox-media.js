@@ -76,8 +76,9 @@
    trigger.onclick=()=>{clearTimeout(timer);panel.hidden=!panel.hidden;trigger.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)run()};
  }
  function player(link,url,video){
+   const inline=url+'&inline=1';
    const box=el('div','av-player'), media=el(video?'video':'audio'),bar=el('div','av-bar');
-   media.preload='metadata';media.playsInline=true;media.dataset.src=url+(video?'#t=0.01':'');
+   media.preload='metadata';media.playsInline=true;media.dataset.src=inline+(video?'#t=0.01':'');
    const play=button('play',t('Reproducir','Play')), speed=button('gauge',t('Velocidad','Speed'),'1×');
    const range=(title,max,value)=>{const input=el('input');input.type='range';input.min=0;input.step=.01;input.max=max;input.value=value;input.title=title;input.setAttribute('aria-label',title);return input};
    const seek=range(t('Posición','Position'),1,0),volume=range(t('Volumen','Volume'),1,1);
@@ -87,11 +88,11 @@
    const error=el('small','av-error');error.setAttribute('role','status');
    const fail=()=>error.textContent=t('Formato incompatible o archivo no disponible. Prueba la descarga.','Unsupported format or unavailable file. Try downloading.');
    media.onerror=fail;
-   const toggle=()=>{if(media.paused){if(!media.src)media.src=url;media.play().catch(fail)}else media.pause()};
+   const toggle=()=>{if(media.paused){if(!media.src)media.src=media.dataset.src;media.play().catch(fail)}else media.pause()};
    play.onclick=toggle;
    media.onplay=()=>{
      if(active!==media)active?.pause();active=media;
-     if(!video&&media.duration<=600&&!canvas.dataset.read){canvas.dataset.read='1';waveform(canvas,url)}
+     if(!video&&media.duration<=600&&!canvas.dataset.read){canvas.dataset.read='1';waveform(canvas,inline)}
    };
    const update=()=>{
      time.textContent=clock(media.currentTime)+' / '+clock(media.duration);
@@ -104,10 +105,23 @@
    seek.oninput=()=>media.currentTime=+seek.value;volume.oninput=()=>media.volume=+volume.value;
    speed.onclick=()=>{media.playbackRate=media.playbackRate===2?1:media.playbackRate+.5;speed.lastChild.textContent=media.playbackRate+'×'};
    const controls=el('div','av-actions');volume.className='av-volume';controls.append(speed,el('i','fa-solid fa-volume-high'),volume);
-   bar.append(play,timeline);box.append(media,bar,controls,error);
+   bar.append(play,timeline);
+   box.classList.add(video?'av-video-player':'av-audio-player');
+   box.append(media,bar,controls,error);
    if(video){
      const expand=button('up-right-and-down-left-from-center',t('Ampliar','Expand')),full=button('expand',t('Pantalla completa','Full screen'));
-     controls.append(expand,full);media.onclick=toggle;
+     controls.append(expand,full);
+     const frame=el('div','av-video-frame');
+     const overlay=button('play',t('Reproducir video','Play video'));
+     overlay.classList.add('av-video-overlay');
+     overlay.onclick=toggle;
+     media.onclick=toggle;
+     frame.append(media,overlay,bar,controls);
+     box.prepend(frame);
+     media.addEventListener('play',()=>{
+       frame.classList.add('has-played');
+       if(document.activeElement===overlay)play.focus({preventScroll:true});
+     });
      full.onclick=async()=>{try{if(media.requestFullscreen){media.controls=true;await media.requestFullscreen()}else media.webkitEnterFullscreen()}catch{media.controls=false;expand.click()}};
      media.onfullscreenchange=()=>media.controls=document.fullscreenElement===media;
      expand.onclick=()=>{
@@ -121,7 +135,7 @@
        ZynkoModal.open(modal,expand);
        const observer=new MutationObserver(()=>{
          if(modal.classList.contains('open'))return;
-         observer.disconnect();const at=media.currentTime;media.pause();media.controls=false;box.prepend(media);if(Number.isFinite(media.duration))media.currentTime=at;slot.hidden=true;
+         observer.disconnect();const at=media.currentTime;media.pause();media.controls=false;frame.prepend(media);if(Number.isFinite(media.duration))media.currentTime=at;slot.hidden=true;
        });observer.observe(modal,{attributes:true,attributeFilter:['class']});
      };
    }
@@ -130,17 +144,28 @@
    link.title=t('Descargar','Download')+' · '+link.dataset.mediaPreviewName;
    link.className='av-download';link.setAttribute('aria-label',link.title);link.removeAttribute('target');
    link.replaceChildren(el('i','fa-solid fa-download'));
-   link.onclick=e=>{e.preventDefault();const a=el('a');a.href=url+'&download=1';a.download='';a.click()};
-   controls.append(link);
+   link.href=url+'&download=1';
+   link.download='';
+   const footer=el('div','av-footer');
+   footer.append(link);
    const text=box.closest('.message-bubble')?.querySelector('.message-text');
    if(text&&/^\[(audio|voice|nota de voz|video|vídeo)\]$/i.test(text.textContent.trim()))text.hidden=true;
    if(document.querySelector('#messages')?.dataset.mediaAi==='1')intelligence(box,url,video);
+   box.append(footer);
    visible.observe(box);
  }
  const enhance=root=>{
    for(const link of root.querySelectorAll('.message-media a.message-file[data-mime]')){
-     const url=link.getAttribute('href'),kind=link.dataset.mime.toLowerCase().split('/')[0];
-     if(/^channel-media\.php\?message_id=\d+&index=\d+$/.test(url)&&['audio','video'].includes(kind))player(link,url,kind==='video');
+     const url=link.getAttribute('href');
+     if(!/^channel-media\.php\?message_id=\d+&index=\d+$/.test(url))continue;
+     const mime=link.dataset.mime.trim().toLowerCase();
+     const name=link.textContent.trim().toLowerCase();
+     const format=mime.startsWith('audio/')?'audio':mime.startsWith('video/')?'video':'';
+     const hint=link.dataset.providerType?.toLowerCase();
+     const kind=format||(['audio','video'].includes(hint)?hint:'')||(mime==='application/ogg'?'audio':'')||
+       (/^(?:audio|voice)(?: \(\d+\))?$|\.(?:ogg|opus|mp3|aac|m4a|wav|flac)$/.test(name)?'audio':
+        /^(?:video|vídeo)(?: \(\d+\))?$|\.(?:mp4|webm|ogv|mov|3gp)$/.test(name)?'video':'');
+     if(['audio','video'].includes(kind))player(link,url,kind==='video');
    }
  };
  enhance(document);

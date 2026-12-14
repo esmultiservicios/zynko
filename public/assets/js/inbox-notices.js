@@ -192,14 +192,16 @@
   const tabId=crypto.randomUUID?.()||Math.random().toString(36);
   const seenKey='zynko.inbox.alertLedger.'+scope;
   const fields=['desktop','incoming','sent','handoff','active'];
+  const soundKinds=['incoming','sent','handoff'];
+  const defaults='012';
   const form=document.querySelector('#browserAlertSettings');
   const storeGet=key=>{try{return localStorage.getItem(key)}catch{return null}};
   const storeSet=(key,value)=>{try{localStorage.setItem(key,value)}catch{}};
-  const validPrefs=value=>/^[01]{5}:(?:100|[1-9]?[0-9])$/.test(value||'');
+  const validPrefs=value=>/^[01]{5}:(?:100|[1-9]?[0-9])(?::[0-5]{3})?$/.test(value||'');
   let saved=window.ZYNKO_UI_PREFS?.[prefsKey];
   const legacy=(storeGet('zynko.inbox.desktopNotifications')==='1'?'1':'0')
     +(storeGet('zynko.inbox.notificationSound')==='0'?'0':'1')+'010:65';
-  const decode=value=>Object.fromEntries([...fields.map((key,i)=>[key,value[i]==='1']),['volume',Number(value.split(':')[1])]]);
+  const decode=value=>Object.fromEntries([...fields.map((key,i)=>[key,value[i]==='1']),['volume',Number(value.split(':')[1])],['sounds',value.split(':')[2]||defaults]]);
   const settings=()=>decode(validPrefs(saved)?saved:legacy);
   const notificationIcon=new URL('assets/img/favicon.svg',location.href).href;
   const permission=()=>isSecureContext&&'Notification' in window?Notification.permission:'unsupported';
@@ -211,14 +213,50 @@
       return audio.resume().catch(()=>{});
     }catch{}
   };
-  const play=(volume,kind)=>{
+  const samples=new Map();
+  let currentSound;
+  const loadSound=id=>{
+    if(!samples.has(id)){
+      samples.set(id,fetch('assets/audio/notifications/'+id+'.wav').then(response=>{
+        if(!response.ok)throw Error('Sound unavailable');
+        return response.arrayBuffer();
+      }).then(bytes=>audio.decodeAudioData(bytes)).catch(error=>{
+        samples.delete(id);
+        throw error;
+      }));
+    }
+    return samples.get(id);
+  };
+  const play=async(volume,kind,selection=settings().sounds,preview=false)=>{
     if(audio?.state!=='running'||!volume||stopped)return false;
-    const tone=audio.createOscillator(),gain=audio.createGain(),now=audio.currentTime;
-    tone.frequency.value={incoming:620,handoff:820,sent:480}[kind];
-    gain.gain.setValueAtTime(.12*volume/100,now);
-    gain.gain.exponentialRampToValueAtTime(.001,now+.18);
-    tone.connect(gain).connect(audio.destination);tone.start(now);tone.stop(now+.19);
-    return true;
+    const id=selection[soundKinds.indexOf(kind)];
+    if(!/^[0-5]$/.test(id))return false;
+    try{
+      const buffer=await loadSound(id);
+      const playExclusive=async()=>{
+        if(stopped||audio.state!=='running'||currentSound)return false;
+        const source=audio.createBufferSource();
+        const gain=audio.createGain();
+        source.buffer=buffer;
+        gain.gain.value=volume/100;
+        source.connect(gain).connect(audio.destination);
+        currentSound=source;
+        try{
+          await new Promise(resolve=>{
+            source.onended=resolve;
+            source.start();
+          });
+          return true;
+        }finally{
+          currentSound=null;
+          source.disconnect();
+          gain.disconnect();
+        }
+      };
+      return await (navigator.locks
+        ?navigator.locks.request('zynko-notification-audio',{ifAvailable:preview},lock=>lock?playExclusive():false)
+        :playExclusive());
+    }catch{return false}
   };
   document.addEventListener('pointerdown',()=>{const p=settings();if(p.incoming||p.sent||p.handoff)enableAudio()},{passive:true});
   document.addEventListener('keydown',event=>{if(event.isTrusted&&(settings().incoming||settings().sent||settings().handoff))enableAudio()});
@@ -302,12 +340,22 @@
   };
   const drawPermission=()=>{
     const label=form?.querySelector('[data-alert-permission]');
+    const state=permission();
+    if(form){
+      form.querySelector('.browser-alert-permissions').dataset.permission=state;
+      form.querySelector('[data-alert-state]').textContent={
+        granted:t('Notificaciones permitidas','Notifications allowed'),
+        denied:t('Notificaciones bloqueadas','Notifications blocked'),
+        default:t('Permiso pendiente','Permission pending'),
+        unsupported:t('Avisos no disponibles','Notifications unavailable')
+      }[state];
+    }
     if(label)label.textContent={
       granted:t('Permitido en este navegador.','Allowed in this browser.'),
       denied:t('Bloqueado. Revise los permisos de este sitio en el navegador.','Blocked. Review this site’s browser permissions.'),
       default:t('Pendiente. Use Probar aviso para solicitar permiso.','Pending. Use Test alert to request permission.'),
       unsupported:t('No disponible en este contexto. Se requiere un navegador compatible y HTTPS.','Unavailable here. A compatible browser and HTTPS are required.')
-    }[permission()];
+    }[state];
   };
   let soundButton;
   const drawSound=()=>{
@@ -325,7 +373,9 @@
     const p=settings();
     for(const key of fields)form.elements[key].checked=p[key];
     form.elements.volume.value=p.volume;
-    form.querySelector('output').textContent=p.volume+'%';
+    drawSounds(p.sounds);
+    drawVolume();
+
     drawPermission();
   };
   const save=async(value,button,confirm=false)=>{
@@ -343,21 +393,42 @@
     }catch{if(!window.ZynkoSession?.ended)showNotify('error',t('No se pudieron guardar las preferencias','Could not save preferences'))}
     finally{if(button)button.disabled=false}
   };
-  const encode=p=>fields.map(key=>p[key]?'1':'0').join('')+':'+p.volume;
+  const encode=p=>fields.map(key=>p[key]?'1':'0').join('')+':'+p.volume+':'+p.sounds;
+  const soundField=kind=>form.elements['sound_'+kind];
+  const soundSelection=()=>soundKinds.map(kind=>soundField(kind).value).join('');
+  const drawSounds=ids=>soundKinds.forEach((kind,index)=>{
+    const field=soundField(kind);
+    field.value=ids[index];
+    window.jQuery?.(field).trigger('change.select2');
+  });
+  const drawVolume=()=>{
+    const value=form.elements.volume.value+'%';
+    form.querySelector('output').textContent=value;
+    form.elements.volume.style.setProperty('--alert-level',value);
+  };
   if(form){
     form.hidden=false;draw();
-    form.elements.volume.addEventListener('input',()=>{form.querySelector('output').textContent=form.elements.volume.value+'%'});
+    form.elements.volume.addEventListener('input',drawVolume);
     form.addEventListener('submit',event=>{
       event.preventDefault();
       const p=Object.fromEntries(fields.map(key=>[key,form.elements[key].checked]));
       p.volume=form.elements.volume.value;
+      p.sounds=soundSelection();
       save(encode(p),event.submitter,true);
     });
+    form.querySelector('[data-sound-restore]').addEventListener('click',()=>drawSounds(defaults));
+    for(const button of form.querySelectorAll('[data-sound-preview]')){
+      button.addEventListener('click',async()=>{
+        await enableAudio();
+        const played=await play(Number(form.elements.volume.value),button.dataset.soundPreview,soundSelection(),true);
+        if(!played)showNotify('info',t('No se reprodujo sonido. Revise el volumen y el navegador.','No sound played. Check the volume and browser.'));
+      });
+    }
     form.querySelector('[data-alert-test]').addEventListener('click',async()=>{
       const ready=enableAudio();
       const request=permission()==='default'?Notification.requestPermission():Promise.resolve(permission());
       await ready;
-      const played=play(Number(form.elements.volume.value),'incoming');
+      const sound=play(Number(form.elements.volume.value),'incoming',soundSelection(),true);
       try{
         if(await request==='granted'){
           const title=t('ZYNKO · Aviso de prueba','ZYNKO · Test alert');
@@ -368,10 +439,10 @@
         }else showNotify('warning',t('Permiso de escritorio no concedido','Desktop permission unavailable'));
       }catch{showNotify('error',t('No se pudo mostrar el aviso','Could not show the alert'))}
       drawPermission();
-      if(!played)showNotify('info',t('No se reprodujo sonido. Revise el volumen y el navegador.','No sound played. Check the volume and browser.'));
+      if(!await sound)showNotify('info',t('No se reprodujo sonido. Revise el volumen y el navegador.','No sound played. Check the volume and browser.'));
     });
   }
-  document.addEventListener('zynko:session-ended',()=>{stopped=true;clearTimeout(timer);audio?.suspend().catch(()=>{})});
+  document.addEventListener('zynko:session-ended',()=>{stopped=true;clearTimeout(timer);currentSound?.stop();audio?.suspend().catch(()=>{})});
   document.addEventListener('zynko:realtime',event=>{if(['message.created','conversation.updated','conversation.assigned'].includes(event.detail?.event))poll()});
   const forgetReading=()=>{
     lastReading=null;

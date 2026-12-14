@@ -34,11 +34,31 @@ final class InboxMedia
             $stream=fopen($path,'rb');
         }
         if(!$stream||!$size||$size>20*1024*1024)throw new RuntimeException();
-        $head=fread($stream,64);
+        $head=fread($stream,512);
         rewind($stream);
-        if($mime==='application/octet-stream'&&str_starts_with($head,"OggS")&&str_contains($head,'OpusHead'))$mime='audio/ogg';
+        if(strlen($head)>28&&str_starts_with($head,"OggS\x00")&&(ord($head[5])&2)){
+            $packet=substr($head,27+ord($head[26]),8);
+            if(str_starts_with($packet,"\x80theora"))$mime='video/ogg';
+            elseif($packet==='OpusHead'||str_starts_with($packet,"\x01vorbis")||$packet==='Speex   ')$mime='audio/ogg';
+        }
         if($mime==='application/octet-stream'&&strlen($head)>7&&ord($head[0])===255&&(ord($head[1])&246)===240)$mime='audio/aac';
         return [$stream,$size,self::mime($mime)?:$mime];
+    }
+
+    public static function filename(string $supplied,string $mime):string
+    {
+        $name=trim(preg_replace('/[^A-Za-z0-9_(). -]/','_',basename(str_replace('\\','/',$supplied)))??''," .");
+        $extension=match($mime){
+            'audio/ogg'=>'ogg','audio/opus'=>'opus','audio/mpeg'=>'mp3','audio/aac'=>'aac',
+            'audio/wav'=>'wav','audio/mp4'=>'m4a','audio/flac'=>'flac',
+            'audio/webm','video/webm'=>'webm','video/mp4'=>'mp4','video/ogg'=>'ogv',
+            'video/quicktime'=>'mov','video/3gpp'=>'3gp',default=>''
+        };
+        if($extension!==''){
+            $name=(string)preg_replace('/\.[A-Za-z0-9]{1,12}$/D','',$name);
+            return substr($name?:strtok($mime,'/'),0,140).'.'.$extension;
+        }
+        return substr($name?:'attachment',0,150);
     }
 
     public static function send($stream,int $size,bool $play):void

@@ -41,11 +41,16 @@ try{
  [$stream,$size,$mime]=InboxMedia::source($pdo,$root,$ch,$f);
  $play=InboxMedia::mime($mime)!=='';
  if(!$play&&!preg_match('#^(image/(jpeg|png|gif|webp)|application/pdf)$#iD',$mime))$mime='application/octet-stream';
- $name=preg_replace('/[^A-Za-z0-9_.-]/','_',basename((string)($f['name']??'attachment')))?:'attachment';
- if(isset($_GET['download'])){
+ $download=isset($_GET['download']);
+ if(isset($_GET['inline'])&&($download||!$play)){
+    http_response_code(415);
+    exit;
+ }
+ $name=InboxMedia::filename((string)($f['name']??''),$mime);
+ if($download){
     $pdo->prepare('INSERT INTO conversation_audit_logs(tenant_id,conversation_id,user_id,action,details_json)
         VALUES(?,?,?,?,?)')->execute([$tid,$ch['media_conversation_id'],$uid,'message_attachment_download',
         json_encode(['message_id'=>$mid,'index'=>$index],JSON_THROW_ON_ERROR)]);
  }
- header('Content-Type: '.$mime);header('Content-Disposition: '.(($play||str_starts_with($mime,'image/')||$mime==='application/pdf')&&!isset($_GET['download'])?'inline':'attachment').'; filename="'.$name.'"');InboxMedia::send($stream,$size,$play);
+ header('Content-Type: '.$mime);header('Content-Disposition: '.(($play||str_starts_with($mime,'image/')||$mime==='application/pdf')&&!$download?'inline':'attachment').'; filename="'.$name.'"');InboxMedia::send($stream,$size,$play);
 }catch(Throwable $e){http_response_code(404);}

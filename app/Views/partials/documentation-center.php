@@ -5,7 +5,7 @@ $docInstitutional=!$docPublic&&isMainOwnerOnly()&&!zynkoIsImpersonating();
 $docTopics=require __DIR__.'/documentation-topics.php';
 $docReleaseSource=$root.'/docs/CHANGELOG.json';
 $docReleases=is_readable($docReleaseSource)?(json_decode((string)@file_get_contents($docReleaseSource),true)?:[]):[];
-$docVersion=$docEscape((string)($docReleases[0]['version']??'2.31.192'));
+$docVersion=$docEscape((string)($docReleases[0]['version']??'2.31.193'));
 $docProducts=[
     'izzy_enterprise'=>['IZZY Empresarial','IZZY Empresarial','Piloto. Usa una instalación autorizada y una guía aprobada de Facturación para la prueba nativa.','Pilot. Use an authorized installation and an approved Billing guide for the native check.'],
     'izzy_pos'=>['IZZY POS','IZZY POS','Planificada. Todavía no admite una conexión.','Planned. Connections are not available yet.'],
@@ -96,7 +96,7 @@ $docFaq=[
                 <?php elseif($id==='historial-versiones'):?>
                     <?php if(!$docReleases):?><p><?=$docText('El historial no está disponible en esta instalación.','Version history is unavailable in this installation.')?></p><?php endif;?>
                     <?php foreach($docReleases as $i=>$release):
-                        $releaseVisible=$docInstitutional||in_array($release['version']??'',['2.31.192','2.31.190','2.31.189','2.31.188','2.31.187','2.31.186','2.31.185','2.31.184','2.31.183','2.31.182','2.31.181','2.31.180','2.31.179','2.31.178'],true);
+                        $releaseVisible=$docInstitutional||in_array($release['version']??'',['2.31.193','2.31.192','2.31.190','2.31.189','2.31.188','2.31.187','2.31.186','2.31.185','2.31.184','2.31.183','2.31.182','2.31.181','2.31.180','2.31.179','2.31.178'],true);
                         $releaseId=($docPublic?'public-release-':'docs-v-').$i;?>
                     <details class="doc-faq" id="<?=$releaseId?>"><summary>v<?=$docEscape($release['version'])?><?php if($releaseVisible):?> · <?=$docText($release['title'],$release['title_en']??$release['title'])?><?php endif;?></summary>
                         <?php if($releaseVisible):?>

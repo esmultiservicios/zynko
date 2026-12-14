@@ -38,6 +38,7 @@ def main():
     parser.add_argument("--expect-failure", action="store_true")
     parser.add_argument("--expect-echo-misroute", action="store_true")
     parser.add_argument("--media", help="FFmpeg executable for isolated synthetic AV checks")
+    parser.add_argument("--real-audio", type=Path, help="Authorized Ogg/Opus sample without an extension")
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
@@ -197,6 +198,15 @@ def main():
                 gateway.write_text(transport[:start]+"""
         if($method!=='POST')throw new LogicException();
         return ['status'=>200,'json'=>['ok'=>true,'qa'=>$payload]];
+"""+transport[start:],encoding="utf8")
+                if args.real_audio:
+                    shutil.copyfile(args.real_audio,path/"sample-private.ogg")
+                    transport=gateway.read_text(encoding="utf8")
+                    start=transport.index("{",transport.index("public function downloadProviderMedia("))+1
+                    gateway.write_text(transport[:start]+"""
+        if($id==='9876543210' && (int)$ch['tenant_id']===1 && (int)$ch['id']===1){
+            return ['bytes'=>file_get_contents(dirname($this->root).'/sample-private.ogg'),'mime'=>'application/octet-stream'];
+        }
 """+transport[start:],encoding="utf8")
                 provider=app/"app/Services/OpenAIProviderService.php"
                 src=provider.read_text(encoding="utf8")
@@ -441,13 +451,20 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
             video=['-f','lavfi','-i','testsrc2=size=320x180:rate=15:duration=3','-c:v','libx264' if ext=='mp4' else 'libvpx'] if mime.startswith('video') else []
             subprocess.run([args.media,'-v','error','-f','lavfi','-i','sine=duration=3',*video,'-threads','1','-c:a',codec,str(target)],check=True)
             files.append(dict(url='uploads/chat/1/1/'+target.name,mime=mime,name=target.name))
+        if args.real_audio:
+            files.append(dict(provider_id='9876543210',provider_type='audio',mime='application/octet-stream',name='audio (1)'))
         sql("UPDATE messages SET media_json='"+json.dumps(files)+"' WHERE id=1;")
         for i,f in enumerate(files):
             url=origin+"channel-media.php?message_id=1&index="+str(i)
-            with client.open(urllib.request.Request(url,headers={'Range':'bytes=2-17'})) as res:
-                assert res.status==206 and res.read()==(folder/f['name']).read_bytes()[2:18],(i,res.status,res.headers['Content-Type'])
+            source=(args.real_audio if i==6 else folder/f['name']).read_bytes()
+            extension=['ogg','mp3','aac','wav','mp4','webm','ogg'][i]
+            with client.open(urllib.request.Request(url+'&inline=1',headers={'Range':'bytes=2-17'})) as res:
+                assert res.status==206 and res.read()==source[2:18] and res.headers['Content-Length']=='16'
+                assert res.headers['Content-Range']==f'bytes 2-17/{len(source)}' and res.headers['Content-Disposition'].startswith('inline;')
+                assert res.headers['Content-Type'].startswith(('audio/','video/')) and res.geturl().endswith('&inline=1')
             with client.open(url+'&download=1') as res:
-                assert 'attachment' in res.headers['Content-Disposition'] and res.read()==(folder/f['name']).read_bytes()
+                assert res.headers['Content-Disposition'].startswith('attachment;') and res.headers['Content-Disposition'].endswith('.'+extension+'"')
+                assert res.read()==source and res.headers['Content-Length']==str(len(source))
         assert request("channel-media.php?message_id=1",headers={'Range':'bytes=999999999-'})[0]==416
         assert request("channel-media.php?message_id=5")[0]==404
         csrf=re.search(r'id="messageForm".*?name="csrf" value="([^"]+)"',body,re.S)[1]
@@ -485,6 +502,8 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
         assert job(3)['state']=='review' and run_qa('bin/nivo-media.php').strip()=='idle'
         (path/'app-copy/storage/qa-failure').unlink()
         sample=json.dumps([files[2]])
+        if args.real_audio:
+            files.append(dict(provider_id='9876543210',provider_type='audio',mime='application/octet-stream',name='audio (1)'))
         sql("UPDATE messages SET media_json='"+sample+"' WHERE id IN (2,3);")
         dispatch="""require 'app/Support/DeploymentHealth.php';require 'app/Services/NivoMedia.php';
            $db=ZynkoDeploymentHealth::database(parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW));
@@ -505,7 +524,7 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
         print("OK private range/download, isolation, budget, real extraction, mock provider, dedup and encrypted storage",flush=True)
         if args.edge:
             subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
-                input=json.dumps({"password":password,"mediaOnly":True,"sample":str(folder/"sample.mp3")}),text=True,check=True,timeout=160)
+                input=json.dumps({"password":password,"mediaOnly":True,"realAudio":bool(args.real_audio),"sample":str(folder/"sample.mp3")}),text=True,check=True,timeout=160)
         return
     if args.list_only:
         print(run_qa(str(ROOT/"tests/policy-qa.php"),"--manifest-only"),flush=True)
