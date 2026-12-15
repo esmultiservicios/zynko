@@ -224,3 +224,36 @@ In Mail and notifications → Sound customization, choose and preview a sound fo
 El diálogo compacto muestra «Su sesión ha finalizado» y ofrece Iniciar sesión nuevamente. La aplicación queda bloqueada hasta el reingreso. Después de verificar la identidad y los permisos de la empresa, ZYNKO puede recuperar la conversación y el borrador elegible. En una sesión cambiada en otra pestaña se conserva el aviso correspondiente. Desde v2.31.193 completa, publique el código con el procedimiento supervisado vigente. El delta SQL permanece igual.
 
 The expired-session dialog blocks the application and prompts the user to sign in again. The previous conversation and eligible draft can be recovered after identity and company access are verified. Upgrading from a complete v2.31.193 installation requires no SQL migration.
+
+### Preferencias y foco en v2.31.195
+
+Correo y notificaciones distribuye los interruptores y permisos junto a los tonos y el volumen cuando el formulario dispone de 680 px. En espacios menores los muestra en una columna. Las tres acciones comparten el pie. Proveedores configurados aparece debajo.
+
+En escritorio, abrir un hilo prepara el campo de escritura. En móvil, el campo se enfoca al pulsarlo o al elegir una acción de escritura. El editor conserva la selección al plegar y restaurar. Ctrl + Enter envía. Un mensaje entrante no desplaza el foco. Desde una v2.31.194 completa, publique el código con el procedimiento supervisado. El delta SQL sigue intacto.
+
+Mail and notifications uses two columns when the settings container is at least 680 px wide. Inbox focuses the writing area when opening a thread on desktop and keeps it ready after successful sends and explicit composer actions. On mobile, simply opening a thread keeps the keyboard closed.
+
+## Centro multimedia v2.31.195
+
+**ES.** WhatsApp Cloud y Coexistence ofrecen imágenes JPEG/PNG, MP4, audio compatible y documentos limitados a los formatos autorizados. Ofrecen también el envío de un punto fijo y una ficha de contacto mediante sus objetos nativos. Messenger envía los archivos al proveedor mediante su API de carga autenticada y usa el ID devuelto. NIVO Web Chat mantiene los archivos en el almacenamiento privado y sirve reproducción y descarga mediante su acceso autenticado. El comentario de una carga forma parte del envío existente, que puede transmitir el texto y los archivos como partes distintas; un estado parcial se revisa en Bandeja. Selección de hasta cinco archivos, hasta 10 MiB por archivo y hasta 5 MiB para imágenes de WhatsApp, sujetos además a PHP y al proveedor. El navegador necesita HTTPS o loopback y acceso explícito al dispositivo. El audio se graba como OGG Opus o MP4 según el navegador y el canal. WhatsApp distingue el OGG Opus grabado como nota de voz y recibe el MP4 como archivo de audio. Los formatos que el proveedor no pueda reproducir se reflejan como fallo de entrega.
+
+**EN.** WhatsApp Cloud and Coexistence offer allowlisted JPEG/PNG images, MP4 video, compatible audio and documents, plus native fixed locations and contact cards. Messenger uploads files through its authenticated attachment API and uses the returned ID. NIVO Web Chat keeps files in private storage with authenticated playback and downloads. An upload comment uses the existing send pipeline and may arrive separately from the attachments. Inspect any partial delivery in Inbox. Up to five files, 10 MiB per file and 5 MiB per WhatsApp image, subject to PHP and provider limits. Capture requires HTTPS or loopback and permission. Recording uses OGG Opus or MP4 according to browser and channel capabilities.
+
+- Catálogos, encuestas, eventos y pagos permanecen fuera del menú hasta disponer de un flujo autorizado y comprobado. Los catálogos internos de ZYNKO y las plantillas aprobadas conservan sus accesos existentes. La ubicación en vivo sigue sujeta a los eventos oficiales disponibles.
+- Catalogs, polls, events and payments remain outside the menu pending an authorized, verified send flow. Existing ZYNKO catalogs and approved templates retain their existing entry points. Live location depends on official provider events.
+- Publicación / Release. Cambio de código y recursos estáticos. Sin delta SQL, configuración de proveedor nueva ni cambios de cron o systemd. Confirmar límites de carga existentes de PHP y permisos del almacenamiento privado. Validar la entrega real de Meta en un canal autorizado.
+- Referencias / References. [Messenger Messaging](https://developers.facebook.com/docs/messenger-platform/send-messages/%23limits/) · [WhatsApp Cloud API](https://www.postman.com/meta/whatsapp-business-platform/documentation/wlk6lh4/whatsapp-cloud-api?entity=request-13382743-2e99d361-eef7-47be-948f-19d80a086f2e) · [Acceso a cámara y micrófono](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+
+## Respuesta rápida desde avisos v2.31.195
+
+El cuerpo de un aviso de escritorio abre el hilo original. Responder abre el diálogo compacto con formato inteligente y emojis. Marcar leído actualiza la conversación sin abrir el diálogo. El service worker verifica la sesión y la empresa de cada pestaña candidata antes de enviarle la acción.
+
+La confirmación de respuesta se refiere al registro o envío informado por el canal. La entrega y lectura se consultan en Bandeja. Si se pierde el acuse, el diálogo conserva el texto y vuelve a usar la identidad de la misma respuesta. Si el mensaje ya quedó registrado con error, se consulta el resultado en el hilo y se usa el reintento autorizado de Bandeja cuando corresponda.
+
+La prueba pendiente del Centro multimedia requiere los binarios de servidor y cliente MariaDB 10.11.20, PHP 8.5.13 de Laragon y Edge. Inicializar un directorio de datos temporal y ejecutar el servidor exclusivamente en loopback con puerto libre. Desde el proyecto, ejecutar:
+
+```powershell
+python -X utf8 tests/inbox-http.py --php $php8513 --mysql $mariadbClient --port $qaPort --compose-media --edge $edge
+```
+
+El arnés crea y elimina su propia base de QA. Usar exclusivamente la instancia aislada. Conservar el delta SQL existente.

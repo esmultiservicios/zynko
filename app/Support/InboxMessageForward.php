@@ -7,11 +7,15 @@ final class InboxMessageForward
 {
     public static function prepare(PDO $pdo, string $root, int $tenantId, int $sourceId, int $sourceConversation, int $targetConversation, string $targetType): array
     {
-        $q=$pdo->prepare('SELECT ch.*,m.body AS source_body,m.direction AS source_direction,m.sender_type AS source_sender,m.media_json AS source_media FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE m.id=? AND m.tenant_id=? AND c.id=? AND c.api_only=0 AND c.deleted_at IS NULL AND m.meta_coexistence_revoked=0 LIMIT 1');
+        $q=$pdo->prepare('SELECT ch.*,m.body AS source_body,m.type AS source_type,m.direction AS source_direction,m.sender_type AS source_sender,m.media_json AS source_media FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE m.id=? AND m.tenant_id=? AND c.id=? AND c.api_only=0 AND c.deleted_at IS NULL AND m.meta_coexistence_revoked=0 LIMIT 1');
         $q->execute([$sourceId,$tenantId,$sourceConversation]);
         $source=$q->fetch(PDO::FETCH_ASSOC);
         if(!$source)throw new RuntimeException('El mensaje original no está disponible.');
         $body=(string)($source['source_body']??'');
+        if(in_array($source['source_type'],['location','location_unsupported','live_location'],true)
+            || str_starts_with($body,'📍 Ubicación:')){
+            throw new RuntimeException('Las ubicaciones se consultan desde la conversación original.');
+        }
         if($source['source_direction']==='out'&&$source['source_sender']!=='bot'){
             $body=str_replace('\\n',"\n",$body);
             $body=trim(preg_replace('/^\*\*(?:Agente|Agent)\s*[-·:]\s*[^\n]+\*\*\s*\n?/iu','',$body)??$body);

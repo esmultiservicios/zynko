@@ -81,7 +81,7 @@
       for(const [k,v] of Object.entries(options.inputAttributes||{})){if(/^(?:autocomplete|autocapitalize|spellcheck|maxlength|minlength|inputmode|pattern|min|max|step|required|aria-[a-z-]+)$/i.test(k))input.setAttribute(k,String(v));}
       if(options.inputValue!==undefined)input.value=String(options.inputValue??'');field.append(input);content.append(field);
     }
-    content.querySelectorAll('textarea').forEach(x=>x.setAttribute('data-no-rte','1'));
+    content.querySelectorAll('textarea:not([data-message-format])').forEach(x=>x.setAttribute('data-no-rte','1'));
     if(!content.childNodes.length)content.hidden=true;
     dismissFloatingUI(overlay);
     document.body.appendChild(overlay);document.body.classList.add('zynko-dialog-open');
@@ -117,7 +117,7 @@
     if(!el || !(el instanceof HTMLElement))return false;
     if(el.matches(':disabled,[readonly],[hidden],[aria-hidden="true"],[tabindex="-1"]'))return false;
     if(el.closest('[hidden],[inert],[aria-hidden="true"],[data-no-modal-focus],.select2-container--disabled'))return false;
-    if(el.closest('header,.top-left,.global-search,#globalSearch,#searchModal,.command-overlay,.command-palette'))return false;
+    if(el.closest('header,.top-left,.global-search,#globalSearch,#searchModal,.command-overlay,.command-palette,.zynko-rte-toolbar'))return false;
     if(el instanceof HTMLInputElement){
       const type=(el.type||'text').toLowerCase();
       if(['hidden','button','submit','reset','checkbox','radio','file','image'].includes(type))return false;
@@ -165,6 +165,7 @@
     return first;
   };
   const zynkoAutoFocusPage=()=>{
+    if(document.body.classList.contains('page-inbox'))return; // Inbox coordinates focus with conversation navigation.
     if(document.querySelector('.modal-shell.open,.zynko-dialog-overlay.open'))return;
     // Priorizamos formularios de autenticación/registro y luego formularios reales del contenido.
     const scopes=[

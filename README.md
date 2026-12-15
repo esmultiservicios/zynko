@@ -1,4 +1,8 @@
-# ZYNKO v2.31.194 · Sesión expirada
+# ZYNKO v2.31.195 · Preferencias responsive y compositor de Bandeja
+
+El clip de Bandeja abre el centro multimedia del canal. Los archivos y las capturas se revisan antes de enviar. La grabación requiere permiso de micrófono y un formato admitido por el navegador y el canal. WhatsApp oficial admite compartir puntos fijos y fichas de contacto. [Capacidades, límites y publicación ES/EN](docs/ATENCION-192.md#centro-multimedia-v231195).
+
+La distribución de Correo y notificaciones usa el ancho disponible. Bandeja enfoca el área editable al iniciar una conversación en escritorio y al completar acciones de escritura.
 
 Diálogo compacto con reingreso seguro y recuperación autorizada de la conversación y del borrador. La actualización desde v2.31.193 completa conserva el delta SQL.
 

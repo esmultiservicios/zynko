@@ -14,6 +14,14 @@ final class ChannelStructuredMessage
             if(!is_numeric($lat)||!is_numeric($lng)||!is_finite((float)$lat)||!is_finite((float)$lng)||abs((float)$lat)>90||abs((float)$lng)>180)throw new InvalidArgumentException('Coordenadas inválidas.');
             return ['kind'=>'location','latitude'=>(float)$lat,'longitude'=>(float)$lng];
         }
+        if($kind==='contacts'&&$official){
+            $name=is_string($input['name']??null)?trim($input['name']):'';
+            $phone=is_string($input['phone']??null)?trim($input['phone']):'';
+            if($name===''||mb_strlen($name)>120||!preg_match('/^\+[1-9][0-9]{6,14}$/D',$phone)){
+                throw new InvalidArgumentException('Indique nombre y teléfono en formato internacional.');
+            }
+            return ['kind'=>'contacts','name'=>$name,'phone'=>$phone];
+        }
         if($kind==='buttons'&&$official){
             require_once __DIR__.'/../Support/MessageFormat.php';
             $body=MessageFormat::encode(trim((string)($input['body']??'')),'whatsapp');$buttons=$input['buttons']??null;
@@ -24,5 +32,5 @@ final class ChannelStructuredMessage
         throw new InvalidArgumentException('Este tipo de mensaje no es compatible con el canal.');
     }
     public static function body(array $input): string
-    {return match($input['kind']){'location'=>'📍 Ubicación: '.$input['latitude'].', '.$input['longitude'],'buttons'=>$input['body']."\n".implode(' · ',$input['buttons']),'template'=>'Plantilla WA #'.$input['template_id'],default=>''};}
+    {return match($input['kind']){'location'=>'📍 Ubicación: '.$input['latitude'].', '.$input['longitude'],'contacts'=>'[Contacto compartido] '.$input['name'],'buttons'=>$input['body']."\n".implode(' · ',$input['buttons']),'template'=>'Plantilla WA #'.$input['template_id'],default=>''};}
 }

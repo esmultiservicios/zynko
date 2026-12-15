@@ -2,6 +2,8 @@
 $alertText=static fn($es,$en)=>htmlspecialchars(zynkoLanguage()==='en'?$en:$es,ENT_QUOTES,'UTF-8');
 ?>
 <form id="browserAlertSettings" class="panel spaced browser-alert-card" hidden>
+  <div class="browser-alert-columns">
+  <section class="panel browser-alert-column">
   <div class="panel-head premium-card-head">
     <span class="premium-card-head-icon"><i class="fa-solid fa-bell"></i></span>
     <div><b><?=$alertText('Sonidos y notificaciones','Sounds and notifications')?></b>
@@ -23,7 +25,14 @@ $alertText=static fn($es,$en)=>htmlspecialchars(zynkoLanguage()==='en'?$en:$es,E
       </span>
     </label>
   <?php endforeach?>
-  <section class="browser-sound-settings" aria-labelledby="browserSoundTitle">
+  <div class="browser-alert-permissions" role="status" aria-live="polite">
+    <span class="browser-alert-glyph" aria-hidden="true"><i class="fa-solid fa-shield-halved"></i></span>
+    <div class="browser-alert-copy"><b><?=$alertText('Permisos del navegador','Browser permissions')?></b>
+      <span class="browser-alert-permission-status" data-alert-state></span><small data-alert-permission></small>
+    </div>
+  </div>
+  </section>
+  <section class="panel browser-alert-column browser-sound-settings" aria-labelledby="browserSoundTitle">
     <div class="panel-head premium-card-head">
       <span class="premium-card-head-icon"><i class="fa-solid fa-music"></i></span>
       <div><b id="browserSoundTitle"><?=$alertText('Personalización de sonidos','Sound customization')?></b>
@@ -48,7 +57,6 @@ $alertText=static fn($es,$en)=>htmlspecialchars(zynkoLanguage()==='en'?$en:$es,E
       </div>
     </div>
     <?php endforeach?>
-  </section>
   <section class="browser-alert-volume">
     <div class="browser-alert-volume-head">
       <span class="browser-alert-glyph" aria-hidden="true"><i class="fa-solid fa-volume-low"></i></span>
@@ -63,13 +71,9 @@ $alertText=static fn($es,$en)=>htmlspecialchars(zynkoLanguage()==='en'?$en:$es,E
       <i class="fa-solid fa-volume-high" aria-hidden="true"></i>
     </div>
   </section>
-  <div class="browser-alert-permissions" role="status" aria-live="polite">
-    <span class="browser-alert-glyph" aria-hidden="true"><i class="fa-solid fa-shield-halved"></i></span>
-    <div class="browser-alert-copy"><b><?=$alertText('Permisos del navegador','Browser permissions')?></b>
-      <span class="browser-alert-permission-status" data-alert-state></span><small data-alert-permission></small>
-    </div>
+  </section>
   </div>
-  <div class="actions-inline">
+  <div class="panel actions-inline">
     <button type="button" class="soft" data-alert-test><i class="fa-solid fa-bell"></i> <?=$alertText('Probar aviso','Test alert')?></button>
     <button type="button" class="soft" data-sound-restore><i class="fa-solid fa-rotate-left"></i> <?=$alertText('Restaurar sonidos','Restore sounds')?></button>
     <button type="submit" class="primary"><i class="fa-solid fa-floppy-disk"></i> <?=$alertText('Guardar preferencias','Save preferences')?></button>

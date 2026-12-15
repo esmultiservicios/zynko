@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/../Support/ChannelSecurity.php';
+require_once __DIR__.'/../Support/InboxLocation.php';
 
 /** Normalize provider events without assigning a tenant from an untrusted URL. */
 final class ChannelWebhookEvents
@@ -136,7 +137,7 @@ final class ChannelWebhookEvents
     }
     public static function whatsapp(array $m,string $from,string $name,bool $echo=false): ?array
     {
-        $type=(string)($m['type']??'text');$text='';$media=[];
+        $type=(string)($m['type']??'text');$text='';$media=[];$location=null;
         if(in_array($type,['edit','revoke'],true)){
             $target=(string)($m[$type]['original_message_id']??'');
             $stamp=(int)($m['timestamp']??0);
@@ -154,14 +155,27 @@ final class ChannelWebhookEvents
         elseif($type==='button')$text=(string)($m['button']['text']??$m['button']['payload']??'');
         elseif($type==='interactive'){$i=$m['interactive']??[];$text=(string)($i['button_reply']['title']??$i['list_reply']['title']??$i['button_reply']['id']??$i['list_reply']['id']??'[Respuesta interactiva]');}
         elseif(in_array($type,['image','audio','video','document','sticker'],true)){$p=$m[$type]??[];$text=(string)($p['caption']??'');$media[]=['provider_type'=>$type,'provider_id'=>(string)($p['id']??''),'name'=>(string)($p['filename']??$type),'mime'=>(string)($p['mime_type']??'')];if($text==='')$text='['.$type.']';}
-        elseif($type==='location'){$l=$m['location']??[];$text='[Ubicación] '.($l['name']??'').' '.($l['latitude']??'').', '.($l['longitude']??'');}
+        elseif($type==='location'){
+            $location=InboxLocation::fixed($m['location']??null);
+            $text='[Ubicación compartida]';
+        }
+        elseif($type==='live_location'||($type==='unsupported'&&($m['unsupported']['type']??null)==='live_location')){
+            $type='live_location';
+            $text='[Ubicación en tiempo real]';
+        }
+        elseif($type==='unsupported'&&($m['unsupported']['type']??null)==='location'){
+            $type='location_unsupported';
+            $text='[Ubicación no compatible]';
+        }
         elseif($type==='contacts')$text='[Contacto compartido]';
         elseif($type==='media_placeholder')$text='[Adjunto histórico no disponible]';
         elseif($type==='reaction')$text='[Reacción] '.($m['reaction']['emoji']??'');
         elseif($type==='unsupported'||$type==='system'||$type==='unknown')return null;
         else $text='['.$type.']';
         if($from===''||trim($text)===''||empty($m['id']))return null;
-        $event=self::message($from,$text,(string)$m['id'],$name,$echo,$media,(int)($m['timestamp']??0),$type);$event['reply_to']=(string)($m['context']['id']??'');return $event;
+        $event=self::message($from,$text,(string)$m['id'],$name,$echo,$media,(int)($m['timestamp']??0),$type);$event['reply_to']=(string)($m['context']['id']??'');
+        if($location!==null)$event['location']=$location;
+        return $event;
     }
     public static function message(string $from,string $text,string $external,string $name='',bool $echo=false,array $media=[],int $timestamp=0,string $type='text'): array
     {return ['kind'=>'message','from'=>$from,'text'=>$text,'external'=>$external,'name'=>$name,'echo'=>$echo,'media'=>$media,'timestamp'=>$timestamp,'message_type'=>$type];}

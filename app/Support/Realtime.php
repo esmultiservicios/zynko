@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/InboxLocation.php';
 require_once __DIR__.'/../Services/NivoAttention.php';
 require_once __DIR__.'/../Services/OmniIdentity.php';
 require_once __DIR__.'/InboxMessageTrace.php';
@@ -48,7 +49,7 @@ function zynkoRealtimeMessage(PDO $pdo, int $tenantId, int $messageId): ?array
             u.name AS sender_name,
             m.type,
             m.body,
-            m.media_json,
+            IF(m.type='location',NULL,m.media_json) AS media_json,
             m.status,
             o.last_error AS delivery_error,
             o.state AS outbox_state,
@@ -141,7 +142,7 @@ function zynkoInboxNotificationFeed(PDO $pdo, int $tenantId, ?int $after): array
         return ['cursor'=>(string)$q->fetchColumn(),'events'=>[]];
     }
     $q = $pdo->prepare("SELECT e.id AS event_id, e.event_type, m.id, c.id AS conversation_id,
-        m.body, m.type, m.media_json, ch.type AS channel_type, ct.name AS contact_name
+        m.body, m.type, IF(m.type='location',NULL,m.media_json) AS media_json, ch.type AS channel_type, ct.name AS contact_name
         FROM realtime_events e
         LEFT JOIN messages m ON e.event_type='message.created' AND m.tenant_id=e.tenant_id AND m.id=CAST(e.entity_id AS UNSIGNED)
         JOIN conversations c ON c.tenant_id=e.tenant_id AND c.id=CASE WHEN e.event_type='message.created'
@@ -194,7 +195,10 @@ function zynkoInboxMessages(PDO $pdo,int $tenant,int $conversation,int $user=0,?
     $where=$message===null?'':' AND m.id=?';
     $q=$pdo->prepare("SELECT m.id,m.direction,m.sender_type,m.type,m.body,m.media_json,m.status,m.sent_at,
             u.name sender_name,o.last_error delivery_error,o.state outbox_state,
-            k.name api_name,h.api_key_id,(s.message_id IS NOT NULL) starred,
+            k.name api_name,h.api_key_id,
+            CASE WHEN m.direction='out' AND m.body LIKE '📍 Ubicación:%' THEN
+                (SELECT so.payload_json FROM channel_structured_outbox so WHERE so.tenant_id=m.tenant_id AND so.message_id=m.id AND JSON_UNQUOTE(JSON_EXTRACT(so.payload_json,'$.kind'))='location')
+            END AS outgoing_location,(s.message_id IS NOT NULL) starred,
             (m.external_message_id LIKE 'wamid.%' OR EXISTS (SELECT 1 FROM channel_message_receipts rr
                 WHERE rr.tenant_id=m.tenant_id AND rr.message_id=m.id AND rr.provider_id LIKE 'wamid.%')) provider_replyable,
             $projection
@@ -219,6 +223,22 @@ function zynkoInboxMessages(PDO $pdo,int $tenant,int $conversation,int $user=0,?
         if(!$row['origin']&&$row['api_key_id']){$row['origin']='api';$row['source_name']=$row['api_name'];}
         $row['source']=InboxMessageTrace::presentation($row,$english);
         $row['display_body']=InboxMessageTrace::displayBody($row);
+        $locationType=$row['type'];
+        if(!$row['revoked']&&(in_array($locationType,['location','live_location','location_unsupported'],true)||$row['outgoing_location']!==null)){
+            $point=null;
+            if($locationType==='location'){
+                $point=InboxLocation::fixed(json_decode((string)$row['media_json'],true));
+                $row['media_json']=null;
+                if($point===null && preg_match('/^\[Ubicación\] (?:.* )?(-?[0-9]+(?:\.[0-9]+)?), (-?[0-9]+(?:\.[0-9]+)?)$/uD',(string)$row['body'],$legacy)){
+                    $point=InboxLocation::fixed(['latitude'=>$legacy[1],'longitude'=>$legacy[2]]);
+                }
+            }elseif($row['outgoing_location']!==null){
+                $locationType='location';
+                $point=InboxLocation::fixed(json_decode($row['outgoing_location'],true));
+            }
+            $row['location_html']=InboxLocation::card($locationType,$point,$english);
+        }
+        unset($row['outgoing_location']);
         $row['whatsapp_html']=InboxMessageTrace::whatsappHtml($row['display_body']);
         if($row['direction']==='out'&&$row['origin']!=='api'&&in_array($row['sender_type'],['user','bot'],true))
             $row['plain_body']=MessageFormat::encode($row['display_body'],'plain');

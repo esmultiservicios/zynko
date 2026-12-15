@@ -1,5 +1,13 @@
 [
 {
+  "version": "2.31.195",
+  "date": "2026-12-14",
+  "title": "Preferencias responsive y foco en Bandeja",
+  "title_en": "Responsive preferences and Inbox focus",
+  "changes": ["Correo y notificaciones distribuye las preferencias según el ancho real del contenedor.", "Bandeja enfoca el área de escritura en lugar de Párrafo al abrir un hilo en escritorio.", "Bandeja incorpora un menú de contenido, vista previa de adjuntos, cámara y grabación con revisión antes del envío.", "WhatsApp oficial admite ubicaciones fijas y fichas de contacto."],
+  "changes_en": ["Mail and notifications adapts preferences to the available container width.", "Inbox focuses the writing area when opening a thread on desktop.", "Inbox adds a content menu, attachment preview, camera and audio recording with review before sending.", "Official WhatsApp channels support fixed locations and contact cards."]
+},
+{
   "version": "2.31.194",
   "date": "2026-12-14",
   "title": "Diálogo de sesión expirada",

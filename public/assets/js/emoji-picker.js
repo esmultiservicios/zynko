@@ -70,9 +70,11 @@ export async function openEmojiPicker(trigger,field,owner){
         panel.style.top=Math.max(8,Math.min(innerHeight-h-8,box.top-h-6))+'px';
     };
     const lifetime=new AbortController();
+    let returnToComposer=false;
     panel.addEventListener('toggle',e=>{
         if(e.newState==='closed'){
             lifetime.abort();trigger.setAttribute('aria-expanded','false');panel.remove();
+            if(returnToComposer&&field.isConnected)window.ZynkoFocusInboxEditor?.();
         }
     });
     (trigger.closest('dialog,[role=dialog]')||document.body).append(panel);
@@ -104,7 +106,7 @@ export async function openEmojiPicker(trigger,field,owner){
             field.setRangeText(value,field.selectionStart,field.selectionEnd,'end');
             field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();
         }
-        recent=[value,...recent.filter(x=>x!==value)].slice(0,8);save();panel.hidePopover();
+        recent=[value,...recent.filter(x=>x!==value)].slice(0,8);save();returnToComposer=field.id==='messageInput';panel.hidePopover();
     }
     const icons=['clock','face-smile','hand','paw','apple-whole','plane','trophy','lightbulb','heart','flag'];
     const colors=['#64748b','#c28704','#d97706','#a16207','#149757','#2588b5','#b87619','#118480','#ce3050','#8550c4'];

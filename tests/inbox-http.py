@@ -31,6 +31,9 @@ def main():
     parser.add_argument("--benchmark", type=int, help="Only authenticated list benchmark, samples per scenario")
     parser.add_argument("--scale", action="store_true")
     parser.add_argument("--session-only", action="store_true")
+    parser.add_argument("--locations-only", action="store_true")
+    parser.add_argument("--compose-media", action="store_true")
+    parser.add_argument("--notice-reply", action="store_true")
     parser.add_argument("--mysql", required=True, help="MySQL or MariaDB command-line client")
     parser.add_argument("--port", required=True, type=int, help="Port of the isolated database server")
     parser.add_argument("--baseline", help="Git revision supplying the original installation schema")
@@ -290,6 +293,7 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                         import array
                         import math
                         import wave
+                        sql("INSERT INTO quick_replies(tenant_id,shortcut,title,body) VALUES(1,'focusqa','Respuesta QA','**Respuesta QA**');")
                         audio = app / "storage/uploads/chat/1/1/qa-tone.wav"
                         audio.parent.mkdir(parents=True, exist_ok=True)
                         with wave.open(str(audio), "wb") as wav:
@@ -327,7 +331,7 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                     if not args.expect_failure and not args.expect_echo_misroute:
                         expected = [line for line in diagnostics if re.search(
                             r"ZYNKO inbox render: PDOException .*SQLSTATE 42S02 driver 1146", line)]
-                        if (completed and not args.session_only and not args.benchmark and not args.list_only and not args.media and len(expected) != 1) or len(diagnostics) != len(expected):
+                        if (completed and not args.session_only and not args.locations_only and not args.compose_media and not args.notice_reply and not args.benchmark and not args.list_only and not args.media and len(expected) != 1) or len(diagnostics) != len(expected):
                             raise AssertionError("Unexpected PHP diagnostics or missing injected failure")
     finally:
         sql(f"DROP DATABASE {db_name};", False)
@@ -624,6 +628,92 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
     def message(external_id, body, *, echo=False, at=None):
         return {"to" if echo else "from": "15555550102", "id": external_id,
                 "timestamp": str(int(time.time()) if at is None else at), "type": "text", "text": {"body": body}}
+
+    if args.notice_reply:
+        subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+            input=json.dumps({"password":password,"noticeReply":True}),text=True,check=True,timeout=110)
+        _, inbox=request("?page=inbox&conversation=2")
+        scope=re.search(r'name="zynko-inbox-scope" content="([^"]+)"',inbox)[1]
+        body={"action":"message_send","csrf":form_token,"conversation_id":"2",
+              "notice_scope":scope,"notice_message":"4","body":"QA notice another tab"}
+        _, repeated=request("?page=inbox",body,{"X-ZYNKO-AJAX":"1"})
+        assert json.loads(repeated)["data"]["already_registered"]
+        assert sql("SELECT COUNT(*) FROM messages WHERE conversation_id=2 AND direction='out' AND body LIKE '%QA notice%'")=="1"
+        print("OK notice reply deduplicated across independent authenticated sessions",flush=True)
+        return
+
+    if args.compose_media:
+        subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+            input=json.dumps({"password":password,"composeMedia":True}), text=True,check=True,timeout=110)
+        rows=sql("SELECT body FROM messages WHERE conversation_id=2 AND direction='out' AND type='media' AND body LIKE 'QA multimedia%'").splitlines()
+        assert sorted(rows)==['QA multimedia audio','QA multimedia camera','QA multimedia video'],rows
+        import uuid
+
+        def upload(files, request_id):
+            boundary="zynkoQA"+secrets.token_hex(12)
+            chunks=[]
+            for name,value in {"action":"message_send","csrf":form_token,"conversation_id":"2",
+                               "send_request":request_id,"body":"QA multifile"}.items():
+                chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode())
+            for name,content in files:
+                chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="attachments[]"; filename="{name}"\r\n'
+                              'Content-Type: application/octet-stream\r\n\r\n'.encode()+content+b"\r\n")
+            chunks.append(f"--{boundary}--\r\n".encode())
+            status,result=request("?page=inbox",b"".join(chunks),{
+                  "Content-Type":"multipart/form-data; boundary="+boundary,"X-ZYNKO-AJAX":"1"})
+            assert status<500,status
+            return json.loads(result)
+
+        pdf=b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
+        assert not upload([("qa.pdf",pdf),("qa.exe",b"MZ"+bytes(80))],str(uuid.uuid4()))["ok"]
+        assert not upload([("qa.txt",b"QA document")]*6,str(uuid.uuid4()))["ok"]
+        assert sql("SELECT COUNT(*) FROM messages WHERE body='QA multifile'")=="0"
+        request_id=str(uuid.uuid4())
+        first=upload([("qa.pdf",pdf),("qa.txt",b"QA document")],request_id)
+        second=upload([("qa.pdf",pdf),("qa.txt",b"QA document")],request_id)
+        assert first["ok"] and second["data"]["already_registered"],(first,second)
+        assert sql("SELECT COUNT(*) FROM messages WHERE body='QA multifile'")=="1"
+        mid=first["data"]["message_id"]
+        with client.open(origin+f"channel-media.php?message_id={mid}&index=0&download=1") as response:
+            assert response.headers["Content-Type"]=="application/pdf" and "qa.pdf" in response.headers["Content-Disposition"]
+            assert response.read()==pdf
+        try:
+            urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                origin+f"channel-media.php?message_id={mid}&index=0&download=1")
+            raise AssertionError("Private media accepted unauthenticated request")
+        except urllib.error.HTTPError as error:
+            assert error.code==401,error.code
+        print("OK mixed upload rejection, six-file limit, private download and idempotent multifile retry")
+        return
+
+    if args.locations_only:
+        fixed = {"latitude": 0, "longitude": -87.2068, "address": "QA <b>Destino</b>"}
+        for outbound in (False, True):
+            field, key = ("smb_message_echoes", "message_echoes") if outbound else ("messages", "messages")
+            suffix = "out" if outbound else "in"
+            event = message(f"wamid.qa_location_{suffix}", "", echo=outbound)
+            event.update(type="location", location=fixed)
+            for _ in range(2):
+                assert deliver(*webhook(field, key, [event]))[0] == 200
+            assert sql(f"SELECT CONCAT(conversation_id,':',direction,':',type) FROM messages WHERE external_message_id='wamid.qa_location_{suffix}'") == f"1:{suffix}:location"
+        unsupported = message("wamid.qa_location_unsupported", "", echo=True)
+        unsupported.update(type="unsupported", unsupported={"type": "location"})
+        assert deliver(*webhook("smb_message_echoes", "message_echoes", [unsupported]))[0] == 200
+        assert sql("SELECT COUNT(*) FROM messages WHERE external_message_id LIKE 'wamid.qa_location_%'") == "3"
+        sql("""INSERT INTO messages (tenant_id,conversation_id,uuid,direction,sender_type,type,body,sent_at)
+            VALUES (1,1,UUID(),'out','user','text','📍 Ubicación: 0, -87.2068',NOW());
+            INSERT INTO channel_structured_outbox (message_id,tenant_id,channel_id,payload_json)
+            VALUES (LAST_INSERT_ID(),1,1,JSON_OBJECT('kind','location','latitude',0,'longitude',-87.2068));""")
+
+        for suffix in ("", "&inbox_snapshot=1"):
+            status, page = request("?page=inbox&conversation=1"+suffix)
+            assert status == 200 and page.count("inbox-location-card") == 4, page[:500]
+            cards = "\n".join(m.get("location_html","") for m in json.loads(page)["data"]["messages"]) if suffix else page
+            assert "QA &lt;b&gt;Destino&lt;/b&gt;" in cards and "query=0%2C-87.2068" in cards, (suffix, re.findall(r'inbox-location-link.{0,180}',cards)[:2])
+            assert "no compatible" in page
+        assert sql("SELECT COUNT(*) FROM realtime_events WHERE payload_json LIKE '%87.2068%'") == "0"
+        print("OK signed incoming and echoed location, deduplication, unsupported, Inbox HTML and snapshot, no coordinates in realtime events")
+        return
 
     payload, signature = webhook("messages", "messages", [message("wamid.qa_signed_ingress", "QA entrada firmada")])
     for attempt in range(2):

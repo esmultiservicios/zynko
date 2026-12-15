@@ -8,12 +8,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [edge, origin, evidence] = process.argv.slice(2);
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio } = JSON.parse(input);
+const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply } = JSON.parse(input);
 const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
 const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
     '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
     '--disable-crash-reporter', '--remote-debugging-port=0',
-    '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+    ...(composeMedia?['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']:[]),'--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
 let ws;
 let command;
 let expectedMaintenance=false;
@@ -89,7 +89,126 @@ try {
         return true;
     })()`);
     await waitFor("location.search.includes('dashboard') && document.readyState === 'complete'", 'authenticated dashboard');
-    if(mediaOnly){
+    if(noticeReply){
+        const dispatch = action=>evaluate(`navigator.serviceWorker.dispatchEvent(new MessageEvent('message',{data:{...noticeQA,type:'zynko-inbox-notice',action:${JSON.stringify(action)}}}));true`);
+        await navigate('?page=inbox&conversation=2');
+        await waitFor("window.ZynkoInboxNotices && document.querySelector('#messages .message-wrap.in')",'source message');
+        await evaluate("window.noticeQA={scope:ZynkoInboxNotices.scope,conversation:'2',message:document.querySelector('#messages .message-wrap.in').dataset.messageId};sessionStorage.setItem('noticeQA',JSON.stringify(noticeQA))");
+        await navigate('?page=inbox&conversation=1');
+        await waitFor("window.ZynkoInboxNotices",'notices loaded');
+        await evaluate("window.noticeQA=JSON.parse(sessionStorage.getItem('noticeQA'));navigator.serviceWorker.ready.then(async reg=>{await reg.showNotification('QA notice',{tag:'qa-notice',data:noticeQA});window.nativeQA=(await reg.getNotifications()).some(n=>n.tag==='qa-notice')});ZynkoInboxNotices.prepare();true");
+        await waitFor("window.nativeQA===true",'real browser notification');
+        await dispatch('read');
+        await waitFor("document.querySelector('.zynko-notify[data-kind=success]')",'read acknowledgement');
+        if(await evaluate("!!document.querySelector('.inbox-notice-response')"))throw Error('Read opened reply');
+        await dispatch('open');
+        await waitFor("document.querySelector('.chat')?.dataset.currentConversation==='2'",'notification opened original thread');
+        for(const width of [1440,820,390]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:width===390});
+            await dispatch('reply');
+            try{await waitFor("document.activeElement.matches('.inbox-notice-compose .zynko-rte-editor')",'reply focus');}
+            catch(error){throw Error(error.message+' '+JSON.stringify(await evaluate("({active:document.activeElement.className,reply:document.querySelector('.inbox-notice-popup')?.innerText,toasts:[...document.querySelectorAll('.zynko-notify-copy')].map(x=>x.innerText)})")));}
+            if(!await evaluate("(()=>{const r=document.querySelector('.inbox-notice-popup').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&Math.abs(r.left+r.right-innerWidth)<=3})()"))throw Error('Reply overflow');
+            if(evidence){
+                await mkdir(evidence,{recursive:true});
+                await writeFile(join(evidence,'respuesta-'+width+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            }
+            if(width!==390){
+                await evaluate("document.querySelector('.inbox-notice-popup .zynko-workspace-close').click()");
+                await waitFor("!document.querySelector('.inbox-notice-response')",'reply closed');
+            }
+        }
+        await evaluate("(()=>{const area=document.activeElement;const d=new DataTransfer();d.setData('text/plain','**QA notice**');area.dispatchEvent(new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}));document.querySelector('.inbox-notice-emoji').click()})()");
+        await waitFor("document.querySelector('.zy-symbols [data-emoji]')",'reply emoji catalog');
+        await evaluate("document.querySelector('.zy-symbols [data-emoji]').click()");
+        await waitFor("!document.querySelector('.zy-symbols') && /[^\\x00-\\x7F]/.test(document.querySelector('#inbox-notice-reply').value) && document.querySelector('#inbox-notice-reply').value.includes('QA notice') && document.querySelector('#inbox-notice-reply').value.includes('*')",'formatted reply and emoji');
+        await evaluate("window.replyPost=zynkoAuthenticatedFetch;zynkoAuthenticatedFetch=async (...args)=>{zynkoAuthenticatedFetch=window.replyPost;return new Response(JSON.stringify({ok:false,message:'QA rejection'}),{headers:{'Content-Type':'application/json'}})};document.querySelector('.inbox-notice-response').requestSubmit()");
+        await waitFor("document.querySelector('.inbox-notice-result').textContent==='QA rejection'",'rejected reply retains draft');
+        if(!await evaluate("document.querySelector('#inbox-notice-reply').value.includes('QA notice')"))throw Error('Reply lost on error');
+        await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));true");
+        await waitFor("!document.querySelector('.inbox-notice-response') && [...document.querySelectorAll('.zynko-notify[data-kind=success] b')].some(b=>b.textContent==='Respuesta registrada')",'accepted reply closes');
+        if(errors.length)throw Error(errors.join('\n'));
+        console.log('OK Edge native notice, read/open/reply actions, focus, format, emoji, error retention and accepted reply');
+        throw new Error('QA_MEDIA_COMPLETE');
+    }else if(composeMedia){
+        for(const width of [1440,820,390]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:880,deviceScaleFactor:1,mobile:false});
+            await navigate('?page=inbox&conversation=2');
+            await waitFor("document.querySelector('#attachBtn') && window.ZynkoSendInboxContent",'multimedia composer');
+            await evaluate("document.querySelector('#attachBtn').click()");
+            await waitFor("document.querySelectorAll('#inboxShareModal.open .inbox-share-tile').length>=5",'share menu');
+            if(!await evaluate("document.querySelector('.inbox-share').getBoundingClientRect().right<=innerWidth"))throw Error('Menu overflow');
+            if(evidence){
+                await mkdir(evidence,{recursive:true});
+                await writeFile(join(evidence,'menu-'+width+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            }
+            await evaluate("applyZynkoTheme('dark');true");
+            if(!await evaluate("document.querySelector('.inbox-share').getBoundingClientRect().right<=innerWidth"))throw Error('Dark menu overflow');
+            if(evidence)await writeFile(join(evidence,'menu-'+width+'-dark.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            await evaluate("ZynkoModal.close('#inboxShareModal');applyZynkoTheme('light')");
+        }
+        await evaluate("(()=>{const get=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=async constraints=>window.lastQaStream=await get(constraints);document.querySelector('[data-inbox-record]').click();})()");
+        await waitFor("document.querySelector('#inboxShareModal canvas') && lastQaStream.active",'microphone active before cancellation');
+        await evaluate("document.querySelector('#inboxShareModal footer .fa-trash').parentElement.click()");
+        await waitFor("!lastQaStream.active && !document.querySelector('#inboxShareModal.open')",'microphone released on cancellation');
+        await evaluate("document.querySelector('#messageInput').value='QA draft preserved';document.querySelector('[data-inbox-record]').click()");
+        await waitFor("document.querySelector('#inboxShareModal canvas')",'recording waveform');
+        await delay(1400);
+        await evaluate("document.querySelector('#inboxShareModal .fa-pause').parentElement.click()");
+        await delay(300);
+        await evaluate("document.querySelector('#inboxShareModal .fa-play').parentElement.click()");
+        await delay(600);
+        await evaluate("document.querySelector('#inboxShareModal .fa-stop').parentElement.click()");
+        await waitFor("document.querySelector('#inboxShareModal audio')?.readyState>=1",'playable voice preview');
+        await evaluate("document.querySelector('#inboxShareModal audio').play()");
+        await waitFor("document.querySelector('#inboxShareModal audio').currentTime>0.1",'voice preview playback');
+        const send = async comment=>{
+            await evaluate(`(()=>{const f=document.querySelector('#inboxShareModal textarea');f.value=${JSON.stringify(comment)};f.dispatchEvent(new Event('input'));document.querySelector('#inboxShareModal .fa-paper-plane').parentElement.click()})()`);
+            await waitFor("!document.querySelector('#inboxShareModal.open')",'send complete');
+            if(await evaluate("document.querySelector('#messageInput').value")!=='QA draft preserved')throw Error('Composer draft lost');
+        };
+        if(evidence)await writeFile(join(evidence,'vista-audio.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        await send('QA multimedia audio');
+        await evaluate("document.querySelector('#attachBtn').click();document.querySelector('.inbox-share-tile.tone-camera').click()");
+        await waitFor("document.querySelector('#inboxShareModal video')?.videoWidth>0",'live camera preview');
+        await evaluate("document.querySelector('#inboxShareModal footer .fa-camera').parentElement.click()");
+        await waitFor("document.querySelector('#inboxShareModal img')?.naturalWidth>0",'captured image');
+        await send('QA multimedia camera');
+        const recording = await command('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`new Promise((resolve,reject)=>{
+            const canvas=document.createElement('canvas');canvas.width=160;canvas.height=120;
+            const draw=canvas.getContext('2d');draw.fillStyle='teal';draw.fillRect(0,0,160,120);
+            const stream=canvas.captureStream(12),recorder=new MediaRecorder(stream,{mimeType:'video/mp4;codecs=avc1.42001f'});
+            const frames=[];
+            recorder.ondataavailable=e=>frames.push(e.data);
+            recorder.onerror=reject;
+            recorder.onstop=()=>{clearInterval(timer);stream.getTracks().forEach(track=>track.stop());
+                const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);
+                reader.readAsDataURL(new Blob(frames,{type:'video/mp4'}));};
+            let x=0;
+            const timer=setInterval(()=>{draw.fillStyle=++x%2?'navy':'teal';draw.fillRect(0,0,160,120);},100);
+            recorder.start();setTimeout(()=>recorder.stop(),900);
+        })`});
+        if(!recording.result.value)throw Error('Could not generate synthetic video');
+        await command('Page.setInterceptFileChooserDialog',{enabled:true});
+        await evaluate("document.querySelector('#attachBtn').click();document.querySelector('.inbox-share-tile.tone-video').click()");
+        await evaluate(`(()=>{
+            const picker=document.querySelector('[data-share-picker="video"]');
+            const bytes=Uint8Array.from(atob(${JSON.stringify(recording.result.value)}),character=>character.charCodeAt(0));
+            const selection=new DataTransfer();
+            selection.items.add(new File([bytes],'qa-video.mp4',{type:'video/mp4'}));
+            picker.files=selection.files;
+            picker.dispatchEvent(new Event('change',{bubbles:true}));
+        })()`);
+        await waitFor("document.querySelector('#inboxShareModal video')?.readyState>=1",'selected video preview');
+        await evaluate("document.querySelector('#inboxShareModal video').play()");
+        await waitFor("document.querySelector('#inboxShareModal video').currentTime>0.1",'video preview playback');
+        if(evidence)await writeFile(join(evidence,'vista-video.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        await send('QA multimedia video');
+
+        if(errors.length)throw Error(errors.join('\n'));
+        console.log('OK Edge authenticated media menu at 1440/820/390, virtual microphone and camera, audio/video playback and private Web Chat sends');
+        throw new Error('QA_MEDIA_COMPLETE');
+    }else if(mediaOnly){
         if(evidence)await mkdir(evidence,{recursive:true});
         await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
         await navigate('?page=chatbot#attention-policy');
@@ -191,10 +310,11 @@ try {
         await waitFor("document.querySelector('.av-player audio')?.duration>0 || !!document.querySelector('.av-player audio')?.error",'local audio without AI or FFmpeg');
         if(await evaluate("!!document.querySelector('.av-player audio')?.error"))throw Error(await evaluate("document.querySelector('.av-player audio').error.message"));
         await waitFor("qaAudio.currentTime>0.05 && qaAudio.isConnected",'private audio playback without AI or FFmpeg');
-        for(const width of [1440,820,390]){
+        for(const width of [1920,1440,1024,820,390]){
           await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
           await navigate('?page=inbox&conversation=1');
           await waitFor("!!document.querySelector('#messages[data-history-ready]')",'viewport Inbox ready');
+          await waitFor(width===390?"!document.activeElement.matches('#messageForm .zynko-rte-editor')":"document.activeElement.matches('#messageForm .zynko-rte-editor')",'initial editor focus for '+width);
           for(const theme of ['light','dark']){
             await alerts("applyZynkoTheme("+JSON.stringify(theme)+")");
             await delay(350);
@@ -219,12 +339,19 @@ try {
         await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
         await navigate('?page=email#browserAlertSettings');
         await waitFor("!!document.querySelector('#browserAlertSettings:not([hidden])')",'personal preferences form');
-        for(const width of [1440,820,390])for(const theme of ['light','dark']){
+        for(const width of [1920,1440,1024,820,390])for(const theme of ['light','dark']){
           await command('Emulation.setDeviceMetricsOverride',{width,height:920,deviceScaleFactor:1,mobile:width===390});
           await alerts("applyZynkoTheme("+JSON.stringify(theme)+");document.querySelector('#browserAlertSettings').scrollIntoView({block:'start',inline:'nearest'})");
           await delay(350);
-          await waitFor("(()=>{const f=document.querySelector('#browserAlertSettings'),r=f.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1 && r.width<=761 && f.scrollWidth<=f.clientWidth+1 && [...f.querySelectorAll('.browser-alert-row .browser-alert-copy')].every(p=>p.querySelector('b').getBoundingClientRect().bottom<p.querySelector('small').getBoundingClientRect().top)})()",'preferences geometry '+width+' '+theme);
-          if(evidence)await writeFile(join(evidence,'preferencias-'+width+'-'+theme+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+          await waitFor("(()=>{const f=document.querySelector('#browserAlertSettings'),r=f.getBoundingClientRect();return r.left>=-1 && r.right<=innerWidth+1 && f.querySelector('.browser-alert-columns').children.length===2 && (r.width<680 || f.querySelectorAll('.browser-alert-column')[0].getBoundingClientRect().top===f.querySelectorAll('.browser-alert-column')[1].getBoundingClientRect().top) && f.scrollWidth<=f.clientWidth+1 && [...f.querySelectorAll('.browser-alert-row .browser-alert-copy')].every(p=>p.querySelector('b').getBoundingClientRect().bottom<p.querySelector('small').getBoundingClientRect().top)})()",'preferences geometry '+width+' '+theme);
+          if(evidence){
+            await writeFile(join(evidence,'preferencias-'+width+'-'+theme+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            if(theme==='light'){
+              await alerts('window.scrollTo(0,0)');
+              const layout=await command('Page.getLayoutMetrics');
+              await writeFile(join(evidence,'correo-completo-'+width+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width,height:layout.cssContentSize.height,scale:1}})).data,'base64'));
+            }
+          }
         }
         await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
         await alerts("const f=document.querySelector('#browserAlertSettings');f.elements.desktop.checked=true;f.elements.active.checked=true;f.elements.volume.value=42;f.requestSubmit(f.querySelector('[type=submit]'))");
@@ -248,6 +375,42 @@ try {
         if(evidence)await writeFile(join(evidence,'preferencias.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
         await navigate('?page=inbox&conversation=1');
         await waitFor("!!window.ZynkoInboxNotices && !!document.querySelector('#messageInput')",'return to Inbox');
+        await alerts("const link=[...document.querySelectorAll('.conversation')].find(a=>a.dataset.conversationId==='2');link.focus();link.click()");
+        await waitFor("document.querySelector('.chat').dataset.currentConversation==='2' && document.activeElement.matches('#messageForm .zynko-rte-editor')",'switch and type immediately');
+        for(const text of ['Primer envío de foco QA','Segundo envío de foco QA']){
+          await command('Input.insertText',{text});
+          await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,modifiers:2});
+          await waitFor("document.querySelector('#messages').textContent.includes("+JSON.stringify(text)+")&&document.activeElement.matches('.zynko-rte-editor')",'send and continue typing');
+        }
+        await command('Input.insertText',{text:'Borrador de foco QA'});
+        await alerts("document.querySelector('#messageForm [data-fold-editor]').click()");
+        await alerts("document.querySelector('#composerClosed button').click()");
+        await waitFor("document.activeElement.matches('.zynko-rte-editor')&&document.querySelector('#messageInput').value==='Borrador de foco QA'",'unfold draft and focus');
+        await alerts("getSelection().setBaseAndExtent(document.activeElement.firstChild,1,document.activeElement.firstChild,5)");
+        await delay(100);
+        for(const id of ['1','2']){
+          await alerts("const link=[...document.querySelectorAll('.conversation')].find(a=>a.dataset.conversationId==="+JSON.stringify(id)+");link.focus();link.click()");
+          await waitFor("document.querySelector('.chat').dataset.currentConversation==="+JSON.stringify(id)+"&&document.activeElement.matches('.zynko-rte-editor')",'draft round trip '+id).catch(async error=>{
+            console.log(await evaluate("[location.search,document.querySelector('.chat').dataset.currentConversation,document.activeElement.tagName,document.activeElement.className,document.querySelector('#messageInput').value,getSelection().toString()]"),errors);
+            throw error;
+          });
+        }
+        await waitFor("getSelection().toString()==='orra'&&document.querySelector('#messageInput').value==='Borrador de foco QA'",'draft selection restored after thread change');
+        if(evidence)await writeFile(join(evidence,'bandeja-foco-1440.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        await alerts("const link=[...document.querySelectorAll('.conversation')].find(a=>a.dataset.conversationId==='1');link.focus();link.click()");
+        await waitFor("document.querySelector('.chat').dataset.currentConversation==='1' && document.activeElement.matches('.zynko-rte-editor')",'return to first thread');
+        await alerts("document.querySelector('#quickReplyBtn').click()");
+        await waitFor("document.querySelector('.quick-reply-item')?.getClientRects().length",'quick reply visible');
+        await alerts("document.querySelector('.quick-reply-item').click()");
+        await waitFor("document.activeElement.matches('.zynko-rte-editor')&&document.activeElement.querySelector('b')?.textContent==='Respuesta QA'",'quick reply formatted and focused');
+        await alerts("document.querySelector('#emojiBtn').click()");
+        await waitFor("!!document.querySelector('.zy-symbols button[data-emoji]')",'emoji choices');
+        await alerts("const b=document.querySelector('.zy-symbols button[data-emoji]');window.qaEmoji=b.dataset.emoji;b.click()");
+        await waitFor("document.activeElement.matches('.zynko-rte-editor')&&document.querySelector('#messageInput').value.includes(qaEmoji)",'emoji and editor focus');
+        await alerts("[...document.querySelectorAll('[data-message-id]')].find(row=>row.dataset.messageId==='1').querySelector('[data-message-action=menu]').click()");
+        await waitFor("!document.querySelector('#inboxMessageContextMenu [data-message-action=reply]').hidden",'quote action available');
+        await alerts("document.querySelector('#inboxMessageContextMenu [data-message-action=reply]').click()");
+        await waitFor("document.activeElement.matches('.zynko-rte-editor')&&document.querySelector('#messageForm [name=quote_message_id]').value==='1'",'quote and editor focus');
         await alerts("document.querySelector('.inbox-browser-notification-sound').click()");
         await waitFor("document.querySelector('.inbox-browser-notification-sound').dataset.zynkoTooltip==='Activar sonido'",'mute incoming from header');
         await alerts("document.querySelector('.inbox-browser-notification-sound').click()");
@@ -255,9 +418,11 @@ try {
         await alerts("window.peer=window.open('?page=inbox&conversation=2','_blank')");
         await waitFor("!!window.peer?.ZynkoInboxNotices",'peer notification controller');
         await delay(1000);
+        await alerts("window.focusDraft=document.querySelector('#messageInput').value;document.querySelector('.zynko-rte-editor').focus()");
         await alerts("fetch('/__qa_session?mode=alerts',{headers:{'X-QA-Key':"+JSON.stringify(sessionKey)+"}})");
         await waitFor("(()=>{const k='zynko.inbox.alertLedger.'+ZynkoInboxNotices.scope;return Object.keys(JSON.parse(localStorage.getItem(k)||'{}')).length===2})()",'only one incoming and one handoff across tabs');
         await waitFor("(()=>{navigator.serviceWorker.ready.then(r=>r.getNotifications()).then(n=>window.received=n.filter(a=>a.tag.startsWith(ZynkoInboxNotices.scope+':')).map(a=>a.tag));return window.received?.length===2 && received.some(tag=>tag.includes(':handoff:'))})()",'real visual delivery and priority');
+        await waitFor("document.querySelector('#messages').textContent.includes('QA event') && document.querySelector('#messageInput').value===focusDraft && document.activeElement.matches('.zynko-rte-editor')",'realtime message preserves draft and editor focus');
         console.log('OK complete Inbox bounds in six viewports/themes, saved preferences, notification permission, visual test, two tabs and tenant filtering');
         const request=code=>evaluate("(()=>{window.qaCode=null;"+code+".then(x=>window.qaCode=x);return true})()");
         await request("fetch('?page=dashboard&session_status=1',{method:'POST',body:new FormData()}).then(async r=>[r.status,(await r.json()).code])");
@@ -484,8 +649,7 @@ try {
     }
     if(errors.length)throw Error(errors.join('\n'));
 } catch (error) {
-    console.error(error);
-    process.exitCode = 1;
+    if(error.message!=='QA_MEDIA_COMPLETE'){console.error(error);process.exitCode=1;}
 } finally {
     // Close the complete browser before deleting the profile, including Chromium's child processes.
     if (command && ws?.readyState === WebSocket.OPEN) {

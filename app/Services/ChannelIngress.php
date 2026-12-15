@@ -90,6 +90,9 @@ final class ChannelIngress
             $eventType=$kind==='message'
                 ?(!empty($ev['historical'])?'history':(!empty($ev['echo'])?'echo':(!empty($ev['passive'])?'standby':'incoming')))
                 :(in_array($kind,['handover','watermark','status','contact','comment'],true)?$kind:'unsupported');
+            $locationType=$ev['message_type']??'';
+            if(in_array($locationType,['location','location_unsupported','live_location'],true))
+                $record('received',$locationType);
             $record('received',$eventType);
             if($eventType==='unsupported'){$record('ignored','unsupported');continue;}
             if(!empty(ChannelSecurity::settings($ch)['phone_conflict'])){$record('rejected','phone_conflict');continue;}
@@ -162,7 +165,8 @@ final class ChannelIngress
                     $env=@parse_ini_file(zynkoEnvFile($this->root),false,INI_SCANNER_RAW)?:[];
                     foreach($media as $i=>&$f){$url=(string)($f['source_url']??'');unset($f['source_url']);if(!ChannelSecurity::metaMediaUrl($url))continue;$key=hash('sha256',$external.'|'.$i);$cipher=ChannelSecurity::encrypt($url,$env);$this->pdo->prepare('INSERT IGNORE INTO channel_media_assets(channel_id,tenant_id,asset_key,source_ciphertext) VALUES(?,?,?,?)')->execute([$id,$tid,$key,$cipher]);$f['provider_id']=$key;}unset($f);
                 }$sender=$echo?'system':'contact';$direction=$echo?'out':'in';$status=$echo?'sent':'received';$typeStored=$media?'media':(string)($ev['message_type']??'text');
-                $this->pdo->prepare('INSERT INTO messages(tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,type,body,media_json,status,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$tid,$cid,self::uuid(),ChannelSecurity::externalKey($ch,$external,$from),$direction,$sender,$typeStored,$text,$media?json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):null,$status,$sentAt]);$mid=(int)$this->pdo->lastInsertId();
+                $storedPayload=$typeStored==='location'?($ev['location']??null):($media?:null);
+                $this->pdo->prepare('INSERT INTO messages(tenant_id,conversation_id,uuid,external_message_id,direction,sender_type,type,body,media_json,status,sent_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$tid,$cid,self::uuid(),ChannelSecurity::externalKey($ch,$external,$from),$direction,$sender,$typeStored,$text,$storedPayload!==null?json_encode($storedPayload,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR):null,$status,$sentAt]);$mid=(int)$this->pdo->lastInsertId();
                 $officialWhatsApp=$type==='whatsapp'&&in_array(ChannelSecurity::mode($ch),['meta_cloud','meta_coexistence'],true);
                 $origin=$echo&&$coexistence?'whatsapp_business':(!$echo&&!$historical&&$officialWhatsApp
                     &&!in_array($ev['message_type']??'',['reaction','media_placeholder'],true)
@@ -204,7 +208,7 @@ final class ChannelIngress
                 }catch(Throwable $e){error_log('NIVO multimedia enqueue: '.get_class($e));}
             }
             // Never respond to a historical message, an echo, a reaction, or media without a text caption.
-            if($echo||$historical||!empty($ev['passive'])||!$mid||$kind!=='message'||in_array($ev['message_type']??'text',['reaction','location','contacts'],true)||(!empty($ev['media'])&&preg_match('/^\[[^\]]+\]$/D',$text)))continue;
+            if($echo||$historical||!empty($ev['passive'])||!$mid||$kind!=='message'||in_array($ev['message_type']??'text',['reaction','location','live_location','location_unsupported','contacts'],true)||(!empty($ev['media'])&&preg_match('/^\[[^\]]+\]$/D',$text)))continue;
             if(!$apiOnlyConversation)$this->automate($ch,$cid,$mid,$text,$name);
         }
         $this->pdo->prepare('UPDATE channels SET last_event_at=NOW() WHERE id=? AND tenant_id=?')->execute([$id,$tid]);return $count;

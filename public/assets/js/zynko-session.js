@@ -190,18 +190,18 @@
  window.addEventListener('online',check);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&deadline-Date.now()<=120000)void check();});
 
- window.fetch=async (input,options)=>{
+ const sessionRequest=async (input,options,transport=nativeFetch)=>{
    const request=input instanceof Request?input:null;
    const url=new URL(request?.url||input,location.href);
    const isAdmin=url.origin===location.origin&&(url.pathname===location.pathname
      ||['index.php','channel-media.php'].some(path=>url.pathname===location.pathname.replace(/[^/]*$/,path)));
-   if(!isAdmin)return nativeFetch(input,options);
+   if(!isAdmin)return transport(input,options);
    if(problem)return new Response(JSON.stringify({ok:false,code:problem,message:t('Vuelve a iniciar sesión.','Sign in again.')}),{
      status:problem==='SESSION_CHANGED'?409:401,headers:{'Content-Type':'application/json','X-ZYNKO-Error':problem}
    });
    const headers=new Headers(options?.headers||request?.headers);
    headers.set('X-ZYNKO-Session-Context',session.context);
-   const response=await nativeFetch(input,{...options,headers});
+   const response=await transport(input,{...options,headers});
    const code=response.headers.get('X-ZYNKO-Error');
    if(errors.has(code))sessionProblem(code);
    else{
@@ -210,6 +210,8 @@
    }
    return response;
  };
+ window.ZynkoSession.request=sessionRequest;
+ window.fetch=(input,options)=>sessionRequest(input,options);
  plan(Number(session.remaining));
  document.addEventListener('DOMContentLoaded',restoreResume,{once:true});
 })();

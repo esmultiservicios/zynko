@@ -4,7 +4,6 @@
   if(!scope||!csrf)return;
   const t=zynkoUiLang;
   const valid=notice=>notice?.scope===scope&&/^\d+$/.test(notice.conversation)&&/^\d+$/.test(notice.message);
-  const route=(notice,action)=>'?'+new URLSearchParams({page:'inbox',notice:action,notice_scope:scope,notice_conversation:notice.conversation,notice_message:notice.message});
   const headers={'X-ZYNKO-AJAX':'1'};
   const context=async(notice,delivery)=>{
     const params=new URLSearchParams({page:'inbox',conversation:notice.conversation,notification_context:notice.message,notice_scope:scope});
@@ -17,15 +16,9 @@
     const body=new FormData();
     for(const [name,value] of Object.entries({csrf,conversation_id:notice.conversation,notice_scope:scope,notice_message:notice.message,...fields}))body.set(name,value);
     const response=await zynkoAuthenticatedFetch('?page=inbox',{method:'POST',headers,body});
-    return response.json();
+    return {...await response.json(),httpStatus:response.status};
   };
   const changed=()=>document.dispatchEvent(new Event('zynko:inbox-notice-changed'));
-  const deliveryStates={
-    sent:t('Enviado','Sent'),delivered:t('Entregado','Delivered'),read:t('Leído','Read'),
-    pending:t('Pendiente de envío','Pending send'),queued:t('En cola','Queued'),
-    sending:t('Enviando','Sending'),retrying:t('En reintento','Retrying'),partial:t('Envío parcial','Partial delivery'),
-    failed:t('No entregado','Delivery failed'),uncertain:t('Entrega por verificar','Delivery needs review')
-  };
   const element=(tag,value,css)=>{
     const node=document.createElement(tag);
     node.textContent=value;
@@ -40,9 +33,10 @@
     return btn;
   };
   const open=async notice=>{
-    const url=new URL(window.ZynkoInboxNavigate?location.href:'?page=inbox',location.href);
+    const onInbox=new URLSearchParams(location.search).get('page')==='inbox'&&window.ZynkoInboxNavigate;
+    const url=new URL(onInbox?location.href:'?page=inbox',location.href);
     url.searchParams.set('conversation',notice.conversation);
-    if(window.ZynkoInboxNavigate)await window.ZynkoInboxNavigate(url.href,true);
+    if(onInbox)await window.ZynkoInboxNavigate(url.href,true);
     else location.assign(url);
   };
   const markRead=async notice=>{
@@ -51,91 +45,156 @@
     changed();
   };
   const active=new Set();
-  const panel=async(notice,chat)=>{
+  const drafts=new Map();
+  const panel=async(notice,chat,id)=>{
+    const draft=drafts.get(id)||{body:'',pending:false};
     const form=element('form','','inbox-notice-response');
-    const preview=element('blockquote',chat.preview||t('Mensaje recibido con contenido adjunto.','Message received with an attachment.'));
+    const preview=element('blockquote',chat.preview||t('Mensaje con contenido adjunto.','Message with an attachment.'));
+    if(chat.sent_at){
+      const time=element('time',chat.sent_at.slice(11,16));
+      time.title=chat.sent_at;
+      time.dateTime=chat.sent_utc?chat.sent_utc.replace(' ','T')+'Z':chat.sent_at.replace(' ','T');
+      preview.append(time);
+    }
     const input=element('textarea','');
-    input.rows=2;input.maxLength=4000;input.required=true;input.name='body';
+    input.rows=2;input.maxLength=4000;input.name='body';input.value=draft.body;
+    input.dataset.messageFormat='';
     input.placeholder=t('Escribir respuesta…','Write a reply…');
-    const label=element('label',t('Respuesta','Reply'),'field');
-    label.append(input);
+    input.setAttribute('aria-label',t('Respuesta rápida','Quick reply'));
     const row=element('div','','inbox-notice-compose');
+    const replyLabel=element('label',t('Respuesta rápida','Quick reply'));
+    input.id='inbox-notice-reply';replyLabel.htmlFor=input.id;
+    row.append(replyLabel,input);row.hidden=!chat.can_reply;
     const send=actionButton(t('Enviar','Send'),'paper-plane','primary');
-    send.type='submit';
-    const read=actionButton(t('Marcar como leído','Mark as read'),'envelope-open','secondary-action');
-    const go=actionButton(t('Abrir conversación','Open conversation'),'up-right-from-square','secondary-action');
+    send.type='submit';send.hidden=!chat.can_reply;
+    const read=actionButton(t('Marcar leído','Mark as read'),'check-double','secondary-action');
+    const go=actionButton(t('Abrir chat','Open chat'),'up-right-from-square','secondary-action');
     const actions=element('div','','inbox-notice-actions');
     const status=element('p',chat.can_reply?'':t('Esta conversación no admite una respuesta rápida.','This conversation is unavailable for a quick reply.'),'inbox-notice-result');
-    status.role='status';status.setAttribute('aria-live','polite');
-    row.append(label,send);row.hidden=!chat.can_reply;
-    actions.append(read,go);
-    form.append(element('strong',t('Mensaje recibido','Incoming message')),preview,row,actions,status);
-    let pending=null,sent=null,busy=false,closeButton=null;
+    status.setAttribute('role','status');
+    actions.append(read,go,send);
+    form.append(element('p',t('Mensaje recibido','Incoming message'),'inbox-notice-eyebrow'),preview,row,status,actions);
+    let busy=false,terminal=false,closeButton=null;
+    const closeReply=()=>{if(Swal.getPopup()?.contains(form))Swal.close();};
+    const editor=()=>row.querySelector('.zynko-rte-editor');
+    const lock=()=>{
+      const locked=busy||draft.pending||terminal;
+      if(editor())editor().contentEditable=String(!locked);
+      input.readOnly=locked;
+      row.querySelectorAll('button,select').forEach(control=>control.disabled=locked);
+      send.disabled=busy||terminal;
+      if(terminal)send.hidden=true;
+      read.disabled=busy;
+      go.disabled=busy;
+      if(closeButton)closeButton.disabled=busy;
+    };
+    input.addEventListener('input',()=>{
+      if(busy||terminal||draft.pending)return;
+      draft.body=input.value;
+      if(draft.body.trim())drafts.set(id,draft);
+      else drafts.delete(id);
+    });
     read.addEventListener('click',async()=>{
       read.disabled=true;
-      try{await markRead(notice);status.textContent=t('Conversación marcada como leída.','Conversation marked as read.');}
-      catch(error){status.textContent=error.message;read.disabled=false;}
+      try{await markRead(notice);closeReply();showNotify('success',t('Bandeja','Inbox'),t('Conversación marcada como leída.','Conversation marked as read.'));}
+      catch(error){showNotify('error',t('Bandeja','Inbox'),error.message);read.disabled=false;}
     });
-    go.addEventListener('click',()=>{Swal.close();open(notice);});
-    const refreshDelivery=async(attempt=0)=>{
-      if(!sent||!form.isConnected||attempt>=18)return;
-      try{
-        const data=await context(notice,sent.id);
-        if(data.delivery){
-          status.textContent=deliveryStates[data.delivery]||t('Sin confirmación de entrega','Delivery not confirmed');
-          if(['delivered','read','failed','uncertain','partial'].includes(data.delivery))return;
-        }
-      }catch(_){}
-      setTimeout(()=>refreshDelivery(attempt+1),2500);
-    };
+    go.addEventListener('click',()=>{closeReply();void open(notice);});
+    form.addEventListener('keydown',event=>{
+      if(event.key==='Enter'&&event.ctrlKey&&!event.isComposing&&chat.can_reply&&!send.disabled){
+        event.preventDefault();form.requestSubmit(send);
+      }
+    });
     form.addEventListener('submit',async event=>{
       event.preventDefault();
-      const body=input.value.trim();
-      if(!body||busy||sent)return;
-      const responseBody=pending??(pending=body);
-      input.readOnly=true;send.disabled=true;go.disabled=true;busy=true;
-      if(closeButton)closeButton.disabled=true;
-      status.textContent=t('Enviando…','Sending…');
+      if(busy||terminal||!chat.can_reply||window.ZynkoSession?.ended)return;
+      const body=(draft.pending?draft.body:input.value).trim();
+      if(!body){editor()?.focus();return;}
+      draft.body=body;draft.pending=true;drafts.set(id,draft);
+      busy=true;lock();
+      status.textContent='';
+      const feedback=showNotify('loading',t('Enviando mensaje…','Sending message…'),t('Procesando su respuesta.','Processing your reply.'));
       try{
-        const result=await post(notice,{action:'message_send',body:responseBody});
-        sent=result.data?.message;
-        if(!sent){pending=null;input.readOnly=false;throw new Error(result.message);}
-        if(result.data.already_registered&&sent.body!==responseBody){
-          status.textContent=t('Ya respondiste desde otro intento. Abre la conversación para continuar.','You already replied from another attempt. Open the conversation to continue.');
-        }else{
-          input.value='';
-          if(!result.data.already_registered&&!['failed','uncertain','partial'].includes(sent.status))window.ZynkoInboxNotices?.sent(sent.id);
-          status.textContent=deliveryStates[sent.status]||t('Mensaje registrado.','Message recorded.');
-          refreshDelivery();
+        const result=await post(notice,{action:'message_send',body});
+        if(window.ZynkoSession?.ended){feedback.dismiss();return;}
+        const sent=result.data?.message;
+        if(!sent){
+          if(result.ok===false&&result.httpStatus<500)draft.pending=false;
+          throw new Error(result.message||t('No se pudo confirmar el envío.','Could not confirm the send.'));
         }
         changed();
+        if(result.data.already_registered&&sent.body!==body){
+          terminal=true;
+          status.textContent=t('Ya se registró otra respuesta a este aviso. Abra el chat para continuar.','Another reply to this alert is already on record. Open the chat to continue.');
+          feedback.update('warning',t('Respuesta previa','Previous reply'),status.textContent);
+          return;
+        }
+        if(!result.ok||['failed','uncertain','partial'].includes(sent.status)){
+          terminal=true;
+          status.textContent=t('La respuesta quedó registrada. Abra el chat para revisar su estado antes de reintentar.','The reply was recorded. Open the chat to check its status before retrying.');
+          feedback.update('error',t('Revise el envío','Check the send'),status.textContent);
+          return;
+        }
+        if(!result.data.already_registered&&['sent','delivered','read'].includes(sent.status))window.ZynkoInboxNotices?.sent(sent.id);
+        drafts.delete(id);
+        closeReply();
+        feedback.update('success',t('Respuesta registrada','Reply accepted'),
+          ['sent','delivered','read'].includes(sent.status)
+            ? t('Envío confirmado para ','Send confirmed for ')+(chat.contact_name||chat.channel_name)+'.'
+            : t('El mensaje está en cola. Consulte su estado en el chat.','The message is queued. Check its status in the chat.'));
       }catch(error){
-        status.textContent=pending?t('Confirma el envío reintentando con la misma respuesta.','Retry the same reply to confirm whether it was sent.'):error.message;
+        status.textContent=draft.pending
+          ?t('Reintente la misma respuesta para confirmar el resultado.','Retry the same reply to confirm the result.')
+          :error.message;
+        feedback.update('error',t('No se pudo completar el envío','Could not complete the send'),status.textContent);
       }finally{
-        busy=false;go.disabled=false;
-        if(closeButton)closeButton.disabled=false;
-        if(!sent)send.disabled=false;
+        busy=false;lock();
+        if(form.isConnected&&!draft.pending&&!terminal&&!window.ZynkoSession?.ended)editor()?.focus({preventScroll:true});
       }
     });
     return Swal.fire({title:chat.contact_name||t('Nuevo mensaje','New message'),html:form,closeOnly:true,stack:true,
       showConfirmButton:false,allowOutsideClick:false,allowEscapeKey:false,
-      customClass:{popup:'inbox-notice-popup'},workspace:{icon:'fa-solid fa-comments',subtitle:chat.channel_name+' · '+(window.ZYNKO_COMPANY||'ZYNKO')},
+      customClass:{popup:'inbox-notice-popup'},workspace:{icon:'fa-solid fa-comments',subtitle:chat.channel_label||chat.channel_name},
       didOpen:popup=>{
         closeButton=popup.querySelector('.zynko-workspace-close');
         popup.addEventListener('keydown',event=>{
-          if(event.key==='Escape'&&!busy){event.preventDefault();Swal.close();}
+          if(event.key==='Escape'&&!busy&&!popup.querySelector('.zy-symbols:popover-open')){
+            event.preventDefault();closeReply();
+          }
         });
-        (chat.can_reply?input:go).focus({preventScroll:true});
+        requestAnimationFrame(()=>{
+          if(!form.isConnected)return;
+          const area=editor();
+          if(chat.can_reply&&area){
+            area.setAttribute('aria-label',replyLabel.textContent);
+            const toolbar=row.querySelector('.zynko-rte-toolbar');
+            area.after(toolbar);
+            const emoji=actionButton('','face-smile','inbox-notice-emoji');
+            emoji.title=t('Emojis','Emoji');emoji.setAttribute('aria-label',emoji.title);
+            emoji.setAttribute('aria-expanded','false');
+            emoji.addEventListener('pointerdown',event=>event.preventDefault());
+            emoji.addEventListener('click',async()=>{
+              try{const picker=await import('./emoji-picker.js?v=190');await picker.openEmojiPicker(emoji,input,scope.replace(':','-'));}
+              catch(_){showNotify('error',emoji.title,t('No se pudo abrir el selector.','Could not open the picker.'));}
+            });
+            toolbar.prepend(emoji,element('kbd','Ctrl + Enter','inbox-notice-shortcut'));
+          }
+          lock();(chat.can_reply?(area||input):go).focus({preventScroll:true});
+        });
       }});
   };
+  document.addEventListener('zynko:session-ended',()=>{
+    drafts.clear();
+    if(Swal.getPopup()?.querySelector('.inbox-notice-response'))Swal.close();
+  });
   const handle=async(notice,action)=>{
     if(!valid(notice)){
       if(notice?.scope&&notice.scope!==scope)showNotify('warning',t('Bandeja','Inbox'),t('El aviso pertenece a otra sesión.','This alert belongs to another session.'));
       return;
     }
     const id=notice.conversation+':'+notice.message;
-    if(active.has(id))return;
-    active.add(id);
+    if(action==='reply'&&active.size)return;
+    if(action==='reply')active.add(id);
     try{
       if(notice.message==='0'){await open(notice);return;}
       const chat=await context(notice);
@@ -145,12 +204,16 @@
         showNotify('success',t('Bandeja','Inbox'),t('Conversación marcada como leída.','Conversation marked as read.'));
         return;
       }
-      await panel(notice,chat);
+      if(action==='reply')await panel(notice,chat,id);
     }catch(error){showNotify('error',t('Bandeja','Inbox'),error.message);}
-    finally{active.delete(id);}
+    finally{if(action==='reply')active.delete(id);}
   };
   navigator.serviceWorker?.addEventListener('message',event=>{
-    if(event.data?.type==='zynko-inbox-notice')handle(event.data,event.data.action);
+    if(event.data?.type==='zynko-inbox-notice-scope'){
+      event.ports[0]?.postMessage(event.data.scope===scope&&!window.ZynkoSession?.ended);
+      return;
+    }
+    if(event.data?.type==='zynko-inbox-notice')void handle(event.data,event.data.action);
   });
   const initial=new URL(location.href);
   if(initial.searchParams.has('notice')){
@@ -181,8 +244,7 @@
       alert.onclick=()=>{
         window.focus();alert.close();
         if(notice.message==='0'){location.assign('?page=inbox&conversation='+notice.conversation);return;}
-        if(document.visibilityState==='visible')handle(notice,'reply');
-        else location.assign(route(notice,'reply'));
+        void handle(notice,'open');
       };
     }
   };

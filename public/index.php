@@ -16,7 +16,7 @@ require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 require_once __DIR__.'/../app/Support/ZynkoCredentialMigration.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);
-$releaseVersion='2.31.194';
+$releaseVersion='2.31.195';
 require_once $root.'/app/Support/Language.php';
 require_once $root.'/app/Support/SecuritySessions.php';
 require_once $root.'/app/Support/LegalDocuments.php';
@@ -795,6 +795,10 @@ if(($_SERVER['REQUEST_METHOD']??'')==='GET'&&$page==='inbox'&&(isset($_GET['brow
             $data=hash_equals($scope,(string)($_GET['notice_scope']??''))?zynkoInboxNotificationContext($db,$tenant,$cid,$mid):null;
             if($data){
                 $data['can_reply']=zynkoInboxCanReply($data,$plan);
+                if($data['can_reply']&&in_array($data['channel_mode'],['meta_cloud','meta_coexistence'],true)){
+                    $data['can_reply']=InboxMessageTrace::window($db,$tenant,$cid)['state']!=='closed';
+                }
+
                 if($id=(int)($_GET['notice_delivery']??0)){
                     $q=$db->prepare("SELECT status FROM messages WHERE id=? AND tenant_id=? AND conversation_id=? AND sender_user_id=? AND direction='out'");
                     $q->execute([$id,$tenant,$cid,$notificationUser]);
@@ -2493,16 +2497,16 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
     $forward=InboxMessageForward::prepare($pdo,$root,$tid,$forwardId,(int)($_POST['forward_source_conversation_id']??0),$cid,(string)$sendChannel['type']);$body=$forward['body'];$media=$forward['media'];$forwardFiles=$forward['created'];
    }
    if($quickReplyId){$qr=$pdo->prepare('SELECT body,media_json FROM quick_replies WHERE id=? AND tenant_id=? AND active=1 LIMIT 1');$qr->execute([$quickReplyId,$tid]);if($row=$qr->fetch()){if($body==='')$body=trim((string)$row['body']);$media=json_decode((string)($row['media_json']??''),true)?:[];}}
-   if(!empty($_FILES['attachments']['name'])&&is_array($_FILES['attachments']['name'])){
-    $dir=$root.'/storage/uploads/chat/'.$tid.'/'.$cid;if(!is_dir($dir))mkdir($dir,0775,true);
-    foreach($_FILES['attachments']['name'] as $i=>$name){
-     if(($_FILES['attachments']['error'][$i]??1)!==UPLOAD_ERR_OK)continue;
-     if(($_FILES['attachments']['size'][$i]??0)>10*1024*1024)throw new RuntimeException('Cada adjunto debe ser menor de 10 MB.');
-     $tmp=$_FILES['attachments']['tmp_name'][$i];if(!is_uploaded_file($tmp))throw new RuntimeException('Adjunto inválido.');$mime=AttachmentMime::file($tmp);if($mime==='application/octet-stream'&&!class_exists('finfo'))throw new RuntimeException('No se puede verificar este formato. Habilite la extensión PHP Fileinfo.');
-     $allowed=['image/jpeg'=>'jpg','image/png'=>'png','image/webp'=>'webp','application/pdf'=>'pdf','text/plain'=>'txt','audio/mpeg'=>'mp3','audio/ogg'=>'ogg','video/mp4'=>'mp4','application/msword'=>'doc','application/vnd.openxmlformats-officedocument.wordprocessingml.document'=>'docx','application/vnd.ms-excel'=>'xls','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'=>'xlsx'];
-     $ext=$allowed[$mime]??null;if(!$ext)throw new RuntimeException('Uno de los adjuntos no está permitido.');
-     $fn=bin2hex(random_bytes(8)).'.'.$ext;if(!move_uploaded_file($tmp,$dir.'/'.$fn))throw new RuntimeException('No se pudo guardar uno de los adjuntos.');$media[]=['name'=>basename($name),'url'=>'uploads/chat/'.$tid.'/'.$cid.'/'.$fn,'mime'=>$mime];
+   if(isset($_FILES['attachments'])){
+    require_once $root.'/app/Support/InboxSendMedia.php';
+    if(is_array($_FILES['attachments']['name']??null)&&count($media)+count($_FILES['attachments']['name'])>InboxSendMedia::MAX_FILES){
+      throw new RuntimeException('Seleccione hasta cinco archivos por envío.');
     }
+    [$attachments,$forwardFiles]=InboxSendMedia::store($_FILES['attachments'],$sendChannel,$root,$tid,$cid);
+    if(($_POST['recorded_audio']??'')==='1'&&count($attachments)===1&&$attachments[0]['mime']==='audio/ogg'){
+      $attachments[0]['voice']=true;
+    }
+    $media=array_merge($media,$attachments);
    }
    if($body===''&&!$media)throw new RuntimeException('Escribe un mensaje o adjunta un archivo.');
    try{
@@ -2519,7 +2523,7 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
     zynkoRealtimePublishMessage($pdo,$tid,$messageId,['channel'=>'admin','sender'=>'user']);
     zynkoRealtimePublish($pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>'admin','reason'=>'agent_message','message_id'=>$messageId],'conversation',(string)$cid);
     $pdo->commit();
-   }catch(Throwable $messageError){if($pdo->inTransaction())$pdo->rollBack();if($forwardFiles)InboxMessageForward::cleanup($forwardFiles);if($messageError instanceof PDOException&&($messageError->errorInfo[0]??null)==='23000')$repeat();throw $messageError;}
+   }catch(Throwable $messageError){if($pdo->inTransaction())$pdo->rollBack();foreach($forwardFiles as $path)unlink($path);if($messageError instanceof PDOException&&($messageError->errorInfo[0]??null)==='23000')$repeat();throw $messageError;}
    try{
     $dq=$pdo->prepare('SELECT c.channel_id,ch.type FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE c.id=? AND c.tenant_id=?');$dq->execute([$cid,$tid]);$dc=$dq->fetch();
     if($dc && !in_array((string)$dc['type'],['webchat','email'],true)){

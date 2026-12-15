@@ -17,7 +17,7 @@ function rejects(callable $operation, string $expected): bool
     try {
         $operation();
         return false;
-    } catch (RuntimeException $error) {
+    } catch (RuntimeException|InvalidArgumentException $error) {
         return str_contains($error->getMessage(), $expected);
     }
 }
@@ -110,3 +110,42 @@ $events=ChannelWebhookEvents::meta($payload)[0]['events'];
 check($events[0]['from']==='bsuid:BSUID.test'&&$events[0]['name']==='contacto'&&$events[0]['echo']
     &&$events[0]['historical']&&$events[1]['progress']===100&&$events[1]['chunk']===3,
     'Historial saliente con BSUID sin teléfono y progreso real');
+
+$point = ['latitude'=>0, 'longitude'=>'-87.2068', 'address'=>'QA <b>Destino</b>'];
+$fixed = ['id'=>'wamid.qa.location','type'=>'location','location'=>$point];
+$incoming = ChannelWebhookEvents::whatsapp($fixed,'15555550100','QA');
+$echo = ChannelWebhookEvents::whatsapp($fixed,'15555550100','QA',true);
+check($echo['echo'] && $incoming['location']['latitude']===0.0 && $echo['location']===$incoming['location'],
+    'Conserva la ubicación fija entrante y saliente, incluido el ecuador');
+$html=InboxLocation::card('location',$incoming['location'],false);
+check(str_contains($html,'QA &lt;b&gt;Destino&lt;/b&gt;') && str_contains($html,'query=0%2C-87.2068')
+    && str_contains($html,'noopener noreferrer') && !str_contains($html,'src='),'Escapa dirección y solo comparte coordenadas al abrir el mapa');
+$fixed['location']['longitude']=181;
+check(!isset(ChannelWebhookEvents::whatsapp($fixed,'15555550100','QA')['location']), 'Rechaza coordenadas fuera de rango');
+$unsupported = ['id'=>'wamid.qa.unsupported','type'=>'unsupported','unsupported'=>['type'=>'location']];
+check(ChannelWebhookEvents::whatsapp($unsupported,'15555550100','QA',true)['message_type']==='location_unsupported',
+    'Conserva el evento no compatible con indicación explícita de ubicación');
+unset($unsupported['unsupported']);
+check(ChannelWebhookEvents::whatsapp($unsupported,'15555550100','QA')===null, 'Un evento desconocido no se clasifica como ubicación');
+$live = ChannelWebhookEvents::whatsapp(['id'=>'wamid.qa.live','type'=>'live_location','location'=>$point],'15555550100','QA',true);
+check($live['message_type']==='live_location' && !isset($live['location'])
+    && !str_contains(InboxLocation::card('live_location',null,true),'href='),'Un marcador explícito en vivo no inventa seguimiento ni coordenadas');
+
+require_once __DIR__.'/../app/Services/ChannelStructuredMessage.php';
+require_once __DIR__.'/../app/Support/InboxSendMedia.php';
+$coexistence=['type'=>'whatsapp','settings_json'=>'{"provider_mode":"meta_coexistence"}'];
+$messenger=['type'=>'messenger'];
+$webchat=['type'=>'webchat'];
+$contact=ChannelStructuredMessage::build($coexistence,['kind'=>'contacts','name'=>' QA ','phone'=>'+15555550100']);
+check($contact===['kind'=>'contacts','name'=>'QA','phone'=>'+15555550100']
+    && !str_contains(ChannelStructuredMessage::body($contact),$contact['phone']),
+    'Ficha de contacto validada sin teléfono en el resumen');
+check(rejects(fn()=>ChannelStructuredMessage::build($messenger,$contact),'no es compatible'),
+    'Messenger no permite fichas de WhatsApp');
+check(rejects(fn()=>ChannelStructuredMessage::build($coexistence,['kind'=>'contacts','name'=>'QA','phone'=>'123']),
+    'formato internacional'),'Rechaza teléfono sin formato internacional');
+check(InboxSendMedia::capabilities($coexistence)['contacts'] && InboxSendMedia::capabilities($coexistence)['location']
+    && !InboxSendMedia::capabilities($messenger)['location']
+    && !InboxSendMedia::capabilities($webchat)['contacts']
+    && InboxSendMedia::capabilities(['type'=>'x'])['formats']===[],
+    'Las acciones ofrecidas corresponden al conector');
