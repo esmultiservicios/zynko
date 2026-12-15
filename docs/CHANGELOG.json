@@ -1,5 +1,13 @@
 [
 {
+  "version": "2.31.198",
+  "date": "2026-12-14",
+  "title": "Bandeja Premium y validación de canales",
+  "title_en": "Premium Inbox and channel validation",
+  "changes": ["Grabación y reproducción compactas, ondas nítidas y biblioteca de respuestas rápidas con un solo desplazamiento.", "Cliente 360° separa el próximo contacto de la fecha tentativa y muestra los medios de seguimiento disponibles.", "Controles visuales de comunicación, menú de conversación y configuración de canales por proveedor.", "Validación al guardar credenciales y confirmación de identidad mediante Enter.", "Desplazamiento turquesa uniforme, reconocimiento de turnos sociales por NIVO y pausa ante ecos externos de Instagram.", "Threads incorpora OAuth, actividad pública en Bandeja, publicación manual, estadísticas y sincronización mediante webhooks y Cron.", "La rotación de claves API conserva la identidad, el historial y la deduplicación de la integración. Nuevo sondeo de acuses por operación y canal.", "Catálogo REST de plantillas aprobadas de WhatsApp con scope de lectura, canales autorizados y parámetros de envío."],
+  "changes_en": ["Compact voice recording and playback, sharp waveforms and a single-scrolling reply library.", "Customer 360 separates the next contact from the tentative start date and shows available follow-up delivery methods.", "Communication controls, conversation menu and provider-aware channel setup.", "Validation after saving credentials and keyboard identity confirmation.", "Consistent teal scrollbars, social-turn recognition in NIVO and an automation pause on external Instagram echoes.", "Threads adds OAuth, public activity in Inbox, manual publishing, insights and webhook and Cron synchronization.", "API key rotation preserves integration identity, history and deduplication. Request receipts can be queried by operation and channel.", "REST catalog for approved WhatsApp templates with a read scope, authorized channels and send parameters."]
+},
+{
   "version": "2.31.197",
   "date": "2026-12-14",
   "title": "Multimedia y respuestas rápidas en Bandeja",

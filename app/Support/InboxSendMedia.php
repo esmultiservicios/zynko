@@ -32,8 +32,15 @@ final class InboxSendMedia
         $maxBytes=$uploadLimit>0?min(self::MAX_BYTES,$uploadLimit):self::MAX_BYTES;
         $maxTotal=$postLimit>0?max(0,$postLimit-16384):self::MAX_FILES*self::MAX_BYTES;
         return ['formats'=>$maximumFiles&&$maxTotal?$formats:[],'location'=>$available&&($official||$type==='telegram'),'contacts'=>$available&&$official,
+            'communication'=>self::communicationCapabilities($channel),
             'maxBytes'=>min($maxBytes,$maxTotal),'maxTotal'=>$maxTotal,'maxFiles'=>$maximumFiles,
             'maxImageBytes'=>$type==='whatsapp'?min($maxBytes,$maxTotal,5*1024*1024):min($maxBytes,$maxTotal)];
+    }
+
+    public static function communicationCapabilities(array $channel): array
+    {
+        // No provider adapter implements a real-time call or screen-sharing session yet.
+        return ['voice'=>false,'video'=>false,'screen'=>false];
     }
 
     public static function mime(string $path): string

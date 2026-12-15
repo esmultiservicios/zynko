@@ -280,6 +280,13 @@ function zynkoPlanChannelCatalog(array $rows=[], string $language='es'): array {
 }
 /** A planned connector cannot be advertised or linked merely because a plan includes it. */
 function zynkoChannelCatalogRowAvailable(array $row): bool {
+    if (($row['code']??'')==='threads') {
+        if (empty($row['visible'])) return false;
+        require_once __DIR__.'/Environment.php';
+        require_once __DIR__.'/../Services/ThreadsApi.php';
+        static $threadsReady=null;
+        return $threadsReady??=ThreadsApi::ready(@parse_ini_file(zynkoEnvFile(dirname(__DIR__,2)),false,INI_SCANNER_RAW)?:[]);
+    }
     return ($row['code']??'')==='webchat'||(!empty($row['visible'])&&!empty($row['connector_ready'])&&!empty($row['linkable']));
 }
 function zynkoChannelCatalogAvailable(PDO $pdo,string $channel): bool {

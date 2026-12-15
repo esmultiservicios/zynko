@@ -190,21 +190,50 @@
  window.addEventListener('online',check);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&deadline-Date.now()<=120000)void check();});
 
+ const activeRequests=new Set();
+ let rotatingSession=null;
  const sessionRequest=async (input,options,transport=nativeFetch)=>{
    const request=input instanceof Request?input:null;
    const url=new URL(request?.url||input,location.href);
    const isAdmin=url.origin===location.origin&&(url.pathname===location.pathname
      ||['index.php','channel-media.php'].some(path=>url.pathname===location.pathname.replace(/[^/]*$/,path)));
    if(!isAdmin)return transport(input,options);
+   const reauthenticate=url.searchParams.get('page')==='security'
+     &&options?.body instanceof FormData&&options.body.get('action')==='security_reauthenticate';
+   // Finish old-cookie requests before PHP rotates and removes the old session.
+   while(rotatingSession)await rotatingSession;
+   let finishRotation;
+   if(reauthenticate&&!problem){
+     rotatingSession=new Promise(resolve=>{finishRotation=resolve;});
+     await Promise.allSettled(activeRequests);
+   }
+   try{
+     return await sendSessionRequest(input,options,transport,request,reauthenticate);
+   }finally{
+     if(finishRotation){rotatingSession=null;finishRotation();}
+   }
+ };
+ const sendSessionRequest=async (input,options,transport,request,reauthenticate)=>{
    if(problem)return new Response(JSON.stringify({ok:false,code:problem,message:t('Vuelve a iniciar sesión.','Sign in again.')}),{
      status:problem==='SESSION_CHANGED'?409:401,headers:{'Content-Type':'application/json','X-ZYNKO-Error':problem}
    });
    const headers=new Headers(options?.headers||request?.headers);
-   headers.set('X-ZYNKO-Session-Context',session.context);
-   const response=await transport(input,{...options,headers});
+   const requestedContext=session.context;
+   headers.set('X-ZYNKO-Session-Context',requestedContext);
+   const pending=transport(input,{...options,headers});
+   activeRequests.add(pending);
+   let response;
+   try{response=await pending;}finally{activeRequests.delete(pending);}
    const code=response.headers.get('X-ZYNKO-Error');
-   if(errors.has(code))sessionProblem(code);
-   else{
+   if(errors.has(code)){
+     if(requestedContext===session.context)sessionProblem(code);
+   }else if(response.ok&&reauthenticate){
+     const payload=await response.clone().json().catch(()=>null);
+     const rotation=payload?.session_rotation;
+     if(payload?.ok&&rotation?.previous===requestedContext&&session.context===requestedContext
+       &&/^[a-f0-9]{64}$/.test(rotation.context))session.context=rotation.context;
+   }
+   if(!errors.has(code)){
      const remaining=response.headers.get('X-ZYNKO-Session-Remaining');
      if(remaining!==null)plan(Number(remaining));
    }

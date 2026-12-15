@@ -1,6 +1,9 @@
 """Authenticated Inbox regression on a disposable loopback database and PHP server."""
 
 import argparse
+from contextlib import ExitStack
+import importlib.util
+import base64
 import hashlib
 import hmac
 import http.cookiejar
@@ -34,6 +37,12 @@ def main():
     parser.add_argument("--seed-replies-only", action="store_true")
     parser.add_argument("--locations-only", action="store_true")
     parser.add_argument("--compose-media", action="store_true")
+    parser.add_argument("--channel-premium", action="store_true")
+    parser.add_argument("--nivo-social", action="store_true")
+    parser.add_argument("--threads", action="store_true")
+    parser.add_argument("--template-catalog", action="store_true")
+    parser.add_argument("--consumer-adapters", action="store_true", help="Exercise the IZZY and CAMI source adapters instead of repeating API regression")
+    parser.add_argument("--api-rotation", metavar="OPENSSL", help="Targeted API tests via real QA TLS")
     parser.add_argument("--notice-reply", action="store_true")
     parser.add_argument("--mysql", required=True, help="MySQL or MariaDB command-line client")
     parser.add_argument("--port", required=True, type=int, help="Port of the isolated database server")
@@ -46,6 +55,8 @@ def main():
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
+    if (args.consumer_adapters or args.template_catalog) and not args.api_rotation:
+        parser.error("--consumer-adapters requires --api-rotation OPENSSL for the isolated TLS server")
     if args.benchmark is not None and args.benchmark<1:
         parser.error("--benchmark needs a positive sample count")
     if args.session_only and not args.edge:
@@ -60,7 +71,13 @@ def main():
     def sql(query, database=True):
         command = mysql + ([db_name] if database else [])
         if query.lstrip().upper().startswith("SELECT "):
-            result = subprocess.run(command+["--execute",query],env=mysql_env,stdout=subprocess.PIPE,check=True)
+            scalar=re.match(r"(?is)^\s*SELECT\s+(?:COUNT\s*\(\s*\*\s*\)|VERSION\s*\(\s*\)|COALESCE\s*\(MAX\()",query)
+            for attempt in range(3):
+                result = subprocess.run(command+["--execute",query],env=mysql_env,stdout=subprocess.PIPE,check=True)
+                if result.stdout.strip() or not scalar:
+                    break
+            else:
+                raise RuntimeError("The SQL client returned no output for a scalar read")
         else:
             result = subprocess.run(command,env=mysql_env,input=query.encode(),stdout=subprocess.PIPE,check=True)
         return result.stdout.decode().strip()
@@ -111,6 +128,19 @@ def main():
               (9,1,1,UUID(),'wamid.qa_untraced','in','contact','QA fecha recuperable','received','2024-12-14 03:11:21','2024-12-13 21:11:23');
             UPDATE messages SET sender_type='user',sender_user_id=1 WHERE id=2;
         """)
+        rotation = None
+        credentials = None
+        if args.api_rotation:
+            spec = importlib.util.spec_from_file_location("api_rotation_qa", ROOT/"tests/api-rotation-qa.py")
+            rotation = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(rotation)
+            if args.consumer_adapters:
+                spec = importlib.util.spec_from_file_location("consumer_qa", ROOT/"tests/consumer-integrations-qa.py")
+                consumer = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(consumer)
+                credentials = consumer.seed(sql, password_hash)
+            elif not args.template_catalog:
+                credentials = rotation.seed(sql)
         if args.baseline:
             delta = (ROOT / "database/upgrade-omnichannel.sql").read_text(encoding="utf-8")
             sql(delta)
@@ -147,6 +177,9 @@ def main():
                 (app / "bin").mkdir()
                 shutil.copy(ROOT / "bin/inbox-recover-clock.php", app / "bin")
                 shutil.copy(ROOT / "bin/inbox-followups.php", app / "bin")
+            if args.api_rotation:
+                shutil.copy(ROOT/"bin/security-preflight.php",app/"bin")
+                shutil.copy(ROOT/"composer.lock",app)
             if (ROOT / "vendor").is_dir() and not (app / "vendor").exists():
                 shutil.copytree(ROOT / "vendor", app / "vendor")
             if args.plans:
@@ -193,6 +226,45 @@ def main():
                 f'WS_HOST="127.0.0.1"\nWS_PORT="{ws_port}"\nWS_PUBLIC_URL="ws://127.0.0.1:{ws_port}/"\n'
                 'ZYNKO_TRUSTED_HTTPS_PROXIES="127.0.0.1"\nZYNKO_PLATFORM_TENANT_ID="1"\nZYNKO_INSTITUTIONAL_TENANT_UUID="db3ff951-e88a-4631-a664-0321dfa24982"\n',
                 encoding="utf-8")
+            if args.api_rotation:
+                with env_file.open("a") as cfg:
+                    cfg.write(f'ZYNKO_TOTP_KEY="{secrets.token_hex(32)}"\n')
+            if args.threads:
+                with env_file.open("a") as cfg:
+                    cfg.write(f'APP_URL="https://threads-qa.invalid"\nTHREADS_APP_ID="9001"\nTHREADS_APP_SECRET="{secret}"\nTHREADS_WEBHOOK_VERIFY_TOKEN="qa-threads-verify"\n')
+                sql("UPDATE tenant_users SET role_code='owner',is_owner=1 WHERE tenant_id=1 AND user_id=1")
+                graph=app/"app/Services/ThreadsApi.php"
+                source=graph.read_text(encoding="utf-8")
+                marker="        if ($this->transport) {"
+                shutil.copyfile(ROOT/"tests/threads-transport.php", app/"storage/qa-threads-transport.php")
+                shutil.copyfile(ROOT/"bin/threads-sync.php", app/"bin/threads-sync.php")
+                injection="        $this->transport??=require dirname(__DIR__,2).'/storage/qa-threads-transport.php';"
+                assert marker in source
+                graph.write_text(source.replace(marker,injection+"\n"+marker,1),encoding="utf-8")
+            if args.channel_premium:
+                sql("UPDATE tenant_users SET role_code='owner',is_owner=1 WHERE tenant_id=1 AND user_id=1")
+                sql("UPDATE channel_connector_catalog SET visible=1,connector_ready=1,linkable=1 WHERE code IN ('whatsapp','instagram','telegram','messenger')")
+                sql("""INSERT INTO channels(tenant_id,uuid,type,name,external_account_id,status) VALUES
+                    (1,UUID(),'instagram','QA Instagram','17841234567890123','pending'),
+                    (1,UUID(),'telegram','QA Telegram',NULL,'pending'),
+                    (1,UUID(),'messenger','QA Messenger','12345678','pending'),
+                    (1,UUID(),'whatsapp','QA Cloud','123456789','pending')""")
+                sql("""UPDATE channels SET settings_json=JSON_OBJECT('provider_mode','meta_cloud') WHERE name='QA Cloud'""")
+                gateway=app/"app/Services/ChannelProviderGateway.php"
+                transport=gateway.read_text(encoding="utf8")
+                start=transport.index("{",transport.index("private function http("))+1
+                gateway.write_text(transport[:start]+"""
+        if(str_contains($url,'graph.facebook.com')&&preg_match('~/17841234567890123[?]~',$url)){
+            $auth=implode(' ',$headers);
+            if(str_contains($auth,'qa-valid-token'))return ['status'=>200,'json'=>['id'=>'17841234567890123']];
+            if(str_contains($auth,'qa-forbidden-token'))return ['status'=>403,'json'=>['error'=>['code'=>200]]];
+            if(str_contains($auth,'qa-outage-token'))return ['status'=>503,'json'=>[]];
+            return ['status'=>401,'json'=>['error'=>['code'=>190]]];
+        }
+        if(str_contains($url,'api.telegram.org/botqa-telegram-token/getMe'))return ['status'=>200,'json'=>['ok'=>true,'result'=>['id'=>123456]]];
+        if(str_contains($url,'api.telegram.org/botqa-telegram-token/getWebhookInfo'))return ['status'=>200,'json'=>['ok'=>true,'result'=>['url'=>'']]];
+        throw new LogicException('QA external network prohibited');
+"""+transport[start:],encoding="utf8")
             if args.media:
                 shutil.copy(ROOT / "bin/nivo-media.php", app / "bin")
                 with env_file.open("a") as cfg:
@@ -274,7 +346,7 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                 "<?php\nsession_save_path(__DIR__.'/sessions');\n"
                 "ini_set('error_log', __DIR__.'/php.log');\nerror_reporting(E_ALL);\n"+fixture+"return false;\n",
                 encoding="utf-8")
-            with (path / "server.log").open("w+") as log, (path / "websocket.log").open("w+") as ws_log:
+            with (path / "server.log").open("w+") as log, (path / "websocket.log").open("w+") as ws_log, ExitStack() as stack:
                 app_env=dict(os.environ, ZYNKO_ENV_FILE=str(env_file),ZYNKO_QA_SESSION_KEY=session_qa_key)
                 server = subprocess.Popen(
                     [args.php, "-d", "display_errors=0", "-d", "log_errors=1",
@@ -283,13 +355,40 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                     stdout=log, stderr=subprocess.STDOUT)
                 websocket = None
                 completed = False
+                def stop(process):
+                    if process.poll() is None:
+                        process.terminate()
+                    process.wait(timeout=10)
+                stack.callback(stop, server)
+                if rotation:
+                    with socket.socket() as sock:
+                        sock.bind(("127.0.0.1",0))
+                        second_address=f"127.0.0.1:{sock.getsockname()[1]}"
+                    second = subprocess.Popen([args.php, "-d", "display_errors=0", "-d", "log_errors=1",
+                        "-S", second_address, "-t", str(app/"public"), str(router)],
+                        cwd=app, env=app_env, stdout=log, stderr=subprocess.STDOUT)
+                    stack.callback(stop, second)
+                    origin, tls = stack.enter_context(rotation.tls_origin(path,args.api_rotation,[address,second_address],args.consumer_adapters))
+                    with env_file.open("a") as cfg:
+                        cfg.write(f'APP_URL="{origin}"\n')
+                else:
+                    tls = None
                 try:
                     if args.edge:
                         websocket = subprocess.Popen([args.php, "websocket/server.php"], cwd=app,
                             env=app_env, stdout=ws_log, stderr=subprocess.STDOUT)
-                    def run_qa(*params):
+                    def run_qa(*params, stdin=None):
                         return subprocess.check_output([args.php, *params], cwd=app,
-                            env=app_env).decode()
+                            env=app_env, input=None if stdin is None else stdin.encode()).decode()
+
+                    if args.consumer_adapters:
+                        consumer.prepare(path)
+                    if args.template_catalog:
+                        import runpy
+                        templates = runpy.run_path(str(ROOT/"tests/template-catalog-qa.py"))
+                        templates["prepare"](app,sql,run_qa)
+                    else:
+                        templates = None
 
                     if args.session_only:
                         import array
@@ -306,13 +405,29 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                         subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
                             input=json.dumps({"password":password,"sessionKey":session_qa_key}),text=True,check=True,timeout=140)
                     else:
-                        exercise(origin, password, secret, app_key, args, sql, run_qa, path)
+                        if rotation:
+                            result=subprocess.run([args.php,"bin/security-preflight.php"],cwd=app,env=app_env,
+                                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8")
+                            print(result.stdout,flush=True)
+                            result.check_returncode()
+                            if args.baseline:
+                                run_qa("-d","display_errors=stderr","-r", """
+                                    require 'app/Support/DeploymentHealth.php';
+                                    require 'app/Support/DeploymentMigrations.php';
+                                    function releaseRead(string $name): string {return file_get_contents($name);}
+                                    $env=parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW);
+                                    ZynkoDeploymentMigrations::plan(ZynkoDeploymentHealth::database($env),getcwd(),
+                                        dirname(getcwd()).'/previous','2.31.197',false);
+                                """)
+                                print("OK deployment manifest from 2.31.197 and twice-applied delta",flush=True)
+                        exercise(origin, password, secret, app_key, args, sql, run_qa, path, tls, rotation, credentials, consumer if args.consumer_adapters else None, templates)
                     foreign_body = sql("SELECT body FROM messages WHERE tenant_id=2 AND id=5;")
                     assert foreign_body == "QA secreto ajeno", repr(foreign_body)
                     completed = True
                 finally:
-                    server.terminate()
-                    server.wait(timeout=10)
+                    stop(server)
+                    if rotation:
+                        stop(second)
                     if websocket is not None:
                         websocket.terminate()
                         websocket.wait(timeout=10)
@@ -329,12 +444,16 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                             print(line.split("QA_PLAN ")[-1])
                     diagnostics = [line.strip() for line in lines if re.search(
                         r"PHP (?:Fatal|Warning|Notice|Deprecated|Parse)|ZYNKO inbox (?:list|read|render)", line)]
+                    if args.api_rotation:
+                        print("\n".join(line for line in lines if "ZYNKO API " in line),flush=True)
+                    if args.threads and not completed:
+                        print("\n".join(line for line in lines if "ZYNKO admin request" in line or "ZYNKO Threads" in line),flush=True)
                     if diagnostics:
                         print("\n".join(diagnostics), flush=True)
                     if not args.expect_failure and not args.expect_echo_misroute:
                         expected = [line for line in diagnostics if re.search(
                             r"ZYNKO inbox render: PDOException .*SQLSTATE 42S02 driver 1146", line)]
-                        if (completed and not args.session_only and not args.locations_only and not args.seed_replies_only and not args.compose_media and not args.notice_reply and not args.benchmark and not args.list_only and not args.media and len(expected) != 1) or len(diagnostics) != len(expected):
+                        if (completed and not args.session_only and not args.locations_only and not args.seed_replies_only and not args.compose_media and not args.channel_premium and not args.nivo_social and not args.threads and not args.api_rotation and not args.notice_reply and not args.benchmark and not args.list_only and not args.media and len(expected) != 1) or len(diagnostics) != len(expected):
                             raise AssertionError("Unexpected PHP diagnostics or missing injected failure")
     finally:
         sql(f"DROP DATABASE {db_name};", False)
@@ -411,10 +530,145 @@ def benchmark(request,sql,repeats,cleanup=True):
           AND c.last_message_at<TIMESTAMPADD(SECOND,100000,'2020-01-01') AND m.body='Escala QA';
         DELETE FROM conversations WHERE tenant_id=1 AND channel_id=2 AND contact_id=2 AND last_message_at>='2020-01-01'
           AND last_message_at<TIMESTAMPADD(SECOND,100000,'2020-01-01');""")
-def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
+def check_threads(request, sql, run_qa, args, secret, password, origin):
+    if args.baseline:
+        run_qa("-r", """
+            require 'app/Support/DeploymentHealth.php';
+            require 'app/Support/DeploymentMigrations.php';
+            function releaseRead(string $name): string {return file_get_contents($name);}
+            $env=parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW);
+            ZynkoDeploymentMigrations::plan(ZynkoDeploymentHealth::database($env),getcwd(),dirname(getcwd()).'/previous','2.31.197',false);
+        """)
+    _, page = request("?page=channels")
+    identity = re.search(r'name="zynko-identity-csrf" content="([^"]+)"', page)[1]
+    _, reply = request("?page=security", {"action":"security_reauthenticate","csrf":identity,
+                        "current_password":password},{"Accept":"application/json"})
+    assert json.loads(reply)["ok"], reply
+    _, page = request("?page=channels")
+    identity = re.search(r'name="zynko-identity-csrf" content="([^"]+)"', page)[1]
+    channel_csrf = re.search(r'name="channel_csrf" value="([^"]+)"', page)[1]
+
+    def go(action, **extra):
+        status, body = request("?page=channels", dict(action=action, channel_csrf=channel_csrf, **extra),
+                               {"X-ZYNKO-AJAX":"1","Accept":"application/json","X-ZYNKO-Identity-CSRF":identity})
+        assert status < 500, (action, status, body[:160])
+        return json.loads(body)
+
+    invalid=go("channel_save",type="threads",name="No válido",token="qa-invalid")
+    outage=go("channel_save",type="threads",name="Proveedor caído",token="qa-outage")
+    unexpected=sql("SELECT CONCAT(name,':',status) FROM channels WHERE type='threads'")
+    assert not invalid["ok"] and not outage["ok"] and not unexpected,(invalid,outage,unexpected)
+    manual=go("channel_save",type="threads",name="Threads QA",token="qa-threads")
+    assert manual["ok"], manual
+    cid=str(manual["data"]["channel_id"])
+    assert sql("SELECT IF(token_ciphertext='qa-threads','plain',status) FROM channels WHERE id="+cid)=="connected"
+    oauth=go("threads_oauth_start",id=cid)
+    assert oauth["ok"],oauth
+    query=urllib.parse.parse_qs(urllib.parse.urlparse(oauth["data"]["url"]).query)
+    assert query["client_id"]==["9001"] and len(query["state"][0])==64
+    assert "threads_manage_mentions" in query["scope"][0]
+    request("threads-oauth.php?code=qa-code&state=wrong")
+    # A bad state consumes this tab's outstanding flow.
+    assert "No se completó" in request("threads-oauth.php?code=qa-code&state="+query["state"][0])[1]
+    oauth=go("threads_oauth_start",id=cid)
+    state=urllib.parse.parse_qs(urllib.parse.urlparse(oauth["data"]["url"]).query)["state"][0]
+    assert "Cuenta de Threads autorizada" in request("threads-oauth.php?code=qa-code&state="+state)[1]
+    assert sql("SELECT COUNT(*) FROM channels WHERE type='threads'")=="1"
+    assert not go("channel_save",id=cid,type="threads",name="Otra cuenta",token="qa-other")["ok"]
+    assert go("channel_save",id=cid,type="threads",name="Threads QA",token="qa-basic")["ok"]
+    assert not go("threads_insights",id=cid)["ok"]
+    assert go("channel_save",id=cid,type="threads",name="Threads QA",token="qa-refresh")["ok"]
+    assert go("threads_sync",id=cid)["ok"]
+    assert sql("SELECT TIMESTAMPDIFF(DAY,UTC_TIMESTAMP(),token_expires_at)>40 FROM channels WHERE id="+cid)=="1"
+    for _ in range(2):
+        assert go("threads_sync",id=cid)["ok"]
+    rows=sql("SELECT provider_id,kind FROM threads_items WHERE tenant_id=1 AND channel_id="+cid+" ORDER BY provider_id")
+    assert rows.splitlines()==["9111\tpost","9112\tpost","9120\tmention","9130\treply"],repr(rows)
+    sql("UPDATE channels SET last_event_at=NULL WHERE id="+cid)
+    assert "threads_sincronizados=1 elementos=0 errores=0" in run_qa("bin/threads-sync.php")
+    assert go("threads_insights",id=cid)["data"]["metrics"][0]["total_value"]["value"]==12
+    assert go("threads_insights",id=cid,provider_id="9111")["ok"]
+    assert not go("threads_insights",id=cid,provider_id="9120")["ok"]
+    assert request("threads-webhook.php?hub.mode=subscribe&hub.verify_token=qa-threads-verify&hub.challenge=456")== (200,"456")
+
+    def event(field, item, target="9100", valid=True):
+        raw=json.dumps({"app_id":"9001","target_id":target,"values":{"field":field,"value":item}}).encode()
+        signature=hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest() if valid else "0"*64
+        status,body=request("threads-webhook.php",raw,{"Content-Type":"application/json","X-Hub-Signature-256":"sha256="+signature})
+        return status,json.loads(body)
+
+    webhook={"id":"9131","username":"public_qa","text":"Webhook QA público","root_post":{"id":"9111"}}
+    assert event("replies",webhook,"9111",False)[0]==403
+    assert event("replies",webhook,"9111")[1]["processed"]==1
+    assert event("replies",webhook,"9111")[1]["processed"]==0
+    assert event("publish",{"id":"9880"})[1]["processed"]==1
+    assert event("publish",{"id":"9880"})[1]["processed"]==0
+    assert event("mentions",{"id":"9944","text":"Otra empresa"},"9999")[1]["processed"]==0
+    convo=sql("SELECT conversation_id FROM threads_items WHERE channel_id="+cid+" AND provider_id='9130'")
+    _, html=request("?page=inbox&conversation="+convo)
+    csrf=re.search(r'id="messageForm".*?name="csrf" value="([^"]+)"',html,re.S)[1]
+    assert "Interacción pública de Threads" in html and "Respuesta QA pública" in html
+    import uuid
+    data={"action":"message_send","csrf":csrf,"conversation_id":convo,"body":"**Respuesta pública QA**","send_request":str(uuid.uuid4())}
+    def send():
+        return json.loads(request("?page=inbox",data,{"X-ZYNKO-AJAX":"1"})[1])
+    assert not send()["ok"]
+    data["threads_public_confirm"]="1"
+    data["quote_message_id"]=sql("SELECT message_id FROM threads_items WHERE channel_id="+cid+" AND provider_id='9130'")
+    sent=send()
+    assert sent["ok"],sent
+    repeated=send()
+    assert repeated["ok"],repeated
+    assert sql("SELECT COUNT(*) FROM messages WHERE conversation_id="+convo+" AND body='Respuesta pública QA'")=="1"
+    assert sql("SELECT COUNT(*) FROM messages WHERE conversation_id="+convo+" AND sender_type='bot'")=="0"
+    assert sql("SELECT COUNT(*) FROM inbox_message_trace t JOIN messages m ON m.id=t.message_id AND m.tenant_id=t.tenant_id WHERE m.conversation_id="+convo+" AND t.origin='threads_published_reply' AND t.quoted_provider_id LIKE 'threads:%'")=="1"
+    confirm={"id":cid,"public_confirm":"1","request_id":secrets.token_hex(16),"body":"QA post"}
+    published=go("threads_publish",**confirm)
+    assert published["ok"],published
+    replay=go("threads_publish",**confirm)
+    assert replay["ok"],replay
+    uncertain=dict(confirm,request_id=secrets.token_hex(16),body="QA uncertain")
+    assert not go("threads_publish",**uncertain)["ok"] and not go("threads_publish",**uncertain)["ok"]
+    assert sql("SELECT COUNT(*) FROM threads_publications WHERE state='uncertain'")=="1"
+    if args.edge:
+        subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+            input=json.dumps({"password":password,"threads":{"id":cid,"conversation":convo}}),text=True,check=True,timeout=180)
+    assert event("delete",{"id":"9112","owner":{"owner_id":"9100"}},"9112")[1]["processed"]==1
+    assert go("threads_sync",id=cid)["ok"] and go("threads_sync",id=cid)["ok"]
+    assert sql("SELECT deleted FROM threads_items WHERE channel_id="+cid+" AND provider_id='9112'")=="1"
+    sql("INSERT INTO channels(tenant_id,uuid,type,name,external_account_id,status) VALUES(2,UUID(),'threads','Private test','9199','connected')")
+    other=sql("SELECT id FROM channels WHERE tenant_id=2 AND type='threads'")
+    assert not go("threads_sync",id=other)["ok"]
+    assert "Private test" not in request("?page=channels&threads_channel="+other)[1]
+
+    def signed(account, timestamp=None):
+        payload=base64.urlsafe_b64encode(json.dumps({"algorithm":"HMAC-SHA256",
+            "issued_at":timestamp or int(time.time()),"user_id":account}).encode()).rstrip(b"=")
+        sig=base64.urlsafe_b64encode(hmac.new(secret.encode(),payload,hashlib.sha256).digest()).rstrip(b"=")
+        return (sig+b"."+payload).decode()
+
+    assert request("threads-uninstall.php",{"signed_request":"bad"})[0]==403
+    assert request("threads-uninstall.php",{"signed_request":signed("9100")})[0]==200
+    assert sql("SELECT CONCAT(status,':',token_ciphertext IS NULL) FROM channels WHERE id="+cid)=="disconnected:1"
+    assert go("channel_save",type="threads",name="Reconectado",token="qa-threads")["ok"]
+    assert sql("SELECT COUNT(*) FROM channels WHERE tenant_id=1 AND type='threads'")=="1"
+    signed_delete=signed("9100")
+    status,body=request("threads-delete.php",{"signed_request":signed_delete})
+    assert status==200,body
+    receipt=json.loads(body)
+    assert request("threads-delete.php",{"signed_request":signed_delete})==(status,body)
+    assert "Se completó" in request("threads-delete.php?confirmation="+receipt["confirmation_code"])[1]
+    assert sql("SELECT COUNT(*) FROM threads_items WHERE tenant_id=1")=="0"
+    assert sql("SELECT COUNT(*) FROM messages WHERE tenant_id=1 AND conversation_id="+convo)=="0"
+    assert sql("SELECT status FROM channels WHERE id="+other)=="connected"
+    assert sql("SELECT COUNT(*) FROM messages WHERE tenant_id=2")=="1"
+    print("OK Threads OAuth state, token expiry and renewal, publisher idempotency, paging, public Inbox, signed callbacks and tenant isolation",flush=True)
+
+
+def exercise(origin, password, secret, app_key, args, sql, run_qa, path, tls, rotation, credentials, consumer, templates):
     cookies = http.cookiejar.CookieJar()
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}),
-                                         urllib.request.HTTPCookieProcessor(cookies))
+                                         urllib.request.HTTPCookieProcessor(cookies), urllib.request.HTTPSHandler(context=tls))
 
     def request(path, data=None, headers=None, timeout=15):
         if isinstance(data, dict):
@@ -439,6 +693,15 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
                             "password": password, "csrf": token})
     status, body = request("?page=inbox&conversation=1")
     assert "QA WhatsApp" in body and "QA Web Chat" in body, f"Login or Inbox failed, HTTP {status}"
+    if templates:
+        templates["check"](request,sql)
+        return
+    if consumer:
+        consumer.check(request,sql,run_qa,password,credentials,origin,path,tls)
+        return
+    if rotation:
+        rotation.check(request,sql,password,credentials)
+        return
     if args.expect_failure:
         assert status == 200 and 'id="messageForm"' not in body and "</html>" not in body
         print("Reproduced: HTTP 200, conversation header present, message editor and page end missing")
@@ -607,6 +870,39 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
     assert request("?page=inbox&conversation=3&inbox_snapshot=1")[0] == 404
     assert "QA secreto ajeno" not in request("?page=inbox&conversation=3")[1]
     form_token = re.search(r'name="csrf" value="([^"]+)"', chat).group(1)
+    if args.threads:
+        check_threads(request,sql,run_qa,args,secret,password,origin)
+        return
+    if args.nivo_social:
+        print(run_qa(str(ROOT/"tests/nivo-social-qa.php")),flush=True)
+        cid=sql("SELECT COALESCE(MAX(c.id),0) FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE c.tenant_id=1 AND ch.type='instagram'")
+        assert cid.isdigit(), cid
+        def send_instagram(marker, text, echo=False):
+            account, peer = "17840000000987", "123456789"
+            sender, recipient = (account, peer) if echo else (peer, account)
+            raw=json.dumps({"object":"instagram","entry":[{"id":account,"messaging":[{
+                "recipient":{"id":recipient},"sender":{"id":sender},"timestamp":int(time.time()*1000),
+                "message":{"mid":marker,"text":text,"is_echo":echo}}]}]}).encode()
+            signature="sha256="+hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest()
+            headers={"Content-Type":"application/json","X-Hub-Signature-256":signature}
+            for _ in range(2):
+                status, body = request("provider-webhook.php",raw,headers)
+                assert status == 200, (status, body)
+            count=sql("SELECT COUNT(*) FROM messages m JOIN conversations c ON c.tenant_id=m.tenant_id AND c.id=m.conversation_id"
+                      f" WHERE m.tenant_id=1 AND m.conversation_id={cid} AND m.external_message_id=CONVERT(CONCAT('provider:',SHA2(CONCAT(c.channel_id,'|{peer}|{marker}'),256)) USING utf8mb4) COLLATE utf8mb4_unicode_ci")
+            assert count=="1", (marker,count)
+
+        send_instagram("qa_social_external_agent", "Gracias por conversar con nosotros.", echo=True)
+        assert sql("SELECT COALESCE(MAX(reason),'missing') FROM nivo_attention_state WHERE tenant_id=1 AND conversation_id="+cid)=="external"
+        assert sql("SELECT COUNT(*) FROM inbox_message_trace t JOIN messages m ON m.tenant_id=t.tenant_id AND m.id=t.message_id WHERE t.tenant_id=1 AND m.conversation_id="+cid+" AND t.origin='instagram_echo'")=="1"
+        for marker in ("qa_social_paused","qa_social_resumed"):
+            send_instagram(marker, "Un gusto amiguito")
+            assert sql("SELECT COUNT(*) FROM messages WHERE tenant_id=1 AND conversation_id="+cid+" AND direction='out' AND sender_type='bot'")=="0"
+            assert sql("SELECT COALESCE(MAX(status),'missing') FROM conversations WHERE tenant_id=1 AND id="+cid)=="open"
+            sql("UPDATE nivo_attention_state SET until_utc=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=1 AND conversation_id="+cid)
+        print("OK signed Instagram webhook, deduped social closure during and after human hold")
+        return
+
     status, sent = request("?page=inbox", {"action": "message_send", "csrf": form_token,
                                           "conversation_id": 2, "body": "QA salida local"},
                            {"X-ZYNKO-AJAX": "1"})
@@ -631,6 +927,15 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
     def message(external_id, body, *, echo=False, at=None):
         return {"to" if echo else "from": "15555550102", "id": external_id,
                 "timestamp": str(int(time.time()) if at is None else at), "type": "text", "text": {"body": body}}
+
+    if args.channel_premium:
+        subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+            input=json.dumps({"password":password,"channelPremium":True}),text=True,check=True,timeout=150)
+        assert sql("SELECT status FROM channels WHERE tenant_id=1 AND type='instagram' AND external_account_id='17841234567890123'")=="connected"
+        assert sql("SELECT COUNT(*) FROM channels WHERE tenant_id=1 AND external_account_id='17841234567890123' AND token_ciphertext IS NOT NULL AND token_ciphertext NOT LIKE '%qa-valid-token%'")=="1"
+        assert sql("SELECT COUNT(*) FROM channels WHERE tenant_id=2")=="1"
+        assert sql("SELECT COUNT(*) FROM channels WHERE tenant_id=1 AND name='QA Telegram retry' AND status='pending'")=="1"
+        return
 
     if args.notice_reply:
         assert "inserted=10" in run_qa("bin/inbox-followups.php","--seed-replies")
@@ -672,9 +977,10 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
             return json.loads(result)
 
         pdf=b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
-        assert not upload([("qa.pdf",pdf),("qa.exe",b"MZ"+bytes(80))],str(uuid.uuid4()))["ok"]
-        assert not upload([("qa.txt",b"QA document")]*6,str(uuid.uuid4()))["ok"]
-        assert sql("SELECT COUNT(*) FROM messages WHERE body='QA multifile'")=="0"
+        for files in [[("qa.pdf",pdf),("qa.exe",b"MZ"+bytes(80))], [("qa.txt",b"QA document")]*6]:
+            result=upload(files,str(uuid.uuid4()))
+            count=sql("SELECT COUNT(*) FROM messages WHERE body='QA multifile'")
+            assert not result["ok"] and count=="0", (result, count)
         request_id=str(uuid.uuid4())
         first=upload([("qa.pdf",pdf),("qa.txt",b"QA document")],request_id)
         second=upload([("qa.pdf",pdf),("qa.txt",b"QA document")],request_id)
@@ -738,11 +1044,12 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
         if sql("SELECT COALESCE(assigned_user_id,0) FROM conversations WHERE id=2")=='0':
             assert inbox_post('conversation_assign',user_id=1)['ok']
         assert sql("SELECT assigned_user_id FROM conversations WHERE id=2")=='1'
-        params=dict(responsible=1,follow_up_date="2032-01-02",follow_up_time="09:15",follow_up_note="QA")
+        params=dict(responsible=1,follow_up_date="2032-01-02",follow_up_time="09:15",follow_up_note="QA",commercial_product="IZZY",commercial_start_date="2032-02-01",commercial_next_action="Demo")
         assert not inbox_post('followup_save',**params,notify_whatsapp=1)['ok']
         for _ in range(2):assert inbox_post('followup_save',**params)['ok']
         assert sql("SELECT COUNT(*) FROM conversation_followup_delivery WHERE state='pending'")=='1'
-        assert sql("SELECT due_utc FROM conversation_followup_delivery WHERE state='pending'")=='2032-01-02 15:15:00'
+        due=sql("SELECT due_utc FROM conversation_followup_delivery WHERE state='pending'")
+        assert due.startswith("2032-01-02 15:15:00"),repr(due)
         assert not run_qa("bin/inbox-followups.php").strip()
         sql("UPDATE conversation_followup_delivery SET due_utc=UTC_TIMESTAMP()-INTERVAL 1 MINUTE")
         result=run_qa("bin/inbox-followups.php")
@@ -812,6 +1119,7 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
             subprocess.run(['node',str(ROOT/'tests/inbox-edge.mjs'),args.edge,origin,str(args.evidence or '')],
                 input=json.dumps({'password':password,'reminder':True}),text=True,check=True,timeout=110)
             assert not reminders()
+        assert sql("SELECT JSON_UNQUOTE(JSON_EXTRACT(commercial_context,'$.start_date')) FROM conversation_followups WHERE tenant_id=1 AND conversation_id=2 AND status='pending'")=="2032-02-01"
         # Replace only outbound adapters inside the disposable test copy. No network.
         agent=sql("SELECT uuid FROM users WHERE id=1")
         grant=json.dumps(dict(agent=agent,company="db3ff951-e88a-4631-a664-0321dfa24982",verified=True,
@@ -825,10 +1133,11 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
             code=file.read_text(encoding="utf8")
             pos=code.index("{",code.index("public function "+method+"("))+1
             file.write_text(code[:pos]+stub+code[pos:],encoding="utf8")
+        assert not inbox_post('followup_save',**params,notify_whatsapp=1,whatsapp_sender=2)['ok']
         for blocked in [False,True]:
             if blocked:
                 sql("UPDATE contacts SET phone='15555550999',email='inbox@example.invalid' WHERE tenant_id=1 AND id=2")
-            assert inbox_post('followup_save',**params,notify_whatsapp=1,notify_email=1)['ok']
+            assert inbox_post('followup_save',**params,notify_whatsapp=1,notify_email=1,whatsapp_sender=1)['ok']
             sql("UPDATE conversation_followup_delivery SET due_utc=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE state='pending'")
             outcome=run_qa("bin/inbox-followups.php")
             assert outcome.count('blocked' if blocked else 'accepted')==2,outcome

@@ -16,7 +16,7 @@ require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 require_once __DIR__.'/../app/Support/ZynkoCredentialMigration.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);
-$releaseVersion='2.31.197';
+$releaseVersion='2.31.198';
 require_once $root.'/app/Support/Language.php';
 require_once $root.'/app/Support/SecuritySessions.php';
 require_once $root.'/app/Support/LegalDocuments.php';
@@ -35,6 +35,8 @@ require_once $root.'/app/Services/PublicEmailValidationService.php';
 require_once $root.'/app/Services/ChannelProviderGateway.php';
 require_once $root.'/app/Support/ChannelSchema.php';
 require_once $root.'/app/Services/ChannelXOAuth.php';
+require_once $root.'/app/Services/ThreadsConnector.php';
+require_once $root.'/app/Support/MessageFormat.php';
 require_once $root.'/app/Support/ChannelIdentity.php';
 require_once $root.'/app/Support/MetaCoexistence.php';
 require_once $root.'/app/Services/InboxConversationService.php';
@@ -561,7 +563,7 @@ $pdo->exec("INSERT IGNORE INTO channel_connector_catalog(code,name,icon_class,ic
 $pdo->exec("UPDATE channel_connector_catalog SET name='NIVO Web Chat',description='Chat inteligente propio de ZYNKO para instalar en sitios y portales.',connector_ready=1,visible=1,linkable=1 WHERE code='webchat'");
 try{$t=$pdo->query("SHOW COLUMNS FROM channels LIKE 'type'")->fetch();if($t && stripos((string)$t['Type'],'enum(')===0)$pdo->exec("ALTER TABLE channels MODIFY type VARCHAR(50) NOT NULL");}catch(Throwable $e){}
 try{$t=$pdo->query("SHOW COLUMNS FROM tenant_channel_entitlements LIKE 'channel_type'")->fetch();if($t && stripos((string)$t['Type'],'enum(')===0)$pdo->exec("ALTER TABLE tenant_channel_entitlements MODIFY channel_type VARCHAR(50) NOT NULL");}catch(Throwable $e){}
-$pdo->exec("INSERT IGNORE INTO channel_connector_catalog(code,name,icon_class,icon_style,description,connector_ready,visible,linkable,sort_order) VALUES ('threads','Threads','fa-brands fa-threads','instagram','Canal previsto; requiere un conector real y autorización del proveedor.',0,1,0,80)");
+$pdo->exec("INSERT IGNORE INTO channel_connector_catalog(code,name,icon_class,icon_style,description,connector_ready,visible,linkable,sort_order) VALUES ('threads','Threads','fa-brands fa-threads','instagram','Publicaciones, respuestas y menciones públicas mediante Threads API.',0,1,0,80)");
 if(!$planConfig154Applied)zynkoUpgradeCommercialCatalog152($pdo);
 zynkoUpgradePlanConfiguration154($pdo);
 if(!$pdo->query("SELECT 1 FROM system_settings WHERE setting_key='commercial_api_price_2_31_163'")->fetchColumn()){
@@ -1033,6 +1035,29 @@ if(in_array($_GET['action']??'',['messenger_callback','messenger_begin','messeng
     header('Location: ?page=channels',true,303);exit;
 }
 
+if(($_GET['action']??'')==='threads_oauth_callback'){
+  header('Cache-Control: no-store');header('Referrer-Policy: no-referrer');
+  $flow=$_SESSION['threads_oauth_flow']??[];unset($_SESSION['threads_oauth_flow']);
+  if(!isset($_SESSION['user'])){header('Location: ./?page=login',true,303);exit;}
+  try{
+    $pdo=appDb();$tid=(int)$_SESSION['user']['tenant_id'];$uid=(int)$_SESSION['user']['id'];
+    $scope=$pdo->prepare("SELECT 1 FROM tenant_users tu JOIN users u ON u.id=tu.user_id JOIN tenants t ON t.id=tu.tenant_id
+        WHERE tu.tenant_id=? AND tu.user_id=? AND tu.role_code IN ('owner','admin') AND u.status='active' AND t.status='active'");
+    $scope->execute([$tid,$uid]);
+    if(!$scope->fetchColumn()||zynkoIsImpersonating()||!zynkoPlanAllowsModule(zynkoPlanContext($pdo,$tid),'channels')
+       ||!ThreadsConnector::consume($flow,(string)($_GET['state']??''),$tid,$uid,session_id())||isset($_GET['error']))
+        throw new RuntimeException('No se pudo confirmar la autorización de Threads.');
+    $connector=new ThreadsConnector($pdo,envConfig(zynkoEnvFile($root)));
+    $result=$connector->finish($tid,(int)$flow['id'],(string)($_GET['code']??''));
+    zynkoPlatformAudit($pdo,'threads_oauth_connected',$tid,$uid,['channel_id'=>$result['channel_id']]);
+    $_SESSION['channel_oauth_notice']=['ok'=>true,'message'=>'Cuenta de Threads autorizada para las funciones concedidas.'];
+  }catch(Throwable $error){
+    error_log('ZYNKO Threads OAuth '.get_class($error));
+    $_SESSION['channel_oauth_notice']=['ok'=>false,'message'=>'No se completó la autorización de Threads. Revise el acceso y vuelva a iniciar la vinculación.'];
+  }
+  header('Location: ./?page=channels',true,303);exit;
+}
+
 if(($_GET['action']??'')==='channel_x_callback'){
   header('Cache-Control: no-store');header('Referrer-Policy: no-referrer');
   $flow=$_SESSION['channel_x_flow']??[];unset($_SESSION['channel_x_flow']);
@@ -1259,7 +1284,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
     }
    }
   }
-  $sensitiveActions=['api_key_create','api_key_rotate','api_key_revoke','channel_save','company_user_temp_password','company_user_role','user_reset_password','api_key_policy_save','channel_disconnect','user_update','user_revoke_sessions','user_session_revoke','env_save','env_full_save','functional_probe_save','functional_probe_revoke','administrative_maintenance_enable'];
+  $sensitiveActions=['threads_oauth_start','api_key_create','api_key_rotate','api_key_revoke','channel_save','company_user_temp_password','company_user_role','user_reset_password','api_key_policy_save','channel_disconnect','user_update','user_revoke_sessions','user_session_revoke','env_save','env_full_save','functional_probe_save','functional_probe_revoke','administrative_maintenance_enable'];
   if(in_array($action,$sensitiveActions,true)){
    if(!zynkoHasRecentSecurityProof()){
     header('X-ZYNKO-Identity-Required: 1');
@@ -1465,7 +1490,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
       http_response_code(403);jsonOut(false,'No autorizado.');
   }
   $operationalActions=[
-   'channels'=>['channel_save','channel_validate','channel_qr_start','channel_templates_list','channel_template_create','channel_template_update','channel_template_delete','channel_qr_pair','channel_qr_unlink','channel_x_start','channel_metrics','channel_cloud_register','channel_disconnect'],
+   'channels'=>['threads_oauth_start','threads_sync','threads_insights','threads_publish','channel_save','channel_validate','channel_qr_start','channel_templates_list','channel_template_create','channel_template_update','channel_template_delete','channel_qr_pair','channel_qr_unlink','channel_x_start','channel_metrics','channel_cloud_register','channel_disconnect'],
    'webchat'=>['webchat_widget_save','webchat_installation_add','webchat_installation_update','webchat_installation_toggle','webchat_installation_delete'],
    'inbox'=>['inbox_media_ai','attention_hold','identity_refresh','conversation_create','conversation_assign','conversation_auto_assign','conversation_bulk_action','conversation_mark_state','conversation_note_add','conversation_secure_delete','conversation_snapshot','message_send','inbox_message_retry','inbox_message_info','inbox_message_star','inbox_approved_templates','inbox_forward_targets','contact_update','contact_categories_save','contact_categories_list','category_add','followup_seen','followup_save','quick_reply_save','quick_reply_delete'],
   ];foreach($operationalActions as $module=>$actions){if(in_array($action,$actions,true))zynkoPlanRequireModule($planCtx,$module);}
@@ -1492,7 +1517,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
    $chq=$pdo->prepare('SELECT type FROM channels WHERE id=? AND tenant_id=?');$chq->execute([$channelId,$tid]);$selectedType=(string)$chq->fetchColumn();
    if($selectedType===''||!zynkoPlanAllowsChannel($planCtx,$selectedType))throw new RuntimeException('Canal no autorizado para este plan.');
    if(($planCtx['plan_code']??'')==='api_only'&&array_intersect($scopes,['messages:receive','nivo:context']))throw new RuntimeException('El plan solo API no incluye recepción por integración ni NIVO.');
-   if($selectedType!=='whatsapp'&&array_intersect($scopes,['whatsapp:send','whatsapp:bulk','whatsapp:status','whatsapp:calls:config']))throw new RuntimeException('Los permisos WhatsApp requieren un canal WhatsApp.');if($selectedType==='whatsapp'&&in_array('messages:bulk',$scopes,true))throw new RuntimeException('Para lotes WhatsApp seleccione el permiso WhatsApp masivo.');$requiredIps=ZynkoAccessPolicy::validatedIpList((string)($_POST['allowed_ips']??''));if(!$requiredIps)throw new RuntimeException('Indica la IP pública de salida del sistema que usará esta clave, para protegerla contra usos desde otros servidores.');
+   if($selectedType!=='whatsapp'&&array_intersect($scopes,['whatsapp:send','whatsapp:bulk','whatsapp:status','whatsapp:templates:read','whatsapp:calls:config']))throw new RuntimeException('Los permisos WhatsApp requieren un canal WhatsApp.');if($selectedType==='whatsapp'&&in_array('messages:bulk',$scopes,true))throw new RuntimeException('Para lotes WhatsApp seleccione el permiso WhatsApp masivo.');$requiredIps=ZynkoAccessPolicy::validatedIpList((string)($_POST['allowed_ips']??''));if(!$requiredIps)throw new RuntimeException('Indica la IP pública de salida del sistema que usará esta clave, para protegerla contra usos desde otros servidores.');
    $pdo->prepare('INSERT INTO api_keys(tenant_id,uuid,name,key_prefix,key_hash,scopes_json,expires_at,channel_id,delivery_mode,created_at) VALUES(?,?,?,?,?,?,?,?,?,NOW())')->execute([$tid,uuid4(),$name,$prefix,hash('sha256',$plain),json_encode($scopes,JSON_UNESCAPED_SLASHES),$expires,$channelId,$mode]);$keyId=(int)$pdo->lastInsertId();$origins=ZynkoAccessPolicy::validatedOriginList((string)($_POST['allowed_origins']??''));$ips=$requiredIps;$rate=max(10,min(5000,(int)($_POST['rate_limit_per_minute']??120)));$pdo->prepare('INSERT INTO api_client_policies(api_key_id,tenant_id,allowed_origins_json,allowed_ips_json,rate_limit_per_minute,require_https,active) VALUES(?,?,?,?,?,?,1)')->execute([$keyId,$tid,json_encode($origins,JSON_UNESCAPED_SLASHES),json_encode($ips,JSON_UNESCAPED_SLASHES),$rate,isset($_POST['require_https'])?1:0]);jsonOut(true,'Clave API creada. Cópiala ahora: se mostrará una sola vez.',['api_key'=>$plain,'scopes'=>$scopes]);
   }
   if($action==='api_key_policy_save'){
@@ -1501,23 +1526,25 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
    $newChannel=(int)($_POST['channel_id']??$keyRecord['channel_id']);if($newChannel<1)throw new RuntimeException('Seleccione un canal autorizado.');
    $chCheck=$pdo->prepare('SELECT type FROM channels WHERE id=? AND tenant_id=?');$chCheck->execute([$newChannel,$tid]);$newType=(string)$chCheck->fetchColumn();if($newType===''||!zynkoPlanAllowsChannel($planCtx,$newType))throw new RuntimeException('El canal seleccionado no pertenece a la empresa o no está permitido por su plan.');
    $newExpiry=$keyRecord['expires_at'];$rawExpiry=trim((string)($_POST['expires_at']??''));if($rawExpiry!==''){ $when=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$rawExpiry);if(!$when||$when->format('Y-m-d\TH:i')!==$rawExpiry||$when->getTimestamp()<=time())throw new RuntimeException('Indique una fecha de vencimiento futura válida.');$newExpiry=$when->format('Y-m-d H:i:s'); }
-   if($scopes!==null&&$newType!=='whatsapp'&&array_intersect($scopes,['whatsapp:send','whatsapp:bulk','whatsapp:status','whatsapp:calls:config']))throw new RuntimeException('Los permisos WhatsApp requieren un canal WhatsApp.');
+   if($scopes!==null&&$newType!=='whatsapp'&&array_intersect($scopes,['whatsapp:send','whatsapp:bulk','whatsapp:status','whatsapp:templates:read','whatsapp:calls:config']))throw new RuntimeException('Los permisos WhatsApp requieren un canal WhatsApp.');
    if($scopes!==null&&$newType==='whatsapp'&&in_array('messages:bulk',$scopes,true))throw new RuntimeException('Para lotes WhatsApp utilice el permiso WhatsApp masivo.');
    $mode=(string)($_POST['delivery_mode']??$keyRecord['delivery_mode']);if(!in_array($mode,['inbox','independent'],true))throw new RuntimeException('Modo de envío inválido.');if($mode==='inbox'&&!zynkoPlanAllowsModule($planCtx,'inbox'))throw new RuntimeException('El plan no incluye bandeja.');$origins=ZynkoAccessPolicy::validatedOriginList((string)($_POST['allowed_origins']??''));$ips=ZynkoAccessPolicy::validatedIpList((string)($_POST['allowed_ips']??''));if($newChannel>0&&!$ips)throw new RuntimeException('Esta clave necesita al menos una IP/CIDR autorizada.');$rate=max(10,min(5000,(int)($_POST['rate_limit_per_minute']??120)));$pdo->beginTransaction();try{$lock=$pdo->prepare('SELECT id FROM api_keys WHERE id=? AND tenant_id=? AND revoked_at IS NULL FOR UPDATE');$lock->execute([$id,$tid]);if(!$lock->fetchColumn())throw new RuntimeException('La clave API no está disponible.');if($scopes!==null)$pdo->prepare('UPDATE api_keys SET scopes_json=? WHERE id=? AND tenant_id=?')->execute([json_encode($scopes,JSON_UNESCAPED_SLASHES),$id,$tid]);$pdo->prepare('UPDATE api_keys SET name=?,channel_id=?,expires_at=?,delivery_mode=? WHERE id=? AND tenant_id=?')->execute([$newName,$newChannel,$newExpiry,$mode,$id,$tid]);$pdo->prepare('INSERT INTO api_client_policies(api_key_id,tenant_id,allowed_origins_json,allowed_ips_json,rate_limit_per_minute,require_https,active) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE allowed_origins_json=VALUES(allowed_origins_json),allowed_ips_json=VALUES(allowed_ips_json),rate_limit_per_minute=VALUES(rate_limit_per_minute),require_https=VALUES(require_https),active=VALUES(active)')->execute([$id,$tid,json_encode($origins,JSON_UNESCAPED_SLASHES),json_encode($ips,JSON_UNESCAPED_SLASHES),$rate,isset($_POST['require_https'])?1:0,isset($_POST['active'])?1:0]);$pdo->commit();}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}jsonOut(true,'Política de seguridad y permisos de la clave API actualizados.');
   }
   if($action==='api_key_rotate'){
+   require_once $root.'/app/Support/ApiIntegration.php';
    if(!in_array($_SESSION['user']['role']??'',['owner','admin'],true)&&!isPlatformOwner())throw new RuntimeException('No autorizado.');
    $id=(int)($_POST['api_key_id']??0);if($id<1)throw new RuntimeException('Identificador de clave API inválido.');
 
    $pdo->beginTransaction();
    try{
-    $lock=$pdo->prepare('SELECT id,name,scopes_json,expires_at,channel_id,delivery_mode FROM api_keys WHERE id=? AND tenant_id=? AND revoked_at IS NULL FOR UPDATE');$lock->execute([$id,$tid]);$old=$lock->fetch(PDO::FETCH_ASSOC);
+    ApiIntegration::lockTenant($pdo,$tid);
+    $lock=$pdo->prepare('SELECT id,name,scopes_json,expires_at,channel_id,delivery_mode,integration_id FROM api_keys WHERE id=? AND tenant_id=? AND revoked_at IS NULL FOR UPDATE');$lock->execute([$id,$tid]);$old=$lock->fetch(PDO::FETCH_ASSOC);
     if(!$old)throw new RuntimeException('La clave API no existe, ya fue revocada o no pertenece a esta empresa.');
     $policy=$pdo->prepare('SELECT allowed_origins_json,allowed_ips_json,rate_limit_per_minute,require_https,active FROM api_client_policies WHERE api_key_id=? AND tenant_id=?');$policy->execute([$id,$tid]);$saved=$policy->fetch(PDO::FETCH_ASSOC);
     if(!$saved)throw new RuntimeException('La clave no tiene una política de seguridad válida. Edite y guarde su política antes de generar otra.');
     $prefix='zk_'.bin2hex(random_bytes(5));$plain=$prefix.'.'.bin2hex(random_bytes(24));
     $expires=!empty($old['expires_at'])&&strtotime($old['expires_at'])>time()?$old['expires_at']:date('Y-m-d H:i:s',time()+90*86400);
-    $pdo->prepare('INSERT INTO api_keys(tenant_id,uuid,name,key_prefix,key_hash,scopes_json,expires_at,channel_id,delivery_mode,created_at) VALUES(?,?,?,?,?,?,?,?,?,NOW())')->execute([$tid,uuid4(),$old['name'],$prefix,hash('sha256',$plain),$old['scopes_json'],$expires,$old['channel_id'],$old['delivery_mode']]);
+    $pdo->prepare('INSERT INTO api_keys(tenant_id,uuid,name,key_prefix,key_hash,scopes_json,expires_at,channel_id,delivery_mode,integration_id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,NOW())')->execute([$tid,uuid4(),$old['name'],$prefix,hash('sha256',$plain),$old['scopes_json'],$expires,$old['channel_id'],$old['delivery_mode'],ApiIntegration::id($old)]);
     $newId=(int)$pdo->lastInsertId();
     $pdo->prepare('INSERT INTO api_client_policies(api_key_id,tenant_id,allowed_origins_json,allowed_ips_json,rate_limit_per_minute,require_https,active) VALUES(?,?,?,?,?,?,?)')->execute([$newId,$tid,$saved['allowed_origins_json'],$saved['allowed_ips_json'],$saved['rate_limit_per_minute'],$saved['require_https'],$saved['active']]);
     $pdo->prepare('UPDATE api_keys SET revoked_at=NOW() WHERE id=? AND tenant_id=? AND revoked_at IS NULL')->execute([$id,$tid]);
@@ -1833,6 +1860,22 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    if(!in_array($_SESSION['user']['role']??'',['owner','admin'],true))throw new RuntimeException('No autorizado.');
    if(empty($_SESSION['channel_csrf'])||!hash_equals((string)$_SESSION['channel_csrf'],(string)($_POST['channel_csrf']??'')))throw new RuntimeException('Actualiza la página antes de continuar.');
   }
+  if(in_array($action,['threads_oauth_start','threads_sync','threads_insights','threads_publish'],true)){
+   if(zynkoIsImpersonating()||!in_array($_SESSION['user']['role']??'',['owner','admin'],true))throw new RuntimeException('No autorizado.');
+   if(empty($_SESSION['channel_csrf'])||!hash_equals((string)$_SESSION['channel_csrf'],(string)($_POST['channel_csrf']??'')))throw new RuntimeException('Actualiza la página antes de continuar.');
+   $id=(int)($_POST['id']??0);$uid=(int)$_SESSION['user']['id'];
+   $connector=new ThreadsConnector($pdo,envConfig(zynkoEnvFile($root)));
+   if($action==='threads_oauth_start'){
+     $flow=$connector->start($tid,$uid,$id,session_id());$_SESSION['threads_oauth_flow']=$flow['flow'];
+     jsonOut(true,'Autorice la cuenta en Threads.',['url'=>$flow['url']]);
+   }
+   if($action==='threads_sync')jsonOut(true,'Sincronización pública completada.',['count'=>$connector->sync($tid,$id)]);
+   if($action==='threads_insights')jsonOut(true,'Estadísticas autorizadas consultadas.',['metrics'=>$connector->insights($tid,$id,(string)($_POST['provider_id']??''))]);
+   if(($_POST['public_confirm']??'')!=='1')throw new RuntimeException('Confirme la publicación pública.');
+   $provider=$connector->publish($tid,$id,$uid,(string)($_POST['request_id']??''),MessageFormat::encode(trim((string)($_POST['body']??'')),'threads'));
+   zynkoPlatformAudit($pdo,'threads_post_published',$tid,$uid,['channel_id'=>$id,'provider_id'=>$provider]);
+   jsonOut(true,'Threads confirmó la publicación.',['provider_id'=>$provider]);
+  }
   if($action==='channel_metrics'){
     require_once $root.'/app/Services/ChannelMetrics.php';$days=max(1,min(90,(int)($_POST['days']??7)));$target=(int)($_POST['tenant_id']??$tid);if($target!==$tid&&!isMainOwnerOnly())throw new RuntimeException('No autorizado.');$data=ChannelMetrics::tenant($pdo,$target,$days);if(isMainOwnerOnly()&&(string)($_POST['platform']??'')==='1')$data['platform']=ChannelMetrics::platform($pdo,$days);
     header('Cache-Control: no-store');header('Content-Type: application/json; charset=utf-8');echo json_encode(['ok'=>true,'message'=>'Actividad consultada.','data'=>$data],JSON_UNESCAPED_UNICODE);exit;
@@ -1843,13 +1886,30 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
   }
   if($action==='channel_save'){
    $type=preg_replace('/[^a-z0-9_-]/','',strtolower($_POST['type']??''));if(!zynkoPlanAllowsChannel($planCtx,$type))throw new RuntimeException('Este canal no está incluido en tu plan actual.');
+   if($type==='threads'){
+     if(zynkoIsImpersonating())throw new RuntimeException('No autorizado.');
+     $connector=new ThreadsConnector($pdo,envConfig(zynkoEnvFile($root)));
+     $out=$connector->save($tid,(int)($_POST['id']??0),trim((string)($_POST['name']??'')),trim((string)($_POST['token']??'')));
+     zynkoPlatformAudit($pdo,'threads_token_verified',$tid,(int)$_SESSION['user']['id'],['channel_id'=>$out['channel_id']]);
+     jsonOut(true,'Token y cuenta de Threads verificados. Se habilitaron las funciones concedidas.',$out);
+   }
    if(in_array($type,['messenger','instagram','whatsapp'],true)&&!isMainOwnerOnly()&&!($type==='whatsapp'&&($_POST['provider_mode']??'')==='qr_bridge'))throw new RuntimeException('Utiliza la vinculación oficial de Meta.');
    $cq=$pdo->prepare('SELECT connector_ready,visible,linkable,name catalog_name FROM channel_connector_catalog WHERE code=? LIMIT 1');$cq->execute([$type]);$connector=$cq->fetch();if(!$connector||(int)$connector['connector_ready']!==1)throw new RuntimeException('Este canal todavía no tiene un conector funcional implementado.');
    $name=trim($_POST['name']??'');if($name==='')throw new RuntimeException('Ingresa el nombre del canal.');
    $id=max(0,(int)($_POST['id']??0));$old=[];$wasExisting=$id>0;
+   $createId=(string)($_POST['create_id']??'');
+   if($createId!==''&&!preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/D',$createId))throw new RuntimeException('Identificador de solicitud inválido.');
    $pdo->beginTransaction();
    try{
    $pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE')->execute([$tid]);
+   if(!$id&&$createId!==''){
+     $retry=$pdo->prepare('SELECT id,status FROM channels WHERE tenant_id=? AND type=? AND uuid=?');
+     $retry->execute([$tid,$type,$createId]);
+     if($saved=$retry->fetch()){
+       $pdo->commit();
+       jsonOut(true,'La configuración anterior ya se guardó.',['channel_id'=>(int)$saved['id'],'validation_required'=>$saved['status']!=='connected']);
+     }
+   }
    if($id){$st=$pdo->prepare('SELECT * FROM channels WHERE tenant_id=? AND type=? AND id=? FOR UPDATE');$st->execute([$tid,$type,$id]);$old=$st->fetch();if(!$old)throw new RuntimeException('Canal no encontrado.');}
 
    zynkoPlanRequireConnection($pdo,$tid,zynkoPlanContext($pdo,$tid,isPlatformOwner()),$type,$id);
@@ -1882,14 +1942,14 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    if($providerMode==='qr_bridge'){$st=$pdo->prepare("SELECT id FROM channels WHERE id<>? AND type='whatsapp' AND JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.session_id'))=? LIMIT 1");$st->execute([$id,$settings['session_id']]);if($st->fetchColumn())throw new RuntimeException('La sesión QR ya está asignada a otro canal.');}
    elseif(in_array($type,['whatsapp','messenger','instagram','x'],true)&&$ident!==''){$st=$pdo->prepare("SELECT id FROM channels WHERE id<>? AND type=? AND COALESCE(NULLIF(external_phone_id,''),external_account_id)=? AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.provider_mode')),'')<>'qr_bridge' LIMIT 1");$st->execute([$id,$type,$ident]);if($st->fetchColumn())throw new RuntimeException('El activo ya está vinculado a otro canal.');}
    if($type==='whatsapp'&&$providerMode!=='qr_bridge'){$waba=(string)($settings['business_id']??'');if($waba==='')$waba=$account;if($waba!==''){$st=$pdo->prepare("SELECT id FROM channels WHERE tenant_id<>? AND type='whatsapp' AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.provider_mode')),'')<>'qr_bridge' AND (external_account_id=? OR JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.business_id'))=?) LIMIT 1");$st->execute([$tid,$waba,$waba]);if($st->fetchColumn())throw new RuntimeException('La cuenta de WhatsApp ya está asignada a otra empresa.');}}
-   if($id){$changed=$token!==''||$account!==(string)($old['external_account_id']??'')||$phone!==(string)($old['external_phone_id']??'')||!empty($_POST['meta_app_secret'])||(!empty($_POST['verify_token'])&&$settings['verify_token']!==($previous['verify_token']??''));
+   if($id){$changed=$token!==''||$account!==(string)($old['external_account_id']??'')||$phone!==(string)($old['external_phone_id']??'')||!empty($_POST['meta_app_secret'])||($settings['meta_app_id']??'')!==($previous['meta_app_id']??'')||($settings['business_id']??'')!==($previous['business_id']??'')||(!empty($_POST['verify_token'])&&$settings['verify_token']!==($previous['verify_token']??''));
      $sql='UPDATE channels SET name=?,external_account_id=?,external_phone_id=?,display_address=?,settings_json=?,status=?'.($cipher?',token_ciphertext=?,token_expires_at=NULL':'').' WHERE id=? AND tenant_id=?';
      $args=[$name,$account,$phone,$display,json_encode($settings,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),$changed?'pending':$old['status']];if($cipher)$args[]=$cipher;$args[]=$id;$args[]=$tid;$pdo->prepare($sql)->execute($args);
-   }else{$pdo->prepare("INSERT INTO channels(tenant_id,uuid,type,name,external_account_id,external_phone_id,display_address,token_ciphertext,settings_json,status) VALUES(?,?,?,?,?,?,?,?,?, 'pending')")->execute([$tid,uuid4(),$type,$name,$account,$phone,$display,$cipher,json_encode($settings,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)]);$id=(int)$pdo->lastInsertId();}
+   }else{$pdo->prepare("INSERT INTO channels(tenant_id,uuid,type,name,external_account_id,external_phone_id,display_address,token_ciphertext,settings_json,status) VALUES(?,?,?,?,?,?,?,?,?, 'pending')")->execute([$tid,$createId?:uuid4(),$type,$name,$account,$phone,$display,$cipher,json_encode($settings,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)]);$id=(int)$pdo->lastInsertId();}
    $pdo->commit();
    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}finally{if(!empty($assetLock))$pdo->query("SELECT RELEASE_LOCK('zynko_channel_assets')");}
    try{$ownerContact=zynkoTenantOwner($pdo,$tid);if(!empty($ownerContact['email'])){require_once $root.'/app/Services/NotificationService.php';$label=(string)($connector['catalog_name']??$name);$msg='Se '.($wasExisting?'actualizó':'registró').' la configuración de '.$label.' para '.$ownerContact['company'].'. La conexión permanecerá pendiente hasta completar y validar la autorización oficial del proveedor.';(new NotificationService($pdo,$root))->sendChannelLifecycle(mainTenantId(),(string)$ownerContact['email'],'Configuración de canal actualizada',$msg,['tenant_id'=>$tid,'channel_type'=>$type,'channel_id'=>$id]);}}catch(Throwable $mailError){}
-   jsonOut(true,'Configuración del canal guardada. Usa Validar conexión para confirmar credenciales y activar el canal.',['channel_id'=>(int)$id]);
+   jsonOut(true,'Configuración del canal guardada.',['channel_id'=>(int)$id,'validation_required'=>!$wasExisting||$changed]);
   }
   if(in_array($action,['channel_qr_pair','channel_qr_unlink'],true)){
    $id=(int)($_POST['id']??0);$q=$pdo->prepare('SELECT * FROM channels WHERE id=? AND tenant_id=?');$q->execute([$id,$tid]);$channel=$q->fetch();if(!$channel||!zynkoPlanAllowsChannel($planCtx,'whatsapp'))throw new RuntimeException('Canal no autorizado.');$g=new ChannelProviderGateway($pdo,$root);
@@ -1902,6 +1962,15 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
   if(in_array($action,['channel_validate','channel_templates_list','channel_template_create','channel_template_update','channel_template_delete','channel_qr_pair','channel_qr_unlink','channel_x_start','channel_metrics','channel_cloud_register','channel_disconnect'],true)){
    $id=(int)($_POST['id']??0);$q=$pdo->prepare('SELECT * FROM channels WHERE id=? AND tenant_id=? LIMIT 1');$q->execute([$id,$tid]);$channel=$q->fetch();if(!$channel)throw new RuntimeException('Canal no encontrado.');if(!zynkoPlanAllowsChannel($planCtx,(string)$channel['type']))throw new RuntimeException('Canal no incluido en el plan.');
    $gateway=new ChannelProviderGateway($pdo,$root);$settings=ChannelSecurity::settings($channel);
+   if($channel['type']==='threads'){
+     if(zynkoIsImpersonating())throw new RuntimeException('No autorizado.');
+     $connector=new ThreadsConnector($pdo,envConfig(zynkoEnvFile($root)));
+     if($action==='channel_disconnect'){
+       $connector->disconnect($tid,$id);jsonOut(true,'Cuenta desvinculada de ZYNKO. Credencial local eliminada.');
+     }
+     if($action!=='channel_validate')throw new RuntimeException('Esta operación no está disponible en Threads.');
+     jsonOut(true,'Autorización de Threads e identidad verificadas.',$connector->validate($tid,$id));
+   }
    if($action==='channel_templates_list')jsonOut(true,'Plantillas consultadas.',$gateway->templates($channel,(string)($_POST['after']??'')));
    if(in_array($action,['channel_template_create','channel_template_update','channel_template_delete'],true)){
      if($action==='channel_template_delete'){if((string)($_POST['confirm']??'')!=='1')throw new RuntimeException('Confirme la eliminación.');$gateway->deleteTemplate($channel,(string)($_POST['template_id']??''));jsonOut(true,'Meta confirmó la eliminación de la plantilla.');}
@@ -1912,14 +1981,35 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    }
    if($action==='channel_cloud_register'){if(empty($settings['embedded_signup'])||!in_array(strtolower((string)(envConfig(zynkoEnvFile($root))['META_EMBEDDED_SIGNUP_ENABLED']??'0')),['1','true','yes'],true))throw new RuntimeException('Registro reservado al flujo Cloud autorizado.');$result=$gateway->registerCloud($channel,(string)($_POST['pin']??''));if(empty($result['success']))throw new RuntimeException('Meta no confirmó el registro.');$settings['registration_confirmed']=true;$pdo->prepare('UPDATE channels SET settings_json=? WHERE id=? AND tenant_id=?')->execute([json_encode($settings,JSON_UNESCAPED_SLASHES),$id,$tid]);jsonOut(true,'Registro confirmado por Meta. Valida el canal.');}
    if($action==='channel_disconnect'){$pdo->prepare("UPDATE channels SET status='disconnected' WHERE id=? AND tenant_id=?")->execute([$id,$tid]);jsonOut(true,'Canal desactivado localmente. Historial y credenciales conservados.');}
+   if(($_POST['automatic']??'')==='1'&&ChannelSecurity::mode($channel)==='qr_bridge'){
+     jsonOut(false,'Abre la vinculación por QR y confirma la sesión desde Dispositivos vinculados.',['next_action'=>'qr_pair']);
+   }
    zynkoPlanReserveReconnect($pdo,$tid,$planCtx,$channel);
    $result=$gateway->validate($channel);$ok=(bool)$result[0];
-   if($ok&&$channel['type']==='telegram'){$e=envConfig(zynkoEnvFile($root));$url=rtrim((string)($e['APP_URL']??''),'/').'/provider-webhook.php?channel='.rawurlencode($channel['uuid']);$secret=decryptSecret($settings['telegram_webhook_secret']??null,'webhook')?:decryptSecret($settings['verify_token']??null,'webhook');if(!preg_match('/^[A-Za-z0-9_-]{1,256}$/D',$secret))$secret=bin2hex(random_bytes(32));$settings['telegram_webhook_secret']=encryptSecret($secret,'webhook');
-     $pdo->prepare('UPDATE channels SET settings_json=? WHERE id=? AND tenant_id=?')->execute([json_encode($settings,JSON_UNESCAPED_SLASHES),$id,$tid]);$ok=$gateway->configureTelegramWebhook($channel,$url,$secret);if(!$ok)$result[1]='Telegram no confirmó el webhook.';}
+   if($ok&&$channel['type']==='telegram'){
+     $env=envConfig(zynkoEnvFile($root));
+     $url=rtrim((string)($env['APP_URL']??''),'/').'/provider-webhook.php?channel='.rawurlencode($channel['uuid']);
+     $secret=decryptSecret($settings['telegram_webhook_secret']??null,'webhook');
+     $webhook=$gateway->telegramWebhookInfo($channel);
+     $current=(string)($webhook['url']??'');
+     if($current!==''&&!hash_equals($current,$url)){
+       jsonOut(false,'Telegram tiene otro webhook activo. Revísalo con el responsable del bot.',['authorization_verified'=>true]);
+     }
+     if($current===''||empty($secret)){
+       if(($_POST['install_webhook']??'')!=='1'){
+         jsonOut(false,'Bot autorizado. Falta configurar el webhook de ZYNKO.',['authorization_verified'=>true,'next_action'=>'telegram_webhook']);
+       }
+       if(!str_starts_with($url,'https://'))throw new RuntimeException('Configura la URL pública HTTPS de ZYNKO antes de instalar el webhook.');
+       $secret=$secret?:bin2hex(random_bytes(32));
+       if(!$gateway->configureTelegramWebhook($channel,$url,$secret))throw new RuntimeException('Telegram no confirmó el webhook.');
+       $settings['telegram_webhook_secret']=encryptSecret($secret,'webhook');
+       $pdo->prepare('UPDATE channels SET settings_json=? WHERE id=? AND tenant_id=?')->execute([json_encode($settings,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES),$id,$tid]);
+     }
+   }
    if($ok&&!empty($settings['embedded_signup'])&&ChannelSecurity::mode($channel)==='meta_cloud'&&empty($settings['registration_confirmed'])){$ok=false;$result[1]='La cuenta está autorizada. Si es un número nuevo, completa Registrar número Cloud y valida nuevamente.';}
    if($ok&&$channel['type']==='whatsapp'){$display=(string)($result[2]['display_phone_number']??$result[2]['phone']??'');if($display!==''&&!ChannelIdentity::claim($pdo,$channel,$display)){$ok=false;$result[1]='El número ya está asociado a otro canal o no pudo confirmarse.';}}
    if($ok&&$channel['type']==='x'){$pdo->prepare("INSERT IGNORE INTO channel_oauth_accounts(channel_id,tenant_id,provider) VALUES(?,?,'x')")->execute([$id,$tid]);}
-   $pdo->prepare("UPDATE channels SET status=? WHERE id=? AND tenant_id=? AND status<>'disconnected'")->execute([$ok?'connected':'warning',$id,$tid]);if(!$ok)throw new RuntimeException((string)$result[1]);if(($channel['status']??'')!=='connected'){try{zynkoNotifyAdministrativeAction('channel_connected_event','Conexión validada correctamente.');}catch(Throwable $e){zynkoSystemLog('error','email_notifications','No se pudo procesar el aviso de canal conectado.');}}jsonOut(true,'Conexión validada correctamente. El canal quedó conectado.');
+   $pdo->prepare("UPDATE channels SET status=? WHERE id=? AND tenant_id=? AND status<>'disconnected'")->execute([$ok?'connected':'warning',$id,$tid]);if(!$ok)jsonOut(false,(string)$result[1],['next_action'=>!empty($settings['embedded_signup'])&&ChannelSecurity::mode($channel)==='meta_cloud'&&empty($settings['registration_confirmed'])?'cloud_registration':'review_credentials']);if(($channel['status']??'')!=='connected'){try{zynkoNotifyAdministrativeAction('channel_connected_event','Conexión validada correctamente.');}catch(Throwable $e){zynkoSystemLog('error','email_notifications','No se pudo procesar el aviso de canal conectado.');}}jsonOut(true,'Autorización e identidad verificadas. Confirma la mensajería con un intercambio real en Bandeja.',['authorization_verified'=>true,'messaging_verified'=>false]);
   }
   if($action==='automation_flow_save'){
    $name=mb_substr(trim((string)($_POST['name']??'')),0,160);$trigger=preg_replace('/[^a-z0-9_-]/','',strtolower((string)($_POST['trigger_type']??'message_received')));$channel=preg_replace('/[^a-z0-9_-]/','',strtolower((string)($_POST['channel_type']??'all')));$status=(string)($_POST['status']??'draft');$condition=mb_substr(trim((string)($_POST['condition_value']??'')),0,1000);$actionType=preg_replace('/[^a-z0-9_-]/','',strtolower((string)($_POST['action_type']??'nivo_reply')));$actionValue=mb_substr(trim((string)($_POST['action_value']??'')),0,5000);
@@ -2163,7 +2253,16 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    $vals=[$channelId,$name,$enabled,$position,$displayMode,max(0,min(200,(int)($_POST['offset_x']??24))),max(0,min(200,(int)($_POST['offset_y']??24))),$color,$launcher,$sound,trim($_POST['welcome_title']??'¡Hola! Soy NIVO'),trim($_POST['assistant_subtitle']??''),trim($_POST['welcome_message']??'¿En qué puedo ayudarte hoy?'),isset($_POST['ask_name'])?1:0,isset($_POST['ask_email'])?1:0,$required,$privacy,$privacyText,$privacyUrl,$multi,json_encode($experience,JSON_UNESCAPED_UNICODE)];
    if($id){$sql="UPDATE webchat_widgets SET channel_id=?,name=?,enabled=?,position=?,display_mode=?,offset_x=?,offset_y=?,accent_color=?,launcher_label=?,sound_enabled=?,welcome_title=?,assistant_subtitle=?,welcome_message=?,ask_name=?,ask_email=?,profile_required=?,privacy_enabled=?,privacy_text=?,privacy_url=?,allow_multiple_domains=?,experience_json=? WHERE id=? AND tenant_id=?";$pdo->prepare($sql)->execute([...$vals,$id,$tid]);}
    else{$key=bin2hex(random_bytes(20));$sql="INSERT INTO webchat_widgets(channel_id,name,enabled,position,display_mode,offset_x,offset_y,accent_color,launcher_label,sound_enabled,welcome_title,assistant_subtitle,welcome_message,ask_name,ask_email,profile_required,privacy_enabled,privacy_text,privacy_url,allow_multiple_domains,experience_json,public_key,tenant_id,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";$pdo->prepare($sql)->execute([...$vals,$key,$tid,(int)$_SESSION['user']['id']]);$id=(int)$pdo->lastInsertId();}
-   jsonOut(true,'Configuración de NIVO Web Chat guardada.',['widget_id'=>$id]);
+   $verification=$pdo->prepare("SELECT w.enabled, EXISTS (
+       SELECT 1 FROM webchat_installations i WHERE i.tenant_id=w.tenant_id AND i.widget_id=w.id
+       AND i.enabled=1 AND i.installation_key<>'' AND i.domain<>''
+   ) AS authorized_site FROM webchat_widgets w JOIN channels c ON c.id=w.channel_id AND c.tenant_id=w.tenant_id
+      WHERE w.id=? AND w.tenant_id=? AND c.type='webchat'");
+   $verification->execute([$id,$tid]);$state=$verification->fetch();
+   $ready=!empty($state['enabled'])&&!empty($state['authorized_site']);
+   $detail=$ready?'Configuración local verificada. Prueba el widget desde el sitio autorizado.':
+       (empty($state['enabled'])?'Widget guardado y deshabilitado.':'Widget guardado. Autoriza un sitio antes de probar la conectividad.');
+   jsonOut(true,$detail,['widget_id'=>$id,'configuration_verified'=>(bool)$state,'authorized_site'=>$ready,'messaging_verified'=>false]);
   }
   if($action==='webchat_installation_add'){
    $wid=(int)($_POST['widget_id']??0);$domain=$normalizeWebchatDomain((string)($_POST['domain']??''));if($domain===''||!preg_match('/^[a-z0-9.-]+(?::\d+)?$/',$domain))throw new RuntimeException('Ingresa un dominio válido.');
@@ -2484,6 +2583,21 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
     $repeat();
    }
    $q=$pdo->prepare('SELECT ch.type,ch.status,ch.settings_json,c.status conversation_status,c.archived_at FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE c.id=? AND c.tenant_id=? AND c.deleted_at IS NULL AND c.api_only=0');$q->execute([$cid,$tid]);$sendChannel=$q->fetch();if(!$sendChannel||!zynkoPlanAllowsChannel($planCtx,(string)$sendChannel['type'])||($sendChannel['type']!=='webchat'&&$sendChannel['status']!=='connected')||(isset($noticeChat)&&(!in_array($sendChannel['conversation_status'],['open','pending'],true)||$sendChannel['archived_at']!==null)))throw new RuntimeException('Conversación o canal no disponible.');
+   if($sendChannel['type']==='threads'){
+     if(zynkoIsImpersonating()||($_POST['threads_public_confirm']??'')!=='1'||!$requestId||!empty($_FILES)
+        ||isset($_POST['structured_json'])||isset($_POST['notice_message'])||!empty($_POST['forward_message_id'])
+        ||!in_array($sendChannel['conversation_status'],['open','pending'],true)||$sendChannel['archived_at']!==null)
+         throw new RuntimeException('Abra la interacción de Threads y confirme que la respuesta será pública.');
+     $connector=new ThreadsConnector($pdo,envConfig(zynkoEnvFile($root)));
+     $target=$connector->publicTarget($tid,$cid,(int)($_POST['quote_message_id']??0));
+     if(!$target||$target['deleted'])throw new RuntimeException('La interacción pública ya no está disponible.');
+     $provider=$connector->publish($tid,(int)$target['channel_id'],$uid,str_replace('-','',$requestId),
+         MessageFormat::encode($body,'threads'),$target['provider_id']);
+     $sent=$pdo->prepare('SELECT message_id FROM threads_items WHERE tenant_id=? AND channel_id=? AND provider_id=?');
+     $sent->execute([$tid,$target['channel_id'],$provider]);$mid=(int)$sent->fetchColumn();
+     zynkoPlatformAudit($pdo,'threads_reply_published',$tid,$uid,['channel_id'=>(int)$target['channel_id'],'conversation_id'=>$cid,'provider_id'=>$provider]);
+     jsonOut(true,'Threads confirmó la respuesta pública.',['message_id'=>$mid,'message'=>$mid?zynkoRealtimeMessage($pdo,$tid,$mid):null]);
+   }
    $structured=null;$structuredChannel=null;$templateName=null;
    $quote=null;
    if(!empty($_POST['quote_message_id'])){

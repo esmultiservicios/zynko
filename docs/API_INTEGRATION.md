@@ -25,7 +25,7 @@ La política de la API Key (IP/CIDR, origen y vigencia) y la suscripción se val
 - `API_SCOPE_REQUIRED`: verifique los scopes del endpoint. Para la prueba de IZZY, use `channels:read` y `whatsapp:status`.
 - HTTP 503 / `API_PLAN_LOOKUP_FAILED`: ZYNKO no pudo consultar el estado comercial. Revise los registros del servidor y reintente la lectura.
 
-Valide primero Canales con HTTP 200 y `ok: true`. Luego pruebe Historial con la misma clave. Mantenga los envíos desactivados durante estas comprobaciones.
+Valide primero Canales con HTTP 200 y `ok: true`. Luego pruebe Historial con la credencial vigente de la misma integración. Mantenga los envíos desactivados durante estas comprobaciones.
 
 ### Configuración del integrador de llamadas de WhatsApp
 
@@ -110,14 +110,17 @@ For `v1/messages/send` and `v1/messages/receive`, use one `Idempotency-Key` per 
 |---|---|---|---|
 | GET | `v1/health` | Bearer válido y política permitida | Salud de la API autenticada; no es pública |
 | GET | `v1/channels` | `channels:read` (o scopes genéricos compatibles) | IDs y estado de canales visibles |
-| GET | `v1/whatsapp/history` | `whatsapp:status` | `page`, `per_page` (1-100), `q`; historial limitado a esa API Key |
+| GET | `v1/whatsapp/templates` | `whatsapp:templates:read` | Sin parámetros lista canales. Con `channel_id` y `after` consulta el catálogo aprobado por canal. [Vinculación y parámetros](CONTRATO_INTEGRACION_APLICACIONES.md#catálogo-de-plantillas-aprobadas). |
+| GET | `v1/whatsapp/history` | `whatsapp:status` | `page`, `per_page` (1-100), `q`; historial limitado a la integración y al canal autorizado |
 | GET | `v1/whatsapp/status` | `whatsapp:status` | `message_uuid` retornado por **esa misma API Key** |
 | POST | `v1/whatsapp/send` | `whatsapp:send` individual / `whatsapp:bulk` lote | `channel_id`, `to`, `message`/`template_id`/`attachments`, `Idempotency-Key` |
-| GET | `v1/messages/status` | `messages:send` o `messages:bulk` | `message_uuid`; ruta genérica heredada |
+| GET | `v1/messages/status` | `messages:send` o `messages:bulk` | `message_uuid`; ruta genérica, con historial de la integración y canal autorizado |
 | POST | `v1/messages/send` | `messages:send` | `channel_id`, `to`, `message` |
 | POST | `v1/messages/bulk` | `messages:bulk` | `channel_id`, `to[]` (2–100), `message`, `consent_confirmed`, `Idempotency-Key` |
 | POST | `v1/messages/receive` | `messages:receive` o compatibilidad `messages:send` | `channel_id`, `from`, `message`, `contact_name` opcional |
 | POST | `v1/nivo/context` | `nivo:context` | `query`; consulta contexto autorizado sin generar una respuesta conversacional; excluido en ZYNKO API |
+
+`GET v1/health` incluye `data.integration_id`. Rotar desde Canales → Integraciones conserva esta identidad al reemplazar y revocar la clave. Para reconciliar acuses con la credencial vigente, usar `GET v1/requests/status` con `operation`, `channel_id` y la cabecera `Idempotency-Key`. [Operaciones admitidas, permisos y estados](CONTRATO_INTEGRACION_APLICACIONES.md#consulta-por-identificador-de-solicitud).
 
 **Para POST**: `Content-Type: application/json`, JSON válido, Bearer y los scopes necesarios. Para `v1/whatsapp/send`, `Idempotency-Key` es obligatorio y debe ser diferente para cada operación; reintentar la *misma* operación con la misma clave/payload evita duplicados. HTTP **202** significa **en cola**, NO entregado. Consulte `status` y `history` posteriormente; el resultado real depende del proveedor, plantillas aprobadas, consentimiento y ventana de Meta.
 

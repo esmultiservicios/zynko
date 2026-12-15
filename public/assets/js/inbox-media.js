@@ -11,24 +11,36 @@
    visible.unobserve(target);
    const node=target.querySelector('audio,video');if(node&&!node.src)node.src=node.dataset.src;
  }),{rootMargin:'80px'});
- async function waveform(canvas,url){
-   if(!window.AudioContext)return;
+ function drawWave(canvas,peaks,fraction=1){
+   const width=canvas.clientWidth,height=canvas.clientHeight;
+   if(!width||!height||!peaks.length)return;
+   const ratio=window.devicePixelRatio||1;
+   canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
+   const pen=canvas.getContext('2d');
+   const step=canvas.width/peaks.length,bar=Math.max(1,Math.round(step*.52));
+   for(let index=0;index<peaks.length;index++){
+     const h=Math.max(Math.round(2*ratio),Math.round(Math.sqrt(peaks[index])*canvas.height*.88));
+     pen.fillStyle=index/peaks.length<fraction?'#0c9489':'#88abb5';
+     pen.fillRect(Math.round(index*step+(step-bar)/2),Math.round((canvas.height-h)/2),bar,h);
+   }
+ }
+ window.ZynkoDrawAudioWave=drawWave;
+ async function waveform(url){
+   if(!window.AudioContext)return null;
    let context;
    try{
      const response=await fetch(url,{credentials:'same-origin'});
-     if(!response.ok||Number(response.headers.get('Content-Length'))>5242880)return;
+     if(!response.ok||Number(response.headers.get('Content-Length'))>5242880)return null;
      context=new AudioContext();
      const data=(await context.decodeAudioData(await response.arrayBuffer())).getChannelData(0);
-     const pen=canvas.getContext('2d');pen.fillStyle='#78a6b2';
-     for(let i=0;i<80;i++){
+     return Array.from({length:80},(_,index)=>{
        let peak=0;
-       for(let j=Math.floor(i*data.length/80);j<(i+1)*data.length/80;j+=4)peak=Math.max(peak,Math.abs(data[j]));
-       const h=Math.max(1,Math.sqrt(peak)*48);
-       pen.fillRect(i*4,24-h/2,2,h);
-     }
-     canvas.hidden=false;
-   }catch{ /* Native progress remains available for formats Web Audio cannot decode. */ }
-   finally{context?.close()}
+       const end=Math.floor((index+1)*data.length/80);
+       for(let j=Math.floor(index*data.length/80);j<end;j+=4)peak=Math.max(peak,Math.abs(data[j]));
+       return peak;
+     });
+   }catch{return null}
+   finally{if(context)void context.close().catch(()=>{});}
  }
  function intelligence(box,url,video){
    const params=new URL(url,location.href).searchParams;
@@ -84,7 +96,21 @@
    const seek=range(t('Posición','Position'),1,0),volume=range(t('Volumen','Volume'),1,1);
    seek.disabled=true;
    const time=el('small','','0:00 / –:––'),timeline=el('div','av-time'),canvas=el('canvas');
-   canvas.width=320;canvas.height=48;canvas.hidden=true;timeline.append(canvas,seek,time);
+   canvas.hidden=true;
+   const wave=el('div','av-wave-track');wave.append(canvas,seek);timeline.append(wave,time);
+   let peaks;
+   const redraw=()=>{if(peaks)drawWave(canvas,peaks,media.duration>0?media.currentTime/media.duration:0)};
+   const prepare=async()=>{
+     if(video||canvas.dataset.read||!Number.isFinite(media.duration)||media.duration>600)return;
+     canvas.dataset.read='1';
+     peaks=await waveform(inline);
+     if(peaks&&canvas.isConnected){
+       canvas.hidden=false;wave.classList.add('has-wave');redraw();
+     }
+   };
+   media.addEventListener('durationchange',prepare);
+   const resize=new ResizeObserver(redraw);resize.observe(wave);
+   box.zynkoStopObserving=()=>resize.disconnect();
    const error=el('small','av-error');error.setAttribute('role','status');
    const fail=()=>error.textContent=t('Formato incompatible o archivo no disponible. Prueba la descarga.','Unsupported format or unavailable file. Try downloading.');
    media.onerror=fail;
@@ -92,22 +118,30 @@
    play.onclick=toggle;
    media.onplay=()=>{
      if(active!==media)active?.pause();active=media;
-     if(!video&&media.duration<=600&&!canvas.dataset.read){canvas.dataset.read='1';waveform(canvas,inline)}
+     void prepare();
    };
    const update=()=>{
      time.textContent=clock(media.currentTime)+' / '+clock(media.duration);
      if(Number.isFinite(media.duration)&&media.duration>0){seek.max=media.duration;seek.disabled=false;seek.value=media.currentTime}
      play.firstChild.className='fa-solid fa-'+(media.paused?'play':'pause');
      play.title=media.paused?t('Reproducir','Play'):t('Pausar','Pause');play.setAttribute('aria-label',play.title);
-     box.classList.toggle('playing',!media.paused);
+     box.classList.toggle('playing',!media.paused);redraw();
    };
    for(const event of ['timeupdate','durationchange','play','pause','ended'])media.addEventListener(event,update);
    seek.oninput=()=>media.currentTime=+seek.value;volume.oninput=()=>media.volume=+volume.value;
    speed.onclick=()=>{media.playbackRate=media.playbackRate===2?1:media.playbackRate+.5;speed.lastChild.textContent=media.playbackRate+'×'};
-   const controls=el('div','av-actions');volume.className='av-volume';controls.append(speed,el('i','fa-solid fa-volume-high'),volume);
+   const controls=el('div','av-actions');volume.className='av-volume';
+   if(video)controls.append(speed,el('i','fa-solid fa-volume-high'),volume);
+   else{
+     const volumeMenu=el('details','av-volume-menu'),toggle=el('summary','av-control');
+     toggle.title=t('Volumen','Volume');toggle.setAttribute('aria-label',toggle.title);
+     toggle.append(el('i','fa-solid fa-volume-high'));volumeMenu.append(toggle,volume);
+     controls.append(speed,volumeMenu);
+   }
    bar.append(play,timeline);
    box.classList.add(video?'av-video-player':'av-audio-player');
-   box.append(media,bar,controls,error);
+   if(!video)bar.append(controls);
+   box.append(media,bar,error);
    if(video){
      const expand=button('up-right-and-down-left-from-center',t('Ampliar','Expand')),full=button('expand',t('Pantalla completa','Full screen'));
      controls.append(expand,full);
@@ -183,7 +217,7 @@
    for(const record of records){
      for(const node of record.addedNodes)if(node.nodeType===1&&node.isConnected)enhance(node);
      for(const node of record.removedNodes)if(node.nodeType===1&&!node.isConnected){
-       for(const media of node.querySelectorAll('.av-player audio,.av-player video')){visible.unobserve(media.parentElement);media.pause();if(media===active)active=null}
+       for(const media of [...(node.matches?.('.av-player audio,.av-player video')?[node]:[]),...node.querySelectorAll('.av-player audio,.av-player video')]){visible.unobserve(media.parentElement);media.closest('.av-player')?.zynkoStopObserving?.();media.pause();if(media===active)active=null}
      }
    }
  }).observe(document.body,{childList:true,subtree:true});

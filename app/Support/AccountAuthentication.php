@@ -353,6 +353,7 @@ function zynkoHandleSecuritySettings(): void
                         zynkoSecurityLibraries();
                         if($security->verify($id,$code,time())===null)throw new RuntimeException('El segundo factor es incorrecto o venció.');
                     }
+                    $previousContext=zynkoSessionContext();
                     session_regenerate_id(true);
                     $_SESSION['zynko_security_recent']=['user'=>$id,'tenant'=>$tenant,'session'=>$sid,'until'=>time()+300];
                     $notice='Identidad confirmada. Puedes completar la operación sensible durante los próximos cinco minutos.';
@@ -461,6 +462,10 @@ function zynkoHandleSecuritySettings(): void
             zynkoSecurityNotify($user,'Actividad de seguridad en ZYNKO',$notice);
         }
         $location='?page=security'.($returnPanel!==''?'&security_panel='.$returnPanel:'');
+        if($json&&$action==='security_reauthenticate'){
+            zynkoSecuritySettingsResponse(200,['ok'=>true,'location'=>$location,
+                'session_rotation'=>['previous'=>$previousContext,'context'=>zynkoSessionContext()]]);
+        }
         if($json&&($returnPanel==='sesiones'||$action==='security_cancel_setup')){
             zynkoSecuritySettingsResponse(200,['ok'=>true,'message'=>zynkoSecuritySettingsText($notice),'location'=>$location]);
         }

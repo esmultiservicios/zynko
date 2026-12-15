@@ -105,9 +105,11 @@
     get('#inboxShareTitle').textContent=title;
     get('.modal-head small').textContent=subtitle;
     get('.modal-head .modal-close')?.remove();
+    get('.modal-head output')?.remove();
+    modal.classList.remove('is-capturing');
     const dismiss=button('fa-xmark','',close,'modal-close');
     dismiss.setAttribute('aria-label',t('Cerrar','Close'));
-    get('.modal-head').append(dismiss);
+    if(!active.inline)get('.modal-head').append(dismiss);
     active.urls.splice(0).forEach(URL.revokeObjectURL);
     body.replaceChildren(); footer.replaceChildren();
   }
@@ -195,7 +197,7 @@
       owner.inline=true;owner.form.classList.add('inbox-recording');
       panel('record',t('Nota de voz','Voice note'),t('Lista para enviar','Ready to send'));
       window.ZynkoPreviewRecording(body,url(content.files[0]));
-      footer.append(button('fa-trash',t('Descartar','Discard'),close),
+      footer.append(button('fa-trash',t('Descartar','Discard'),close,'danger'),
         button('fa-rotate',t('Volver a grabar','Record again'),()=>void recorder()),
         button('fa-paper-plane',content.id?t('Consultar o reintentar','Check or retry'):t('Enviar','Send'),e=>submit(owner,content,e.currentTarget),'primary'));
       return;
@@ -359,7 +361,7 @@
     if(!mime)return;
     present('inline');
     owner.inline=true;owner.form.classList.add('inbox-recording');
-    panel('record',labelFor('record'),t('Permiso del micrófono','Microphone access'));
+    panel('record',t('Permiso del micrófono','Microphone access'));
     footer.append(cancel());
     const stream=await device(owner,{audio:true,video:false});
     if(!stream||active!==owner)return;
@@ -371,26 +373,26 @@
       const wave=document.createElement('canvas');wave.width=440;wave.height=64;
       wave.setAttribute('aria-hidden','true');
       const timer=document.createElement('output');
-      body.append(timer,wave);
+      modal.classList.add('is-capturing');get('.modal-head').append(timer);body.append(wave);
       const audio=window.AudioContext?new AudioContext():null;
       owner.audio=audio;
       const analyser=audio?.createAnalyser();
       if(analyser){audio.createMediaStreamSource(stream).connect(analyser);void audio.resume().catch(()=>{});}
       const samples=new Uint8Array(analyser?.fftSize||0);
-      const canvas=wave.getContext('2d');
+      const peaks=new Float32Array(64);
       const duration=()=>elapsed+(recording.state==='recording'?performance.now()-segment:0);
       function tick(){
         const seconds=Math.floor(duration()/1000);
         timer.textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
         if(analyser&&recording.state==='recording'){
           analyser.getByteTimeDomainData(samples);
-          canvas.clearRect(0,0,440,64);canvas.fillStyle='#0c9489';
-          for(let i=0;i<55;i++){
+          const stride=Math.floor(samples.length/peaks.length);
+          for(let i=0;i<peaks.length;i++){
             let peak=0;
-            for(let j=0;j<32;j++)peak=Math.max(peak,Math.abs(samples[i*32+j]-128));
-            const height=Math.min(60,2+peak);
-            canvas.fillRect(i*8,32-height/2,4,height);
+            for(let j=0;j<stride;j++)peak=Math.max(peak,Math.abs(samples[i*stride+j]-128)/128);
+            peaks[i]=peak;
           }
+          window.ZynkoDrawAudioWave(wave,peaks);
         }
         owner.frame=requestAnimationFrame(tick);
       }
@@ -413,14 +415,14 @@
       recording.onerror=()=>{stopInputs(owner);close();showNotify('error',labelFor('record'),t('No se pudo grabar el audio.','Audio could not be recorded.'));};
       const pause=button('fa-pause',t('Pausar','Pause'),()=>{
         if(recording.state==='recording'){
-          elapsed=duration();recording.pause();get('.modal-head small').textContent=t('Grabación en pausa','Recording paused');pause.innerHTML='<i class="fa-solid fa-play"></i> '+t('Continuar','Resume');
+          elapsed=duration();recording.pause();get('#inboxShareTitle').textContent=t('Grabación en pausa','Recording paused');pause.innerHTML='<i class="fa-solid fa-play"></i> '+t('Continuar','Resume');
         }else if(recording.state==='paused'){
-          segment=performance.now();recording.resume();get('.modal-head small').textContent=t('Grabando audio','Recording audio');pause.innerHTML='<i class="fa-solid fa-pause"></i> '+t('Pausar','Pause');
+          segment=performance.now();recording.resume();get('#inboxShareTitle').textContent=t('Grabando audio','Recording audio');pause.innerHTML='<i class="fa-solid fa-pause"></i> '+t('Pausar','Pause');
         }
       });
-      footer.replaceChildren(button('fa-trash',t('Descartar','Discard'),close),pause,
+      footer.replaceChildren(button('fa-trash',t('Descartar','Discard'),close,'danger'),pause,
         button('fa-stop',t('Detener','Stop'),()=>{if(recording.state!=='inactive')recording.stop();},'primary'));
-      get('.modal-head small').textContent=t('Grabando audio','Recording audio');
+      get('#inboxShareTitle').textContent=t('Grabando audio','Recording audio');
       recording.start(500);segment=performance.now();tick();
     }catch(_){
       stopInputs(owner);close();

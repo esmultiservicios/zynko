@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [edge, origin, evidence] = process.argv.slice(2);
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder } = JSON.parse(input);
+const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder, channelPremium, threads } = JSON.parse(input);
 const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
 const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
     '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
@@ -89,6 +89,106 @@ try {
         return true;
     })()`);
     await waitFor("location.search.includes('dashboard') && document.readyState === 'complete'", 'authenticated dashboard');
+    if(threads){
+        if(evidence)await mkdir(evidence,{recursive:true});
+        const capture=async name=>{
+            if(evidence)await writeFile(join(evidence,name+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        };
+        const viewport=async(width,dark)=>{
+            await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+            await evaluate("applyZynkoTheme('"+(dark?'dark':'light')+"')");
+        };
+        for(const width of [1440,820,390])for(const dark of [false,true]){
+            const suffix=width+(dark?'-dark':'');
+            await navigate('?page=channels&threads_channel='+threads.id+'#threads-activity');
+            await waitFor("document.readyState==='complete' && Boolean(document.querySelector('#threads-activity [data-threads-publish]'))",'Threads workspace');
+            await viewport(width,dark);
+            await evaluate("document.querySelector('#threads-activity').scrollIntoView()");
+            await capture('threads-activity-'+suffix);
+            const geometry=await evaluate("(()=>{const p=document.querySelector('#threads-activity'),r=p.getBoundingClientRect();return {viewport:innerWidth,left:r.left,right:r.right,width:r.width,scroll:p.scrollWidth,doc:document.documentElement.scrollWidth,wide:[...document.querySelectorAll('main *')].filter(el=>el.getClientRects().length && el.getBoundingClientRect().right>innerWidth+1).slice(0,5).map(el=>el.className||el.id||el.tagName)}})()");
+            if(geometry.left < -1||geometry.right>geometry.viewport+1||geometry.scroll>geometry.width+2)throw Error('Threads workspace overflow at '+suffix+' '+JSON.stringify(geometry));
+            await evaluate("document.querySelector('.channel-config[data-channel=threads]').click();true");
+            await waitFor("document.querySelector('#channelModal.open') && !document.querySelector('#threadsOAuthStart').hidden",'Premium Threads configuration');
+            if(!await evaluate("(()=>{const r=document.querySelector('#channelModal .modal-card').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1})()"))throw Error('Threads modal overflow at '+suffix);
+            await capture('threads-config-'+suffix);
+            await evaluate("document.querySelector('#channelModal .modal-close').click();true");
+            await navigate('?page=inbox&conversation='+threads.conversation);
+            await waitFor("document.readyState==='complete' && Boolean(document.querySelector('#messageForm[data-threads-public] .zynko-rte-editor'))",'Threads public Inbox');
+            await viewport(width,dark);
+            if(!await evaluate("(()=>{const f=document.querySelector('#messageForm'),b=f.querySelector('.composer-send-btn');return !f.querySelector('#attachBtn')&&!b.disabled&&b.scrollWidth<=b.clientWidth+2})()"))throw Error('Incorrect public composer layout at '+suffix);
+            await capture('threads-inbox-'+suffix);
+        }
+        await evaluate("(()=>{const f=document.querySelector('#messageForm');const input=f.elements.body;input.value='QA confirmación pública';input.zynkoRender();f.requestSubmit();return true})()");
+        await waitFor("Boolean(document.querySelector('.zynko-dialog[aria-modal]'))",'public reply confirmation');
+        await capture('threads-confirmacion-390-dark');
+        await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+        await waitFor("!document.querySelector('.zynko-dialog[aria-modal]') && document.querySelector('#messageInput').value==='QA confirmación pública'",'cancel retains public draft');
+        if(errors.length)throw Error(errors.join('\n'));
+        console.log('OK authenticated Edge Threads Channels and Inbox at 1440/820/390 in both themes, public confirmation and cancel');
+        throw Error('QA_MEDIA_COMPLETE');
+    }
+    if(channelPremium){
+        if(evidence)await mkdir(evidence,{recursive:true});
+        await navigate('?page=channels');
+        await waitFor("document.readyState==='complete' && document.querySelector('.channel-config[data-channel=instagram]')",'Instagram settings');
+        for(const width of [1920,1440,1024,820,390])for(const dark of [false,true]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+            await evaluate("applyZynkoTheme('"+(dark?'dark':'light')+"');document.querySelector('.channel-config[data-channel=instagram]').click()");
+            await waitFor("document.querySelector('#channelModal.open') && document.querySelector('#channelAttentionMode + .select2-container .select2-selection')",'visible Select2');
+            if(!await evaluate("(()=>{const q=s=>document.querySelector(s),h=s=>q(s).getBoundingClientRect().height;const box=q('#channelModal .modal-card').getBoundingClientRect();return h('#channelConfigName')===40&&h('#channelAttentionMode + .select2-container .select2-selection')===40&&h('#channelAccessToken')===40&&box.left>=0&&box.right<=innerWidth+1&&!q('#channelExternalPhone').getClientRects().length})()"))throw Error('Unequal channel control dimensions or Instagram overflow at '+width);
+            if(evidence)await writeFile(join(evidence,'instagram-'+width+(dark?'-dark':'')+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            await evaluate("document.querySelector('#channelModal .modal-close').click()");
+        }
+        await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+        await evaluate("document.querySelector('.channel-config[data-channel=instagram]').click();true");
+        for(const [token,state] of [['qa-invalid-token','Autorización'],['qa-forbidden-token','permisos'],['qa-outage-token','HTTP'],['qa-valid-token','intercambio real']]){
+            await evaluate("document.querySelector('#channelAccessToken').value="+JSON.stringify(token)+";document.querySelector('#channelForm').requestSubmit();true");
+            await waitFor("document.querySelector('[name=current_password]:focus') || (!document.querySelector('#channelConfigSubmit').disabled && document.querySelector('#channelConnectionDetail').textContent)",'authorization or automatic result');
+            if(await evaluate("document.activeElement.name==='current_password'")){
+                await evaluate("document.activeElement.value="+JSON.stringify(password)+";true");
+                await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+            }
+            try{await waitFor("document.querySelector('#channelConnectionDetail').textContent.includes("+JSON.stringify(state)+") && !document.querySelector('#channelConfigSubmit').disabled",'automatic provider validation for '+state);}
+            catch(error){throw Error(error.message+' '+JSON.stringify(await evaluate("({url:location.search, dialog:document.querySelector('.zynko-dialog-validation:not([hidden])')?.textContent, dialogTitle:document.querySelector('.zynko-dialog[aria-modal] [id^=zynko-dialog-title]')?.textContent, state:document.querySelector('#channelConnectionDetail')?.textContent,notice:[...document.querySelectorAll('.zynko-notify-copy')].map(x=>x.textContent)})"))+' '+errors.join(' '));}
+        }
+        await evaluate("document.querySelector('#channelValidateCurrent').click()");
+        await waitFor("document.querySelector('#channelConnectionState').textContent==='Conexión verificada'",'manual retry');
+        if(evidence)await writeFile(join(evidence,'instagram-validado.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        await navigate('?page=channels');
+        await waitFor("document.readyState==='complete' && document.querySelector('.channel-config[data-channel=telegram]')",'configured channels');
+        for(const [provider,mode] of [['whatsapp','meta_cloud'],['whatsapp','meta_coexistence'],['messenger','messenger'],['telegram','telegram']]){
+            await evaluate("Array.from(document.querySelectorAll('.channel-config')).find(b=>b.dataset.channel==="+JSON.stringify(provider)+" && JSON.parse(b.dataset.config).provider_mode==="+JSON.stringify(mode)+").click()");
+            await waitFor("document.querySelector('#channelModal.open') && document.querySelector('#channelProviderMode').value==="+JSON.stringify(mode),'provider-specific form '+mode);
+            if(!await evaluate("Boolean(document.querySelector('#channelBusinessId').getClientRects().length)==="+String(provider==='whatsapp')))throw Error('Wrong business ID visibility for '+mode);
+            if(evidence)await writeFile(join(evidence,mode+'-1440.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            await evaluate("document.querySelector('#channelModal .modal-close').click()");
+        }
+        await evaluate("document.querySelector('.channel-config[data-channel=telegram]').click()");
+        await evaluate("(()=>{const f=document.querySelector('#channelForm');f.elements.id.value='0';f.elements.name.value='QA Telegram retry';f.elements.token.value='qa-telegram-token';f.requestSubmit();return true})()");
+        await waitFor("!document.querySelector('#channelInstallWebhook').hidden && !document.querySelector('#channelConfigSubmit').disabled",'new Telegram config requires explicit webhook action');
+        const firstId=await evaluate("document.querySelector('#channelForm [name=id]').value");
+        await evaluate("(()=>{const f=document.querySelector('#channelForm');f.elements.id.value='0';f.elements.token.value='qa-telegram-token';f.requestSubmit();return true})()");
+        await waitFor("!document.querySelector('#channelConfigSubmit').disabled && document.querySelector('#channelForm [name=id]').value==="+JSON.stringify(firstId),'same channel after retried create');
+        await navigate('?page=dashboard');
+        await waitFor("document.readyState==='complete' && window.Swal",'dashboard');
+        const openIdentity="window.qaIdentity=null;zynkoConfirmOperationIdentity({requires_factor:false},document.querySelector('meta[name=zynko-identity-csrf]').content).then(result=>qaIdentity=result);true";
+        await evaluate(openIdentity);
+        await waitFor("document.activeElement.name==='current_password'",'automatic password focus');
+        await evaluate("document.activeElement.value='qa-wrong-password';true");
+        const enter={type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13};
+        await command('Input.dispatchKeyEvent',enter);
+        await waitFor("document.querySelector('.zynko-dialog-validation:not([hidden])')?.textContent && document.activeElement.name==='current_password'",'rejected password refocus');
+        await evaluate("document.activeElement.value="+JSON.stringify(password)+";true");
+        await command('Input.dispatchKeyEvent',enter);
+        await waitFor("window.qaIdentity===true && !document.querySelector('.zynko-dialog-overlay')",'correct password by Enter');
+        await evaluate(openIdentity);
+        await waitFor("document.activeElement.name==='current_password'",'password focus on reopen');
+        await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+        await waitFor("window.qaIdentity===false",'Escape cancels identity dialog');
+        if(errors.length)throw Error(errors.join('\n'));
+        console.log('OK channel controls and provider outcomes via simulated transport, real identity confirmation via Enter');
+        throw Error('QA_MEDIA_COMPLETE');
+    }
     if(reminder){
         await command('Emulation.setDeviceMetricsOverride',{width:1440,height:990,deviceScaleFactor:1,mobile:false});
         await waitFor("document.querySelector('.zynko-notify-copy button')",'server reminder after sign-in');
@@ -172,7 +272,9 @@ try {
         console.log('OK Edge native notice, read/open/reply actions, focus, format, emoji, error retention and accepted reply');
         throw new Error('QA_MEDIA_COMPLETE');
     }else if(composeMedia){
-        for(const width of [1920,1440,820,390]){
+        if(evidence)await mkdir(evidence,{recursive:true});
+        const sharedScrollbars = "()=>{const parts=[document.querySelector('.conversation-scroll'),document.querySelector('#messages'),document.querySelector('.client360-details-body'),document.querySelector('#inboxShareModal')];const colors=parts.map(el=>getComputedStyle(el,'::-webkit-scrollbar-thumb').backgroundColor);return colors.every(color=>color===colors[0]&&color!=='rgba(0, 0, 0, 0)')&&parts.every(el=>getComputedStyle(el).scrollbarWidth==='auto'&&getComputedStyle(el,'::-webkit-scrollbar').width==='9px')}";
+        for(const width of [1920,1440,1024,820,390]){
             await command('Emulation.setDeviceMetricsOverride',{width,height:880,deviceScaleFactor:1,mobile:false});
             await navigate('?page=inbox&conversation=2');
             await waitFor("document.querySelector('#attachBtn') && window.ZynkoSendInboxContent",'multimedia composer');
@@ -202,6 +304,21 @@ try {
                 await waitFor("document.querySelector('#messageInput').value.startsWith('Antes 🧾 *IZZY*') && document.querySelector('.quick-reply-suggestions').hidden",'slash insertion without sending');
                 await evaluate("(()=>{const input=document.querySelector('#messageInput');input.value='';input.zynkoRender();document.querySelector('#quickReplyId').value='';return true})()");
             }
+            await waitFor("Array.from(document.querySelectorAll('.chat-head .chat-communication')).filter(b=>b.offsetWidth===34&&b.getAttribute('aria-disabled')==='true').length===3",'three compact disabled communication controls');
+            if(!await evaluate("(()=>{const boxes=[...document.querySelectorAll('.chat-communication,.inbox-more-menu summary')].map(b=>b.getBoundingClientRect());return boxes.every(b=>b.left>=0&&b.right<=innerWidth&&Math.abs(b.top-boxes[0].top)<=4)})()"))throw Error('Header buttons outside a single row at '+width);
+            await evaluate("document.querySelector('.inbox-more-menu summary').click()");
+            await waitFor("document.querySelector('.inbox-more-menu[open] [data-followup-focus]').getBoundingClientRect().width>0",'anchored conversation menu');
+            if(evidence)await writeFile(join(evidence,'encabezado-'+width+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            if(width===1440){
+                await evaluate("document.querySelector('[data-followup-focus]').click()");
+                await waitFor("document.querySelector('#client360DetailsModal.open') && document.querySelectorAll('.followup-alert-row').length===3",'follow-up opens in Cliente 360');
+                await evaluate("(()=>{const alert=document.querySelector('.followup-alerts'),body=alert.closest('.client360-details-body');body.scrollTop+=alert.getBoundingClientRect().top-body.getBoundingClientRect().top-10})()");
+                if(evidence)await writeFile(join(evidence,'medios-seguimiento.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+                await evaluate("document.querySelector('#client360DetailsModal .modal-close').click()");
+            }else{
+                await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+                await waitFor("!document.querySelector('.inbox-more-menu[open]')",'Escape closes conversation menu');
+            }
             await evaluate("window.qaPick=0;document.addEventListener('click',e=>{if(e.target.type==='file'){qaPick++;e.preventDefault()}});document.querySelector('#attachBtn').click()");
             if(await evaluate("qaPick || !document.querySelector('.zynko-rte-status [data-inbox-record]')"))throw Error('Clip opened file picker or microphone outside editor');;
             await waitFor("document.querySelectorAll('#inboxShareModal.open .inbox-share-tile').length>=5",'share menu');
@@ -212,7 +329,9 @@ try {
                 await mkdir(evidence,{recursive:true});
                 await writeFile(join(evidence,'menu-'+width+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
             }
+            if(!await evaluate('('+sharedScrollbars+')()'))throw Error('Inconsistent shared light scrollbars');
             await evaluate("applyZynkoTheme('dark');true");
+            if(!await evaluate('('+sharedScrollbars+')()'))throw Error('Inconsistent shared dark scrollbars');
             if(!await evaluate("document.querySelector('.inbox-share').getBoundingClientRect().right<=innerWidth"))throw Error('Dark menu overflow');
             if(evidence)await writeFile(join(evidence,'menu-'+width+'-dark.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
             await evaluate("document.querySelector('#inboxShareModal .modal-close').click();applyZynkoTheme('light')");
@@ -252,6 +371,7 @@ try {
         await evaluate("document.querySelector('#messageInput').value='QA draft preserved';document.querySelector('[data-inbox-record]').click()");
         await waitFor("document.querySelector('#inboxShareModal canvas')",'recording waveform');
         await delay(1400);
+        if(evidence)await writeFile(join(evidence,'grabacion-390.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
         await evaluate("document.querySelector('#inboxShareModal .fa-pause').parentElement.click()");
         await delay(300);
         await evaluate("document.querySelector('#inboxShareModal .fa-play').parentElement.click()");
@@ -265,7 +385,11 @@ try {
             await waitFor("!document.querySelector('#inboxShareModal.open')",'send complete');
             if(await evaluate("document.querySelector('#messageInput').value")!=='QA draft preserved')throw Error('Composer draft lost');
         };
+        await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:2,mobile:false});
+        await waitFor("document.querySelector('#inboxShareModal .av-wave-track canvas').width>=document.querySelector('#inboxShareModal .av-wave-track canvas').clientWidth*2",'DPR-aware waveform');
+        const voiceHeight=await evaluate("document.querySelector('#inboxShareModal').getBoundingClientRect().height");
         if(evidence)await writeFile(join(evidence,'vista-audio.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        if(voiceHeight>190)throw Error('Voice panel not compact: '+voiceHeight);
         await send('QA multimedia audio');
         await evaluate("document.querySelector('#attachBtn').click();document.querySelector('.inbox-share-tile.tone-camera').click()");
         await waitFor("document.querySelector('#inboxShareModal video')?.videoWidth>0",'live camera preview');
@@ -304,7 +428,7 @@ try {
         await send('QA multimedia video');
 
         if(errors.length)throw Error(errors.join('\n'));
-        console.log('OK Edge authenticated media menu at 1920/1440/820/390, virtual microphone and camera, audio/video playback and private Web Chat sends');
+        console.log('OK Edge authenticated media menu and shared scrollbars at 1920/1440/1024/820/390, virtual microphone and camera, audio/video playback and private Web Chat sends');
         throw new Error('QA_MEDIA_COMPLETE');
     }else if(mediaOnly){
         if(evidence)await mkdir(evidence,{recursive:true});

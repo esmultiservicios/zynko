@@ -1289,3 +1289,60 @@ CREATE TABLE IF NOT EXISTS conversation_followup_delivery (
     KEY idx_followup_worker (state,due_utc),
     KEY idx_followup_recipient (tenant_id,user_id,state)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- v2.31.198 followup commercial context
+SET @zynko_followup_context_sql = IF(
+    EXISTS(SELECT 1 FROM information_schema.COLUMNS
+           WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_followups' AND COLUMN_NAME='commercial_context'),
+    'DO 0',
+    'ALTER TABLE conversation_followups ADD COLUMN commercial_context JSON NULL'
+);
+PREPARE zynko_followup_context FROM @zynko_followup_context_sql;
+EXECUTE zynko_followup_context;
+DEALLOCATE PREPARE zynko_followup_context;
+SET @zynko_followup_context_sql = NULL;
+
+-- v2.31.198 Threads public interactions.
+CREATE TABLE IF NOT EXISTS threads_items (
+ tenant_id BIGINT UNSIGNED NOT NULL, channel_id BIGINT UNSIGNED NOT NULL,
+ provider_id VARCHAR(30) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ kind ENUM('post','reply','mention','published_reply') NOT NULL,
+ root_id VARCHAR(30) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ username VARCHAR(120) NOT NULL DEFAULT '', permalink VARCHAR(512) NOT NULL DEFAULT '',
+ body TEXT NULL, occurred_utc DATETIME NULL, deleted TINYINT(1) NOT NULL DEFAULT 0,
+ conversation_id BIGINT UNSIGNED NULL, message_id BIGINT UNSIGNED NULL,
+ replies_cursor VARCHAR(2048) CHARACTER SET ascii NULL, checked_utc DATETIME NULL,
+ PRIMARY KEY(channel_id,provider_id),
+ KEY idx_threads_tenant(tenant_id,channel_id,kind,occurred_utc,provider_id),
+ KEY idx_threads_check(channel_id,kind,deleted,checked_utc,provider_id),
+ KEY idx_threads_conversation(tenant_id,conversation_id,kind,deleted)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS threads_publications (
+ channel_id BIGINT UNSIGNED NOT NULL, tenant_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
+ request_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ intent_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+ state ENUM('sending','published','rejected','uncertain') NOT NULL DEFAULT 'sending',
+ provider_id VARCHAR(30) CHARACTER SET ascii COLLATE ascii_bin NULL,
+ created_utc DATETIME NOT NULL,
+ PRIMARY KEY(channel_id,request_id), KEY idx_threads_publication_tenant(tenant_id,channel_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS threads_data_requests (
+ confirmation CHAR(64) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+ completed_utc DATETIME NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- End Threads public interactions.
+
+-- v2.31.198 API integration identity.
+-- NULL identifies the root credential. Rotations retain the original root, including after revocation.
+SET @ddl=(SELECT IF(COUNT(*)=0,'ALTER TABLE api_keys ADD COLUMN integration_id BIGINT UNSIGNED NULL','SELECT 1')
+  FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='api_keys' AND COLUMN_NAME='integration_id');
+PREPARE zynko_api_ddl FROM @ddl;
+EXECUTE zynko_api_ddl;
+DEALLOCATE PREPARE zynko_api_ddl;
+SET @ddl=(SELECT IF(COUNT(*)=0,'ALTER TABLE api_keys ADD INDEX idx_api_keys_integration(tenant_id,integration_id,id)','SELECT 1')
+  FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='api_keys' AND INDEX_NAME='idx_api_keys_integration');
+PREPARE zynko_api_ddl FROM @ddl;
+EXECUTE zynko_api_ddl;
+DEALLOCATE PREPARE zynko_api_ddl;

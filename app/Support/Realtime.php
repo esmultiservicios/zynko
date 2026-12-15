@@ -201,7 +201,8 @@ function zynkoInboxMessages(PDO $pdo,int $tenant,int $conversation,int $user=0,?
                 (SELECT so.payload_json FROM channel_structured_outbox so WHERE so.tenant_id=m.tenant_id AND so.message_id=m.id AND JSON_UNQUOTE(JSON_EXTRACT(so.payload_json,'$.kind'))='location')
             END AS outgoing_location,(s.message_id IS NOT NULL) starred,
             (m.external_message_id LIKE 'wamid.%' OR EXISTS (SELECT 1 FROM channel_message_receipts rr
-                WHERE rr.tenant_id=m.tenant_id AND rr.message_id=m.id AND rr.provider_id LIKE 'wamid.%')) provider_replyable,
+                WHERE rr.tenant_id=m.tenant_id AND rr.message_id=m.id AND rr.provider_id LIKE 'wamid.%')
+            OR (tr.origin IN ('threads_reply','threads_mention','threads_published_reply') AND m.external_message_id LIKE 'threads:%')) provider_replyable,
             $projection
         FROM messages m LEFT JOIN users u ON u.id=m.sender_user_id
         LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id

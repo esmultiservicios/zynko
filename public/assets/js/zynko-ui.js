@@ -81,14 +81,81 @@
       for(const [k,v] of Object.entries(options.inputAttributes||{})){if(/^(?:autocomplete|autocapitalize|spellcheck|maxlength|minlength|inputmode|pattern|min|max|step|required|aria-[a-z-]+)$/i.test(k))input.setAttribute(k,String(v));}
       if(options.inputValue!==undefined)input.value=String(options.inputValue??'');field.append(input);content.append(field);
     }
+    const credentialField=field=>field instanceof HTMLInputElement
+      &&(field===input||dialogPasswords.includes(field)||field.autocomplete==='one-time-code');
+    const dialogPasswords=[...content.querySelectorAll('input[type=password]')];
+    for(const password of dialogPasswords){
+      if(password.closest('.channel-credential-group'))continue;
+      const group=document.createElement('span');
+      group.className='channel-credential-group zynko-dialog-credential';
+      password.before(group);group.append(password);
+      const reveal=document.createElement('button');
+      reveal.type='button';reveal.className='soft channel-credential-button';
+      const label=uiText('Mostrar contraseña','Show password');
+      reveal.setAttribute('aria-label',label);reveal.title=label;
+      reveal.setAttribute('aria-pressed','false');
+      reveal.innerHTML='<i class="fa-solid fa-eye" aria-hidden="true"></i>';
+      reveal.addEventListener('click',()=>{
+        const show=password.type==='password';
+        password.type=show?'text':'password';
+        const title=show?uiText('Ocultar contraseña','Hide password'):label;
+        reveal.setAttribute('aria-label',title);reveal.title=title;
+        reveal.setAttribute('aria-pressed',String(show));
+        reveal.firstChild.classList.toggle('fa-eye',!show);
+        reveal.firstChild.classList.toggle('fa-eye-slash',show);
+      });
+      group.append(reveal);
+    }
     content.querySelectorAll('textarea:not([data-message-format])').forEach(x=>x.setAttribute('data-no-rte','1'));
     if(!content.childNodes.length)content.hidden=true;
     dismissFloatingUI(overlay);
     document.body.appendChild(overlay);document.body.classList.add('zynko-dialog-open');
     let settled=false,busy=false,timer=null;
     const finish=(kind,value)=>{if(settled)return;settled=true;clearTimeout(timer);document.removeEventListener('keydown',key,true);try{options.willClose?.(popup)}catch(_){}if(window.jQuery&&jQuery.fn.select2)jQuery(popup).find('select.select2-hidden-accessible').select2('destroy');if(activeDialog?.overlay===overlay){activeDialog=parent;if(parent){parent.overlay.inert=false;parent.overlay.removeAttribute('aria-hidden');}}overlay.classList.remove('open');overlay.remove();if(!document.querySelector('.zynko-dialog-overlay'))document.body.classList.remove('zynko-dialog-open');if(previous?.isConnected&&!previous.closest('[hidden]'))try{previous.focus({preventScroll:true})}catch(_){}resolve({isConfirmed:kind==='confirm',isDenied:kind==='deny',isDismissed:kind==='dismiss',value});};
-    const confirm=async()=>{if(busy||settled)return;busy=true;const btn=overlay.querySelector('.zynko-dialog-confirm');if(btn)btn.disabled=true;validation.hidden=true;try{let value=input?input.value:undefined;if(input&&!input.checkValidity()){Swal.showValidationMessage(input.validationMessage);input.focus();return;}if(options.inputValidator){const msg=await options.inputValidator(value);if(msg){Swal.showValidationMessage(msg);input?.focus();return;}}if(options.preConfirm){const v=await options.preConfirm(value);if(v===false||!validation.hidden)return;if(v!==undefined)value=v;}finish('confirm',value);}catch(e){Swal.showValidationMessage(e?.message||uiText('No se pudo completar.','Unable to complete the action.'));}finally{busy=false;if(btn)btn.disabled=false;}};
+    const confirm=async()=>{
+      if(busy||settled)return;
+      busy=true;
+      const btn=overlay.querySelector('.zynko-dialog-confirm');
+      const icon=btn?.querySelector('i');
+      const iconClass=icon?.className;
+      const loading=Boolean(options.showLoaderOnConfirm);
+      if(btn)btn.disabled=true;
+      if(loading){
+        popup.setAttribute('aria-busy','true');
+        if(icon)icon.className='fa-solid fa-spinner fa-spin';
+        overlay.querySelectorAll('.zynko-dialog-cancel,.zynko-workspace-close').forEach(control=>control.disabled=true);
+      }
+      validation.hidden=true;
+      try{
+        let value=input?input.value:undefined;
+        if(input&&!input.checkValidity()){Swal.showValidationMessage(input.validationMessage);input.focus();return;}
+        if(options.inputValidator){
+          const message=await options.inputValidator(value);
+          if(message){Swal.showValidationMessage(message);input?.focus();return;}
+        }
+        if(options.preConfirm){
+          const result=await options.preConfirm(value);
+          if(result===false||!validation.hidden)return;
+          if(result!==undefined)value=result;
+        }
+        finish('confirm',value);
+      }catch(error){
+        Swal.showValidationMessage(error?.message||uiText('No se pudo completar.','Unable to complete the action.'));
+      }finally{
+        busy=false;
+        if(btn)btn.disabled=false;
+        if(loading){
+          popup.removeAttribute('aria-busy');
+          if(icon)icon.className=iconClass;
+          overlay.querySelectorAll('.zynko-dialog-cancel,.zynko-workspace-close').forEach(control=>control.disabled=false);
+        }
+        if(!settled&&!validation.hidden&&!content.contains(document.activeElement)){
+          (dialogPasswords[0]||input)?.focus({preventScroll:true});
+        }
+      }
+    };
     const key=e=>{if(settled||activeDialog?.overlay!==overlay)return;if(e.key==='Escape'){
+        if(busy){e.preventDefault();e.stopImmediatePropagation();return;}
         const selected=popup.querySelector('.select2-container--open');
         if(selected&&window.jQuery?.fn.select2){
           const select=selected.previousElementSibling;
@@ -98,14 +165,14 @@
           }
         }
         if(options.allowEscapeKey!==false){e.preventDefault();e.stopImmediatePropagation();finish('dismiss');return;}
-      }if(e.key==='Enter'&&!e.isComposing&&e.target===input&&input?.tagName!=='TEXTAREA'){e.preventDefault();e.stopImmediatePropagation();confirm();}if(e.key==='Tab'){const list=[...popup.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]')].filter(x=>x.getClientRects().length&&!x.hidden);if(list.length){const first=list[0],last=list[list.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}}};
+      }if(e.key==='Enter'&&!e.isComposing&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&credentialField(e.target)&&!popup.querySelector('.select2-container--open')){e.preventDefault();e.stopImmediatePropagation();confirm();}if(e.key==='Tab'){const list=[...popup.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href]')].filter(x=>x.getClientRects().length&&!x.hidden);if(list.length){const first=list[0],last=list[list.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}}};
     activeDialog={overlay,input,validation,finish};
     overlay.querySelector('.zynko-workspace-close')?.addEventListener('click',()=>{if(!busy)finish('dismiss')});overlay.querySelector('.zynko-dialog-confirm')?.addEventListener('click',confirm);overlay.querySelector('.zynko-dialog-cancel')?.addEventListener('click',()=>finish('dismiss'));overlay.querySelector('.zynko-dialog-deny')?.addEventListener('click',()=>finish('deny',input?.value));
     document.addEventListener('keydown',key,true);
     requestAnimationFrame(()=>{
       if(settled)return;
       overlay.classList.add('open');
-      try{options.didOpen?.(popup);window.ZynkoSearchSelects?.(popup)}catch(e){Swal.showValidationMessage(e?.message||'No se pudo abrir el formulario.');}
+      try{options.didOpen?.(popup);window.ZynkoSearchSelects?.(popup);if(!popup.contains(document.activeElement))dialogPasswords[0]?.focus({preventScroll:true});}catch(e){Swal.showValidationMessage(e?.message||'No se pudo abrir el formulario.');}
     });
     if(Number(options.timer)>0)timer=setTimeout(()=>finish('dismiss'),Number(options.timer));
   });

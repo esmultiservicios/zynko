@@ -1,7 +1,16 @@
-# ZYNKO v2.31.197 · Bandeja omnicanal
+# ZYNKO v2.31.198 · Bandeja omnicanal
+
+**Actualización desde v2.31.197.** Aplicar los bloques de contexto comercial, Threads e identidad de integración API del SQL consolidado durante mantenimiento. Ejecutar el preflight antes de activar el candidato. Mantener el consumidor de seguimientos por minuto. [Publicación y validación de canales](docs/CPANEL_GIT_DEPLOYMENT.md).
+
+El catálogo REST `GET v1/whatsapp/templates` permite vincular plantillas aprobadas por canal con el permiso `whatsapp:templates:read`. [Contrato de integración](docs/CONTRATO_INTEGRACION_APLICACIONES.md#catálogo-de-plantillas-aprobadas).
+
+La rotación de una clave API conserva los acuses, la idempotencia y el historial de su integración. Obtener el identificador en `v1/health` y conciliar acuses mediante `v1/requests/status`. [Contrato común](docs/CONTRATO_INTEGRACION_APLICACIONES.md).
+
 
 **Actualización desde v2.31.196.** Publicar el candidato con el preflight habitual. Esta versión reutiliza las tablas, respuestas institucionales y tarea de seguimientos existentes. [Continuidad y validación](docs/ZYNKO-2.31.165-r12-continuidad.md).
 
+
+NIVO reconoce turnos sociales sin consultar conocimiento y aplica la pausa configurada ante ecos externos verificables de Instagram. Threads integra actividad pública con autorización OAuth o token de usuario. [Configuración de Threads](docs/THREADS-198.md). [Continuidad y validación](docs/ZYNKO-2.31.165-r12-continuidad.md).
 
 Las reacciones se agrupan por mensaje cuando se dispone del identificador original. El clip abre el menú del canal y el micrófono se integra en el editor. Cliente 360° permite programar un aviso privado para un responsable.
 

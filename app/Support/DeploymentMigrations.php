@@ -92,11 +92,44 @@ final class ZynkoDeploymentMigrations
             else ++$newSteps;
         }
         if(isset($manifest['manual_followup_sha256'])){
-            $tail=$followStart===false?'':substr($newSql,$followStart);
+            $commercialStart=strpos($newSql,"\n-- v2.31.198 followup commercial context");
+            $tail=$followStart===false?'':substr($newSql,$followStart,$commercialStart===false?null:$commercialStart-$followStart);
             if(!$tail||hash('sha256',$tail)!==$manifest['manual_followup_sha256'])throw new DomainException('Cambió el delta de seguimiento.');
             self::verifyFollowups($db);
             $expectedTail.=$tail;
             if(str_contains($oldSql,$tail))$historicalTail.=$tail;
+            else ++$newSteps;
+        }
+        if(isset($manifest['manual_followup_context_sha256'])){
+            $threadsStart=strpos($newSql,"\n-- v2.31.198 Threads public interactions.");
+            $commercial=$commercialStart===false?'':substr($newSql,$commercialStart,$threadsStart===false?null:$threadsStart-$commercialStart);
+            if(!$commercial||hash('sha256',$commercial)!==$manifest['manual_followup_context_sha256']){
+                throw new DomainException('Cambió el delta de contexto comercial.');
+            }
+            self::verifyFollowupContext($db);
+            $expectedTail.=$commercial;
+            if(str_contains($oldSql,$commercial))$historicalTail.=$commercial;
+            else ++$newSteps;
+        }
+        if(isset($manifest['manual_threads_sha256'])){
+            $threadsStart=strpos($newSql,"\n-- v2.31.198 Threads public interactions.");
+            $integrationStart=strpos($newSql,"\n-- v2.31.198 API integration identity.");
+            $threads=$threadsStart===false?'':substr($newSql,$threadsStart,$integrationStart===false?null:$integrationStart-$threadsStart);
+            if(!$threads||hash('sha256',$threads)!==$manifest['manual_threads_sha256'])throw new DomainException('Cambió el delta manual de Threads.');
+            self::verifyThreads($db);
+            $expectedTail.=$threads;
+            if(str_contains($oldSql,$threads))$historicalTail.=$threads;
+            else ++$newSteps;
+        }
+        if(isset($manifest['manual_api_integration_sha256'])){
+            $start=strpos($newSql,"\n-- v2.31.198 API integration identity.");
+            $manual=$start===false?'':substr($newSql,$start);
+            if(!$manual||hash('sha256',$manual)!==$manifest['manual_api_integration_sha256']){
+                throw new DomainException('Cambió el delta de identidad de integración API.');
+            }
+            self::verifyApiIntegration($db);
+            $expectedTail.=$manual;
+            if(str_contains($oldSql,$manual))$historicalTail.=$manual;
             else ++$newSteps;
         }
         $baseLength=strlen($newSql)-strlen($expectedTail);
@@ -114,6 +147,33 @@ final class ZynkoDeploymentMigrations
             }
         }
         return $pending;
+    }
+
+    public static function verifyApiIntegration(PDO $db): void
+    {
+        $db->query('SELECT integration_id FROM api_keys LIMIT 0');
+        $index=$db->query("SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX)
+            FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+            AND TABLE_NAME='api_keys' AND INDEX_NAME='idx_api_keys_integration'")->fetchColumn();
+        if($index!=='tenant_id,integration_id,id')throw new DomainException('Verifique el índice de identidad de integración API.');
+    }
+
+    public static function verifyThreads(PDO $db): void
+    {
+        $db->query('SELECT tenant_id,channel_id,provider_id,root_id,message_id,replies_cursor,checked_utc FROM threads_items LIMIT 0');
+        $db->query('SELECT tenant_id,channel_id,request_id,state,provider_id FROM threads_publications LIMIT 0');
+        $db->query('SELECT confirmation,completed_utc FROM threads_data_requests LIMIT 0');
+        $keys=$db->query("SELECT TABLE_NAME,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX)
+            FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+            AND TABLE_NAME IN ('threads_items','threads_publications','threads_data_requests') AND INDEX_NAME='PRIMARY'
+            GROUP BY TABLE_NAME")->fetchAll(PDO::FETCH_KEY_PAIR);
+        if(($keys['threads_items']??'')!=='channel_id,provider_id'||($keys['threads_publications']??'')!=='channel_id,request_id'
+            ||($keys['threads_data_requests']??'')!=='confirmation')throw new DomainException('Verifique las claves de idempotencia del delta Threads.');
+    }
+
+    public static function verifyFollowupContext(PDO $db): void
+    {
+        $db->query('SELECT commercial_context FROM conversation_followups LIMIT 0');
     }
 
     public static function verifyFollowups(PDO $db): void

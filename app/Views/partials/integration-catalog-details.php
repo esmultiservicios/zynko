@@ -10,6 +10,7 @@ $restCapabilities=[
     'channels:read'=>['GET v1/channels',$it('Consultar canales','List channels')],
     'whatsapp:send'=>['POST v1/whatsapp/send',$it('Envío individual por WhatsApp','Individual WhatsApp send')],
     'whatsapp:bulk'=>['POST v1/whatsapp/send',$it('Envío masivo autorizado por WhatsApp','Authorized bulk WhatsApp send')],
+    'whatsapp:templates:read'=>['GET v1/whatsapp/templates',$it('Catálogo de plantillas aprobadas','Approved template catalog')],
     'whatsapp:status'=>['GET v1/whatsapp/status',$it('Consulta de estados de entrega','Read delivery status')],
     'nivo:context'=>['POST v1/nivo/context',$it('Consultar fuentes aprobadas de NIVO','Read approved NIVO sources')],
 ];

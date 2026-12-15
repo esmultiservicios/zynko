@@ -83,6 +83,37 @@ final class NivoEngine
         return '';
     }
 
+    /** Classify standalone social turns, leaving mixed questions to the ordinary context flow. */
+    private static function socialTurn(string $message): ?string
+    {
+        $text=trim(preg_replace('/[\pP\pS\pM]+/u',' ',self::norm($message))??'');
+        $text=preg_replace('/\s+/u',' ',$text)??$text;
+        $address='(?: (?:amigo|amiga|amiguito|amiguita|estimado|estimada|bro|mate|friend|equipo|team))?';
+        $patterns=[
+            'greeting'=>'(?:hola|buenas|buenos dias|buen dia|buenas tardes|buenas noches|hey|hello|hi|good morning|good afternoon)',
+            'thanks'=>'(?:(?:muchas |mil )?gracias(?: por (?:todo|la ayuda|su ayuda|tu ayuda|la informacion))?|thanks(?: a lot| for your help)?|thank you(?: very much| for your help)?)',
+            'farewell'=>'(?:adios|hasta luego|nos vemos|feliz dia|que tenga un buen dia|bye|goodbye|see you|have a good day)',
+            'pleasure'=>'(?:(?:es )?un gusto(?: conocerte| conocerle| saludarte| saludarle)?|mucho gusto|el gusto es mio|encantad[oa]|nice to meet you|pleased to meet you)',
+            'acknowledgement'=>'(?:ok(?:ay)?|entendido|entendida|de acuerdo|perfecto|excelente|comprendido|got it|understood|sounds good)',
+        ];
+        foreach($patterns as $kind=>$pattern){
+            if(preg_match('/^'.$pattern.$address.'$/uD',$text))return $kind;
+        }
+        return null;
+    }
+
+    private static function lastReplyWasHuman(PDO $pdo,int $tenantId,int $conversationId):bool
+    {
+        if($conversationId<=0)return false;
+        $q=$pdo->prepare("SELECT m.sender_type,t.origin FROM messages m
+            LEFT JOIN inbox_message_trace t ON t.tenant_id=m.tenant_id AND t.message_id=m.id
+            WHERE m.tenant_id=? AND m.conversation_id=? AND m.direction='out' AND m.meta_coexistence_revoked=0
+            AND m.status NOT IN ('failed','queued','retrying') ORDER BY m.id DESC LIMIT 1");
+        $q->execute([$tenantId,$conversationId]);
+        $row=$q->fetch();
+        return (bool)$row&&($row['sender_type']==='user'||in_array($row['origin'],['whatsapp_business','messenger_echo','instagram_echo'],true));
+    }
+
     private static function isGenericFollowUp(string $norm): bool
     {
         return (bool)preg_match('/\b(explicame|explica|cuentame|dime|detallame|ampliame|quiero saber|mas informacion|más informacion)?\s*(las|sus)?\s*(funciones|funcionalidades|caracteristicas|características|beneficios|como funciona|cómo funciona|como me ayuda|cómo me ayuda|para mi negocio|en mi negocio)\b/u',$norm);
@@ -479,7 +510,7 @@ final class NivoEngine
             $hours=json_decode($bot['business_hours_json']??'{}',true)?:[];
             if(!empty($policy['business_hours_only'])&&!self::inBusinessHours($hours)){
                 $result['reason']='outside_business_hours';$result['handoff']=true;
-                $result['reply']=trim((string)($hours['outside_message']??''))?:'En este momento estamos fuera del horario de atención. Dejé tu conversación pendiente para que una persona continúe contigo.';
+                $result['reply']=trim((string)($hours['outside_message']??''))?:'En este momento estamos fuera del horario de atención.';
                 return $result;
             }
             $blocked=array_values(array_filter(array_map([self::class,'norm'],preg_split('/[,\n]+/u',(string)($policy['blocked_keywords']??'')))));
@@ -522,13 +553,27 @@ final class NivoEngine
                 $attention['away_text']=$attention['away_en']??'';
                 $policy['_attention']=$attention;
             }
+            $social=self::socialTurn($message);
+            if($social&&$social!=='greeting'){
+                if($social==='acknowledgement'||self::lastReplyWasHuman($pdo,$tenantId,$conversationId)){
+                    $result['reason']='social_silent';
+                    return $result;
+                }
+                $socialEnglish=(bool)preg_match('/^(?:thanks|thank you|bye|goodbye|see you|have a good day|nice to meet you|pleased to meet you)\b/iu',trim($message));
+                $reply=match($social){
+                    'thanks'=>$socialEnglish?'You’re welcome.':'Con gusto.',
+                    'farewell'=>$socialEnglish?'Have a good day.':'Que tenga un buen día.',
+                    default=>$socialEnglish?'Nice to meet you too.':'El gusto es mío.',
+                };
+                return self::finish($pdo,$tenantId,$conversationId,array_replace($policy,['duplicate_guard'=>true]),$result,$reply,'social:'.$social,'high',false,'',$socialEnglish);
+            }
             $contextTopic=(!array_key_exists('topic_continuity',$policy)||!empty($policy['topic_continuity']))?self::recentConversationTopic($pdo,$tenantId,$conversationId):'';
             $genericFollowUp=self::isGenericFollowUp($norm);
             $effectiveNorm=$norm;
             if($genericFollowUp&&$contextTopic!==''&&!str_contains($effectiveNorm,$contextTopic))$effectiveNorm=trim($effectiveNorm.' '.$contextTopic);
             // V2.31.130: las respuestas comerciales ya no dependen de productos hardcodeados.
             // El orquestador multiempresa se ejecuta después de reglas explícitas del tenant.
-            $isGreeting=(bool)preg_match('/^(hola|buenas|buenos dias|buen dia|buenas tardes|buenas noches|hey|hello|hi)[\p{P}\p{S}\p{M}\s]*$/u',trim(preg_replace('/^[\p{P}\p{S}\p{M}\s]+/u','',$norm)));
+            $isGreeting=$social==='greeting';
             $isCapabilities=(bool)preg_match('/\b(que sabes hacer|que puedes hacer|en que puedes ayudar|como me puedes ayudar|tus funciones|tus capacidades|para que sirves|en que te especializas|cual es tu especialidad|cuales son tus especialidades|que haces|que puedes responder|que temas manejas|que temas conoces|como funcionas|que puedes explicarme)\b/u',$norm);
             $isIdentity=(bool)preg_match('/\b(quien eres|quien sos|que eres|eres un bot|eres una ia|eres ia|como te llamas|cual es tu nombre|quien es nivo|que es nivo)\b/u',$norm);
             if($isIdentity){
@@ -567,12 +612,10 @@ final class NivoEngine
 
             $handoffWords=array_values(array_filter(array_map([self::class,'norm'],explode(',',(string)($settings['handoff_keywords']??'agente, asesor, persona, humano, representante')))));
             if(self::explicitHandoffRequested($message,$handoffWords)){
-                if($attention)return self::finish($pdo,$tenantId,$conversationId,$policy,$result,
-                    $attention['transfer']?($english?'Your request is pending human assistance.':'Su solicitud queda pendiente de atención humana.'):($english?'I cannot transfer this conversation right now.':'En este momento no puedo transferir la conversación.'),
-                    'handoff','high',$attention['transfer'],$displayName,$english);
-                $hours=json_decode($bot['business_hours_json']??'{}',true)?:[];$inHours=self::inBusinessHours($hours);
-                $reply=$english?'Of course. I’ll hand this conversation over to a person from '.$companyName.'.':($inHours?'Claro. Te transfiero con una persona de '.$companyName.' para que continúe contigo.':($hours['outside_message']??'En este momento estamos fuera del horario de atención. Dejé tu conversación pendiente para que una persona continúe contigo.'));
-                return self::finish($pdo,$tenantId,$conversationId,$policy,$result,$reply,'handoff','high',true,$displayName,$english);
+                $requested=$attention['transfer']??true;
+                $reply=$requested?($english?'I received your request for human assistance.':'Recibí su solicitud de atención humana.')
+                    :($english?'Human transfer is unavailable right now.':'La transferencia humana no está disponible en este momento.');
+                return self::finish($pdo,$tenantId,$conversationId,$policy,$result,$reply,'handoff','high',$requested,$displayName,$english);
             }
 
             if($conversationId>0&&preg_match('/\b(error|falla|fallo|problema|caido|caida|interrupcion|outage|down|issue|no funciona|no puedo)\b/u',$norm)){
@@ -685,12 +728,6 @@ final class NivoEngine
             $handoff = ($attention['transfer']??true) && !empty($settings['auto_handoff'])
                 && ($consecutiveUnknown + 1 >= $unknownBefore);
 
-            if ($handoff) {
-                $fallback .= $english
-                    ? ' Your request is pending human assistance.'
-                    : ' Su solicitud queda pendiente de atención humana.';
-            }
-
             return self::finish($pdo,$tenantId,$conversationId,$policy,$result,$fallback,'fallback','low',$handoff,$displayName,$english);
         }catch(Throwable $e){
             $result['enabled']=true;
@@ -720,14 +757,19 @@ final class NivoEngine
                 $first=!$prior->fetchColumn();
             }
             if($source==='greeting'&&!$first)$reply=$english?'How can I help?':'¿En qué puedo ayudarle?';
-            if($first&&$p['welcome']&&$source!=='greeting'&&!preg_match('/^(?:¡?hola|hello|hi\b|soy nivo|i.m nivo)/iu',$reply)){
+            if($first&&$p['welcome']&&$source!=='greeting'&&!str_starts_with($source,'social:')&&!preg_match('/^(?:¡?hola|hello|hi\b|soy nivo|i.m nivo)/iu',$reply)){
                 $intro=$p['welcome_text']?:($english?'Welcome to '.$policy['_company'].'! I’m NIVO.':'¡Bienvenido a '.$policy['_company'].'! Soy NIVO.');
                 $reply=$intro.' '.$reply;
             }
-            if(!$policy['_open']&&$first&&$p['away_text']!=='')$reply=$p['away_text'].' '.$reply;
+            if(!$policy['_open']&&$first&&$p['away_text']!==''&&!str_starts_with($source,'social:'))$reply=$p['away_text'].' '.$reply;
         }
-        if(!empty($policy['direct_answer_mode']))$reply=preg_replace('/^(Con gusto|Claro|Por supuesto)\.\s*/u','',$reply)??$reply;
-        if(!empty($policy['avoid_repeat_intro'])&&$conversationId>0){try{$q=$pdo->prepare("SELECT body FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='out' AND sender_type='bot' ORDER BY id DESC LIMIT 1");$q->execute([$tenantId,$conversationId]);$last=trim((string)($q->fetchColumn()?:''));$firstCurrent=trim((string)(preg_split('/(?<=[.!?])\s+/u',$reply,2)[0]??''));$firstLast=trim((string)(preg_split('/(?<=[.!?])\s+/u',$last,2)[0]??''));if($firstCurrent!==''&&$firstLast!==''&&self::norm($firstCurrent)===self::norm($firstLast)){$reply=trim(mb_substr($reply,mb_strlen($firstCurrent)));}}catch(Throwable $ignore){}}
+        if(!str_starts_with($source,'social:')&&preg_match('/\b(?:transferir[ée]|te transfiero|le transfiero|(?:te|le|lo|la) comunicar(?:[ée]|[ií]a)|(?:voy a|vamos a) comunicar(?:le|te|lo|la)|dej[eé].{0,28}en cola|solicitud queda pendiente|hand (?:you|this conversation) over|transfer you)\b/iu',$reply)){
+            // Transfer status is issued by the channel after persisting the handoff.
+            $reply=$handoff?($english?'I received your request for human assistance.':'Recibí su solicitud de atención humana.')
+                :($english?'Could you clarify what you need help with?':'¿Podría precisar en qué necesita ayuda?');
+        }
+        if(!str_starts_with($source,'social:')&&!empty($policy['direct_answer_mode']))$reply=preg_replace('/^(Con gusto|Claro|Por supuesto)\.\s*/u','',$reply)??$reply;
+        if(!str_starts_with($source,'social:')&&!empty($policy['avoid_repeat_intro'])&&$conversationId>0){try{$q=$pdo->prepare("SELECT body FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='out' AND sender_type='bot' ORDER BY id DESC LIMIT 1");$q->execute([$tenantId,$conversationId]);$last=trim((string)($q->fetchColumn()?:''));$firstCurrent=trim((string)(preg_split('/(?<=[.!?])\s+/u',$reply,2)[0]??''));$firstLast=trim((string)(preg_split('/(?<=[.!?])\s+/u',$last,2)[0]??''));if($firstCurrent!==''&&$firstLast!==''&&self::norm($firstCurrent)===self::norm($firstLast)){$reply=trim(mb_substr($reply,mb_strlen($firstCurrent)));}}catch(Throwable $ignore){}}
         if(!empty($policy['duplicate_guard'])){$q=$pdo->prepare("SELECT body FROM messages WHERE tenant_id=? AND conversation_id=? AND direction='out' AND sender_type='bot' ORDER BY id DESC LIMIT 1");$q->execute([$tenantId,$conversationId]);$last=trim((string)($q->fetchColumn()?:''));if($last!==''&&self::norm($last)===self::norm($reply)){$result['reason']='duplicate_guard';return $result;}}
         if(!empty($policy['safe_links_only'])){$reply=preg_replace('/(?:javascript|data):\s*[^\s]+/iu','[enlace bloqueado]',$reply)??$reply;}
         if(!empty($policy['sensitive_data_guard'])){$reply=preg_replace('/\b(?:\d[ -]*?){13,19}\b/u','[dato protegido]',$reply)??$reply;}

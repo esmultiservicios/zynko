@@ -20,6 +20,7 @@ final class ZynkoAccessPolicy
             'channels:read'=>['Leer canales','Identifique el ID de cada canal conectado.','fa-solid fa-satellite-dish'],
             'whatsapp:send'=>['WhatsApp individual','Envíe texto, plantilla o adjuntos a un destinatario.','fa-brands fa-whatsapp'],
             'whatsapp:bulk'=>['WhatsApp masivo','Envíe a varios contactos autorizados en una solicitud.','fa-solid fa-users'],
+            'whatsapp:templates:read'=>['Leer plantillas de WhatsApp','Consulta plantillas aprobadas y sus parámetros en el canal autorizado.','fa-solid fa-file-lines'],
             'whatsapp:status'=>['Estados de WhatsApp','Consulte el UUID, la entrega y el motivo de fallo.','fa-solid fa-list-check'],
             'whatsapp:calls:config'=>['Configuración de llamadas de WhatsApp','Lee los ajustes de voz y transferencia del canal asignado.','fa-solid fa-phone'],
             'messages:send'=>['Mensajes generales','Conserve el endpoint individual de mensajería anterior.','fa-solid fa-paper-plane'],

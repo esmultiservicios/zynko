@@ -13,6 +13,16 @@ final class InboxFollowup
         $date=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$input,$zone);
         if(!$date||$date->format('Y-m-d\TH:i')!==$input||$date->getTimestamp()<=time())
             throw new DomainException('Seleccione una fecha futura válida.');
+        $start=(string)($data['commercial_start_date']??'');
+        if($start!==''){
+            $parsed=DateTimeImmutable::createFromFormat('!Y-m-d',$start,$zone);
+            if(!$parsed||$parsed->format('Y-m-d')!==$start)throw new DomainException('Seleccione una fecha tentativa válida.');
+        }
+        $commercial=[
+            'product'=>mb_substr(trim((string)($data['commercial_product']??'')),0,120),
+            'start_date'=>$start,
+            'next_action'=>mb_substr(trim((string)($data['commercial_next_action']??'')),0,240),
+        ];
         $db->beginTransaction();
         try{
             $q=$db->prepare('SELECT assigned_user_id FROM conversations WHERE tenant_id=? AND id=? AND deleted_at IS NULL AND api_only=0 FOR UPDATE');
@@ -26,12 +36,19 @@ final class InboxFollowup
             $media=['internal'];
             foreach(['email','whatsapp'] as $medium)if(!empty($data['notify_'.$medium])){
                 if(!self::enabled($medium))throw new DomainException('Canal de recordatorio no autorizado.');
-                if($medium==='whatsapp'&&!self::grant($db,$tenant,$uid))throw new DomainException('El responsable no tiene una autorización vigente.');
+                if($medium==='whatsapp'){
+                    $grant=self::grant($db,$tenant,$uid);
+                    $channel=(int)($data['whatsapp_sender']??($grant['channel']??0));
+                    if(!$grant||$channel!==(int)$grant['channel']){
+                        throw new DomainException('Seleccione el canal autorizado para el responsable.');
+                    }
+                    $commercial['whatsapp_sender']=$channel;
+                }
                 $media[]=$medium;
             }
             $db->prepare("UPDATE conversation_followup_delivery d JOIN conversation_followups f ON f.id=d.followup_id AND f.tenant_id=d.tenant_id SET d.state='cancelled',d.updated_utc=UTC_TIMESTAMP() WHERE f.tenant_id=? AND f.conversation_id=? AND d.state IN ('pending','ready')")->execute([$tenant,$cid]);
             $db->prepare("UPDATE conversation_followups SET status='cancelled' WHERE tenant_id=? AND conversation_id=? AND status='pending'")->execute([$tenant,$cid]);
-            $db->prepare('INSERT INTO conversation_followups(tenant_id,conversation_id,follow_up_at,note,created_by) VALUES(?,?,?,?,?)')->execute([$tenant,$cid,$date->format('Y-m-d H:i:s'),mb_substr(trim((string)($data['follow_up_note']??'')),0,500),$actor]);
+            $db->prepare('INSERT INTO conversation_followups(tenant_id,conversation_id,follow_up_at,note,created_by,commercial_context) VALUES(?,?,?,?,?,?)')->execute([$tenant,$cid,$date->format('Y-m-d H:i:s'),mb_substr(trim((string)($data['follow_up_note']??'')),0,500),$actor,json_encode($commercial,JSON_THROW_ON_ERROR)]);
             $id=(int)$db->lastInsertId();
             $insert=$db->prepare('INSERT INTO conversation_followup_delivery(followup_id,tenant_id,user_id,due_utc,medium) VALUES(?,?,?,?,?)');
             foreach($media as $medium)$insert->execute([$id,$tenant,$uid,gmdate('Y-m-d H:i:s',$date->getTimestamp()),$medium]);
@@ -76,8 +93,10 @@ final class InboxFollowup
                 if ($grant) {
                     $channel->execute([$tenant,$grant['channel']]);
                     $configured = $channel->fetch();
-                    $status['whatsapp'] = $configured && in_array(ChannelSecurity::mode($configured),['meta_cloud','meta_coexistence'],true)
-                        ? '' : 'whatsapp_config';
+                    if($configured&&in_array(ChannelSecurity::mode($configured),['meta_cloud','meta_coexistence'],true)){
+                        $status['whatsapp']='';
+                        $status['sender']=['id'=>(int)$configured['id'],'name'=>$configured['name']];
+                    }else $status['whatsapp']='whatsapp_config';
                 }
             }
             $result[$user] = $status;
@@ -105,7 +124,7 @@ final class InboxFollowup
         $db->exec("UPDATE conversation_followup_delivery SET state='uncertain',updated_utc=UTC_TIMESTAMP() WHERE state='processing' AND updated_utc<UTC_TIMESTAMP()-INTERVAL 15 MINUTE");
         for($i=0;$i<50;$i++){
             $db->beginTransaction();
-            $job=$db->query("SELECT d.*,f.conversation_id,f.status FROM conversation_followup_delivery d JOIN conversation_followups f ON f.id=d.followup_id AND f.tenant_id=d.tenant_id WHERE d.state='pending' AND d.due_utc<=UTC_TIMESTAMP() ORDER BY d.due_utc,d.followup_id LIMIT 1 FOR UPDATE")->fetch();
+            $job=$db->query("SELECT d.*,f.conversation_id,f.status,f.commercial_context FROM conversation_followup_delivery d JOIN conversation_followups f ON f.id=d.followup_id AND f.tenant_id=d.tenant_id WHERE d.state='pending' AND d.due_utc<=UTC_TIMESTAMP() ORDER BY d.due_utc,d.followup_id LIMIT 1 FOR UPDATE")->fetch();
             if(!$job){$db->commit();break;}
             $tenant=(int)$job['tenant_id'];$user=(int)$job['user_id'];$cid=(int)$job['conversation_id'];
             $key=[$tenant,$job['followup_id'],$job['medium']];
@@ -124,8 +143,10 @@ final class InboxFollowup
                         $result=(new NotificationService($db,$root))->send($tenant,'message',$recipient['email'],'Seguimiento pendiente','Revise su seguimiento privado en ZYNKO.',['dedupe_key'=>'followup:'.$job['followup_id'],'followup_conversation'=>$cid]);
                         $state=!empty($result['success'])?'accepted':'blocked';
                     }elseif($job['medium']==='whatsapp'&&self::enabled('whatsapp')&&zynkoPlanAllowsChannel($plan,'whatsapp')&&($grant=self::grant($db,$tenant,$user))){
+                        $context=json_decode((string)$job['commercial_context'],true)?:[];
+                        $sender=(int)($context['whatsapp_sender']??$grant['channel']);
                         $q=$db->prepare("SELECT * FROM channels WHERE tenant_id=? AND id=? AND type='whatsapp' AND status='connected'");
-                        $q->execute([$tenant,$grant['channel']]);
+                        $q->execute([$tenant,$sender===(int)$grant['channel']?$sender:0]);
                         $ch=$q->fetch();
                         $phone=preg_replace('/\D/','',(string)$recipient['phone']);
                         $peers=$db->prepare('SELECT ci.external_id FROM contact_identities ci JOIN conversations c ON c.tenant_id=ci.tenant_id AND c.contact_id=ci.contact_id WHERE c.tenant_id=? AND c.id=?');

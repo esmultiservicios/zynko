@@ -1495,7 +1495,8 @@ if ($action === 'send') {
     // cada mensaje entrante debe terminar con respuesta o handoff explícito. Esta protección
     // cubre perfiles deshabilitados por datos heredados, reglas de canal, cooldowns y fallos
     // secundarios sin permitir que el visitante vea su mensaje enviado y quede en silencio.
-    if (!$humanOnly && $publishedFlow === null && !$alreadyHuman && trim((string)($engine['reply'] ?? '')) === '' && empty($engine['handoff'])) {
+    if (!$humanOnly && $publishedFlow === null && !$alreadyHuman && trim((string)($engine['reply'] ?? '')) === '' && empty($engine['handoff'])
+        && !in_array($engine['reason']??'',['social_silent','duplicate_guard','human_only','human_assigned','cooldown'],true)) {
         $replyOrigin=null;
         $engine['enabled'] = true;
         $engine['reply'] = '¿Podría darme algún detalle más sobre su consulta?';

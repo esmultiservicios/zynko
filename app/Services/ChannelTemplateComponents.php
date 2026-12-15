@@ -28,11 +28,16 @@ final class ChannelTemplateComponents
         }
         if($list)$components[]=['type'=>'BUTTONS','buttons'=>$list];return $components;
     }
+    public static function bodyParameterPositions(array $template): array
+    {
+        $body=null;$otherVars=false;
+        foreach($template['components']??[] as $c){$type=strtoupper((string)($c['type']??''));if($type==='BODY')$body=(string)($c['text']??'');elseif($type==='HEADER'&&((string)($c['format']??'TEXT')!=='TEXT'||self::variables((string)($c['text']??''))))$otherVars=true;elseif($type==='BUTTONS'){foreach($c['buttons']??[] as $b){if(str_contains((string)($b['url']??''),'{{'))$otherVars=true;}}elseif(!in_array($type,['FOOTER','HEADER'],true))$otherVars=true;}
+        if($body===null||$otherVars)throw new InvalidArgumentException('Esta plantilla requiere parámetros especiales no incluidos en este formulario.');return self::variables($body);
+    }
     public static function forSend(array $template,array $values): array
     {
-        $components=[];$body=null;$otherVars=false;
-        foreach($template['components']??[] as $c){$type=strtoupper((string)($c['type']??''));if($type==='BODY')$body=(string)($c['text']??'');elseif($type==='HEADER'&&((string)($c['format']??'TEXT')!=='TEXT'||self::variables((string)($c['text']??''))))$otherVars=true;elseif($type==='BUTTONS'){foreach($c['buttons']??[] as $b){if(str_contains((string)($b['url']??''),'{{'))$otherVars=true;}}elseif(!in_array($type,['FOOTER','HEADER'],true))$otherVars=true;}
-        if($body===null||$otherVars)throw new InvalidArgumentException('Esta plantilla requiere parámetros especiales no incluidos en este formulario.');$vars=self::variables($body);
+        $components=[];
+        $vars=self::bodyParameterPositions($template);
         if(count($values)!==count($vars)||in_array('',array_map('trim',$values),true))throw new InvalidArgumentException('Debe completar exactamente las variables del cuerpo aprobado.');
         if($vars)$components[]=['type'=>'body','parameters'=>array_map(fn($v)=>['type'=>'text','text'=>(string)$v],array_values($values))];
         return $components;

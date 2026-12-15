@@ -1,4 +1,32 @@
-## 2.31.196 · Bandeja / Inbox
+## Actualización a v2.31.198 desde v2.31.197
+
+1. Preparar el candidato separado con las dependencias bloqueadas y verificar respaldo, configuración privada y claves. Pausar escritores mediante el procedimiento vigente.
+2. Sobre la base respaldada, aplicar el bloque final desde `-- v2.31.198 followup commercial context` en `database/upgrade-omnichannel.sql`. Añade una columna JSON nullable a `conversation_followups` mediante una comprobación de `information_schema`. Verificar `SHOW COLUMNS FROM conversation_followups LIKE 'commercial_context';`. Después, aplicar el bloque desde `-- v2.31.198 Threads public interactions.` hasta `-- End Threads public interactions.`. Aplicar a continuación el bloque `-- v2.31.198 API integration identity.` hasta el fin del archivo. Este bloque agrega una columna nullable y un índice compuesto a `api_keys`, sin reescribir el historial de mensajes. Verificar `SHOW COLUMNS FROM api_keys LIKE 'integration_id';` y `SHOW INDEX FROM api_keys WHERE Key_name='idx_api_keys_integration';`. Los tres bloques admiten reejecución y el preflight verifica sus estructuras.
+3. Ejecutar el preflight del candidato, activar y verificar el procedimiento habitual con acceso restringido. Mantener una sola tarea `bin/inbox-followups.php` por minuto. Las respuestas institucionales existentes se conservan. Al revertir código, mantener la columna aditiva y preservar las escrituras posteriores.
+4. Para correo de seguimientos, usar Correo y notificaciones con un remitente SMTP o Graph configurado, notificaciones de mensaje habilitadas y correo verificado del agente. Para WhatsApp, usar un canal oficial conectado y la autorización privada vigente del responsable con número verificado y plantilla aprobada sin variables. Cliente 360° muestra y guarda el remitente permitido por esa autorización. Los permisos del servidor, el remitente y el destinatario se comprueban al despachar. Las autorizaciones privadas y las banderas del consumidor se administran como en [Bandeja v2.31.196](BANDEJA-196.md).
+5. Para Threads, registrar las URLs de la guía, configurar la credencial de aplicación fuera del DocumentRoot y agregar una sola tarea de sincronización. Validar la cuenta de prueba antes de solicitar acceso avanzado. [Threads en ZYNKO](THREADS-198.md).
+6. Revisar la prueba de conexión al guardar. Si falta vincular un dispositivo QR, utilizar la acción de vinculación. Si Telegram tiene otro webhook, revisar la configuración con su responsable. ZYNKO solo instala su webhook mediante confirmación explícita y evita reemplazar una URL distinta. Después de validar, comprobar entrada y salida de un mensaje autorizado.
+
+### Rotación y sonda de integración API
+
+Con el acceso del candidato aún restringido, verificar por HTTPS `v1/health`, `v1/channels` y el historial de un canal con una credencial vigente autorizada. Comparar el tenant, la integración y el canal esperados. Ensayar rotación y reintentos con credenciales sintéticas en QA. La corrección de API usa el Cron y los servicios existentes. Si se revierte el código a una revisión que aún usa el ID de clave para deduplicar, mantener pausados los escritores externos de las integraciones que rotaron en 2.31.198 hasta restaurar código compatible y conciliar los pendientes. Conservar la columna y los acuses. [Contrato de recuperación](CONTRATO_INTEGRACION_APLICACIONES.md).
+
+### Instagram
+
+La implementación existente usa Facebook Graph para Instagram Messaging y el ID del activo registrado. Los formularios identifican ese activo como Instagram Account ID y mantienen el token cifrado, el webhook y los flujos de Meta existentes. Leer la identidad del activo no acredita por sí solo permisos de mensajería ni recepción de eventos. Confirmar la suscripción y realizar una prueba de entrada y salida con la cuenta autorizada. La API con Instagram Login usa otro host y permisos distintos. [Changelog oficial de Meta](https://developers.facebook.com/docs/instagram/platform/instagram-api/changelog/).
+
+
+
+### Continuidad de NIVO
+
+El motor reconoce turnos sociales independientes antes de consultar conocimiento. Una confirmación breve puede quedar sin respuesta. Si acaba de intervenir una persona, la cortesía posterior puede cerrar el intercambio sin que NIVO se reincorpore al hilo. Las consultas mixtas siguen usando el contexto de conversación. Instagram aplica la pausa configurada cuando se comprueba un eco externo; los ecos de envíos registrados en ZYNKO se deduplican antes de aplicar la pausa. La verificación posterior puede realizarse con un saludo, una despedida tras intervención humana y una consulta que retome el tema previo.
+
+### Perfiles y Threads
+
+La actualización de perfil de Bandeja usa el token de la Página y el identificador del contacto para ese canal. Instagram admite nombre, usuario y foto cuando Meta autoriza la consulta. Messenger expone el nombre y la foto por PSID. La API de perfiles de Messenger no documenta el usuario de Instagram para ese identificador. Una consulta denegada conserva el nombre local. [Perfiles de Instagram](https://developers.facebook.com/documentation/business-messaging/instagram-messaging/features/user-profile) · [Perfiles de Messenger](https://developers.facebook.com/documentation/business-messaging/messenger-platform/identity/user-profile).
+
+Threads administra publicaciones, respuestas y menciones públicas. La vinculación y la operación se describen en [Threads en ZYNKO](THREADS-198.md).
+
 
 ## Actualización a v2.31.197 desde v2.31.196
 
@@ -6,6 +34,8 @@
 2. Usar el procedimiento de publicación y reversión de esta guía. La actualización desde v2.31.196 no requiere delta SQL. Conservar el consumidor de seguimientos configurado en v2.31.196, con una sola entrada por minuto.
 3. Verificar con una cuenta autorizada la biblioteca existente, la inserción manual mediante slash, la grabación con revisión antes del envío y la apertura de un aviso interno en su hilo. Las diez respuestas institucionales existentes se administran desde la biblioteca.
 
+
+## 2.31.196 · Bandeja / Inbox
 
 Desde 2.31.195 se requiere el bloque manual de seguimiento antes del preflight del candidato, una tarea CLI y revisión de la precarga. [Procedimiento completo](BANDEJA-196.md). From 2.31.195, apply the manual follow-up block before candidate checks. Schedule the worker once and review the institutional seed before use.
 

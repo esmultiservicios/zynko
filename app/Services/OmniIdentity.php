@@ -27,9 +27,16 @@ final class OmniIdentity
     public static function refresh(PDO $db,int $tid,int $cid,array $env,?callable $lookup=null):bool
     {
         $identity=self::find($db,$tid,$cid);
-        if(($identity['type']??'')!=='messenger'||!ctype_digit($identity['external_id'])||!zynkoPlanAllowsChannel(zynkoPlanContext($db,$tid),'messenger'))return false;
-        $q=$db->prepare("SELECT * FROM channels WHERE tenant_id=? AND id=? AND type='messenger' AND status='connected'");
-        $q->execute([$tid,$identity['channel_id']]);$ch=$q->fetch();
+        $type=$identity['type']??'';
+        if(!in_array($type,['messenger','instagram'],true)||!ctype_digit($identity['external_id'])
+            ||!zynkoPlanAllowsChannel(zynkoPlanContext($db,$tid),$type))return false;
+        $consent=$db->prepare("SELECT 1 FROM messages
+            WHERE tenant_id=? AND conversation_id=? AND direction='in' AND sender_type='contact'
+            AND meta_coexistence_revoked=0 LIMIT 1");
+        $consent->execute([$tid,$cid]);
+        if(!$consent->fetchColumn())return false;
+        $q=$db->prepare("SELECT * FROM channels WHERE tenant_id=? AND id=? AND type=? AND status='connected'");
+        $q->execute([$tid,$identity['channel_id'],$type]);$ch=$q->fetch();
         if(!$ch)return false;
         $args=[$tid,$identity['id']];
         $q=$db->prepare("UPDATE contact_identities SET profile_json=JSON_SET(COALESCE(profile_json,JSON_OBJECT()),'$.retry_epoch',UNIX_TIMESTAMP()+900)
@@ -42,26 +49,30 @@ final class OmniIdentity
                 require_once __DIR__.'/../Support/MetaGraph.php';
                 $token=ChannelSecurity::secret((string)$ch['token_ciphertext'],$env);
                 if($token==='')return false;
-                $lookup=fn($psid)=>zynkoMetaGraph($env)($psid,['fields'=>'first_name,last_name,profile_pic'],$token);
+                $fields=$type==='instagram'?'id,name,username,profile_pic':'id,first_name,last_name,profile_pic';
+                $lookup=fn($scopedId)=>zynkoMetaGraph($env)($scopedId,['fields'=>$fields],$token);
             }
             $profile=$lookup($id);
         }catch(RuntimeException $e){return false;}
         if((string)($profile['id']??'')!==$id)return false;
-        $name=mb_substr(trim(($profile['first_name']??'').' '.($profile['last_name']??'')),0,120);
+        $name=mb_substr(trim($type==='instagram'?(string)($profile['name']??''):($profile['first_name']??'').' '.($profile['last_name']??'')),0,120);
+        $username=$type==='instagram'?trim((string)($profile['username']??'')):'';
+        if(!preg_match('/^[A-Za-z0-9._]{1,30}$/D',$username))$username='';
+        $label=$name!==''?$name:($username!==''?'@'.$username:'');
         $photo=(string)($profile['profile_pic']??'');
         if(!ChannelSecurity::metaMediaUrl($photo))$photo='';
-        if($name===''&&$photo==='')return false;
+        if($label===''&&$photo==='')return false;
         $db->beginTransaction();
         try{
             $q=$db->prepare("SELECT name,custom_fields FROM contacts WHERE tenant_id=? AND id=? FOR UPDATE");
             $q->execute([$tid,$identity['contact_id']]);$contact=$q->fetch();
             $old=json_decode($identity['profile_json']?:'{}',true);
-            if($contact&&$name!==''&&in_array($contact['name'],[$id,'',$old['provider_name']??null],true)
+            if($contact&&$label!==''&&in_array($contact['name'],[$id,'',$old['provider_name']??null],true)
                 &&empty(json_decode($contact['custom_fields']?:'{}',true)['agent_named'])){
-                $db->prepare('UPDATE contacts SET name=? WHERE tenant_id=? AND id=?')->execute([$name,$tid,$identity['contact_id']]);
+                $db->prepare('UPDATE contacts SET name=? WHERE tenant_id=? AND id=?')->execute([$label,$tid,$identity['contact_id']]);
             }
-            $db->prepare("UPDATE contact_identities SET profile_json=JSON_SET(COALESCE(profile_json,JSON_OBJECT()),'$.provider_name',?,'$.photo',?,'$.photo_until',UNIX_TIMESTAMP()+86400,'$.retry_epoch',UNIX_TIMESTAMP()+86400) WHERE tenant_id=? AND id=?")
-                ->execute([$name,$photo,...$args]);
+            $db->prepare("UPDATE contact_identities SET profile_json=JSON_SET(COALESCE(profile_json,JSON_OBJECT()),'$.provider_name',?,'$.username',?,'$.photo',?,'$.photo_until',UNIX_TIMESTAMP()+86400,'$.retry_epoch',UNIX_TIMESTAMP()+86400) WHERE tenant_id=? AND id=?")
+                ->execute([$label?:($old['provider_name']??''),$username?:($old['username']??''),$photo,...$args]);
             $db->commit();return true;
         }catch(Throwable $e){$db->rollBack();throw $e;}
     }

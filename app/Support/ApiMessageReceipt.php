@@ -1,13 +1,13 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__.'/ApiIntegration.php';
 
-/** Called after channel authorization, inside the transaction that persists the message. */
-function zynkoReserveMessageReceipt(PDO $pdo, int $tenant, int $credential, int $channel, string $endpoint, string $key, array $payload): array
+/** Called after channel authorization and credential locking, inside the write transaction. */
+function zynkoReserveMessageReceipt(PDO $pdo, int $tenant, int $integration, int $channel, string $endpoint, string $key, array $payload): array
 {
-    $pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE')->execute([$tenant]);
     if ($key === '') return [null, null];
 
-    $scope = 'msg:'.hash('sha256', json_encode([$credential, $channel, $endpoint, $key], JSON_THROW_ON_ERROR));
+    $scope = ApiIntegration::receiptKey($integration, $channel, $endpoint, $key);
     $hash = hash('sha256', json_encode($payload, JSON_THROW_ON_ERROR));
     $lookup = $pdo->prepare('SELECT response_json,http_status FROM api_idempotency WHERE tenant_id=? AND idempotency_key=?');
     $lookup->execute([$tenant, $scope]);
@@ -18,8 +18,8 @@ function zynkoReserveMessageReceipt(PDO $pdo, int $tenant, int $credential, int 
             $statusQuery = $pdo->prepare("SELECT m.uuid,m.conversation_id,m.status
                 FROM api_message_history h JOIN messages m ON m.id=h.message_id AND m.tenant_id=h.tenant_id
                 JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id AND c.channel_id=h.channel_id
-                WHERE h.tenant_id=? AND h.api_key_id=? AND h.channel_id=? AND h.message_id=? AND m.direction='out'");
-            $statusQuery->execute([$tenant,$credential,$channel,$entry['message_id']]);
+                WHERE h.tenant_id=? AND h.api_key_id IN (".ApiIntegration::keyMembership('h.tenant_id').") AND h.channel_id=? AND h.message_id=? AND m.direction='out'");
+            $statusQuery->execute([$tenant,$integration,$integration,$channel,$entry['message_id']]);
             $message=$statusQuery->fetch(PDO::FETCH_ASSOC);
             if ($message && in_array($message['status'],['sent','delivered','read','failed'],true)) {
                 $state=$message['status'];
@@ -42,7 +42,7 @@ function zynkoReserveMessageReceipt(PDO $pdo, int $tenant, int $credential, int 
     $lookup->execute([$tenant, $key]);
     if ($legacy = $lookup->fetch(PDO::FETCH_ASSOC)) {
         $log = $pdo->prepare('SELECT 1 FROM api_request_logs WHERE tenant_id=? AND api_key_id=? AND endpoint=? AND idempotency_key=? AND payload_hash=? AND http_status=? LIMIT 1');
-        $log->execute([$tenant, $credential, $endpoint, $key, $hash, $legacy['http_status']]);
+        $log->execute([$tenant, $integration, $endpoint, $key, $hash, $legacy['http_status']]);
         $response = json_decode($legacy['response_json'], true, 512, JSON_THROW_ON_ERROR);
         if (!$log->fetchColumn() || !isset($response['data']['conversation_id'])) return [$scope, [409, null]];
         $check = $pdo->prepare('SELECT 1 FROM conversations WHERE id=? AND channel_id=? AND tenant_id=?');

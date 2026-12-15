@@ -27,7 +27,7 @@ final class ZynkoRuntimeRequirements
         $aes=function_exists('openssl_get_cipher_methods')&&in_array('aes-256-gcm',openssl_get_cipher_methods(),true);
         $add('aes','AES-256-GCM',$aes?'Disponible':'No disponible',$aes,'Habilita OpenSSL con AES-256-GCM. Sin este cifrado los secretos 2FA no se pueden administrar.');
         $support=['ZynkoCredentialMigration','ZynkoPasswords','ZynkoRealtimeTicket','ZynkoSecrets','ZynkoTransport','ZynkoVisitorTokens',
-            'ApiMessageReceipt','ConversationAttachment'];
+            'ApiMessageReceipt','ApiIntegration','ConversationAttachment'];
         $missingSupport=[];
         foreach($support as $component){
             $path=$root.'/app/Support/'.$component.'.php';
@@ -118,7 +118,7 @@ final class ZynkoRuntimeRequirements
                 $expected=['account_authenticators'=>['secret_envelope','last_step'],'account_recovery_codes'=>['consumed_at'],
                     'account_recognized_devices'=>['token_hash','expires_at'],'channel_webhook_health'=>['last_received_at','last_reason'],'channel_webhook_batches'=>['received_at','details_json'],
                     'password_reset_tokens'=>['token_hash','expires_at','used_at'],
-                    'api_keys'=>['key_prefix','key_hash','expires_at','revoked_at','channel_id','delivery_mode'],
+                    'api_keys'=>['key_prefix','key_hash','expires_at','revoked_at','channel_id','delivery_mode','integration_id'],
                     'api_client_policies'=>['api_key_id','tenant_id','active','require_https','allowed_origins_json','allowed_ips_json','rate_limit_per_minute'],
                     'api_rate_limits'=>['api_key_id','bucket_minute','request_count'],
                     'api_message_history'=>['tenant_id','api_key_id','channel_id','message_id'],
@@ -159,9 +159,18 @@ final class ZynkoRuntimeRequirements
                 require_once __DIR__.'/DeploymentMigrations.php';
                 require_once __DIR__.'/DeploymentHealth.php';
                 try{
+                    ZynkoDeploymentMigrations::verifyApiIntegration($db);
+                    $add('api_integration','Identidad de integración API','Columna e índice verificados',true,'');
+                }catch(Throwable $error){
+                    $add('api_integration','Identidad de integración API','Columna o índice sin verificar',false,
+                        'Aplica y verifica el bloque oficial de identidad de integración API antes de activar el código.');
+                }
+                try{
                     ZynkoDeploymentMigrations::verifyManualInboxTrace($db);
                     ZynkoDeploymentMigrations::verifyAttention($db);
                     ZynkoDeploymentMigrations::verifyFollowups($db);
+                    ZynkoDeploymentMigrations::verifyFollowupContext($db);
+                    ZynkoDeploymentMigrations::verifyThreads($db);
                     $inboxCheck=ZynkoDeploymentHealth::inbox($db);
                     $add('inbox_read','Lectura de Bandeja',$inboxCheck==='message-read'?'Mensaje existente verificado':'Estructura verificada · Bandeja sin mensajes',true,'');
                 }catch(Throwable $error){

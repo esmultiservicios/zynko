@@ -15,7 +15,7 @@ final class InboxMessageTrace
                 $tenant,$message,$utc,$trace['origin']??null,
                 mb_substr(trim((string)($trace['name']??'')),0,160)?:null,
                 mb_substr(trim((string)($trace['template']??'')),0,160)?:null,
-                !empty($trace['historical'])?1:0,(preg_match(self::PROVIDER_ID,$providerQuote)||($trace['origin']??'')==='messenger_live'&&preg_match('/^[A-Za-z0-9_+.=:\/-]{1,190}$/D',$providerQuote))?$providerQuote:null,
+                !empty($trace['historical'])?1:0,(preg_match(self::PROVIDER_ID,$providerQuote)||($trace['origin']??'')==='messenger_live'&&preg_match('/^[A-Za-z0-9_+.=:\/-]{1,190}$/D',$providerQuote)||in_array(($trace['origin']??''),['threads_reply','threads_mention','threads_published_reply'],true)&&preg_match('/^threads:[a-f0-9]{64}$/D',$providerQuote))?$providerQuote:null,
                 mb_substr(trim((string)($trace['inbound_name']??'')),0,160)?:null,
             ]);
     }
@@ -103,6 +103,10 @@ final class InboxMessageTrace
         $template=trim((string)($message['template_name']??''));
         $sender=trim((string)($message['sender_name']??''));
         [$title,$detail,$icon]=match($message['origin']??null){
+            'threads_reply'=>['',$text('Respuesta pública de Threads','Public Threads reply'),'fa-comment'],
+            'threads_mention'=>['',$text('Mención pública de Threads','Public Threads mention'),'fa-at'],
+            'threads_published_reply'=>[$sender?:'Threads',$text('Respuesta publicada en Threads','Reply published on Threads'),'fa-bullhorn'],
+            'instagram_echo'=>['Instagram',$text('Desde Instagram','From Instagram'),'fa-camera'],
             'messenger_echo'=>['Messenger',$text('Desde Messenger','From Messenger'),'fa-comments'],
             'whatsapp_business'=>['WhatsApp Business',$text('Desde WhatsApp Business','From WhatsApp Business'),'fa-mobile-screen'],
             'flow'=>['Flow'.($label!==''?' · '.$label:''),$text('Flujo automático','Automated flow'),'fa-diagram-project'],

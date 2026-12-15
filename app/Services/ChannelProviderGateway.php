@@ -155,7 +155,7 @@ final class ChannelProviderGateway
             LEFT JOIN channel_outbox o ON o.tenant_id=m.tenant_id AND o.message_id=m.id
             LEFT JOIN inbox_message_trace t ON t.tenant_id=m.tenant_id AND t.message_id=m.id
             WHERE m.tenant_id=? AND m.id=? AND m.direction='out'
-              AND (o.state='sent' OR (o.message_id IS NULL AND t.origin IN ('whatsapp_business','messenger_echo')))");
+              AND (o.state='sent' OR (o.message_id IS NULL AND t.origin IN ('whatsapp_business','messenger_echo','instagram_echo')))");
         $q->execute([$tid,$mid]);if(!$q->fetchColumn())return;
         $status=in_array('failed',$states,true)?(count(array_unique($states))===1?'failed':'partial'):(count(array_filter($states,fn($v)=>$v==='read'))===count($states)?'read':(count(array_filter($states,fn($v)=>in_array($v,['delivered','read'],true)))===count($states)?'delivered':'sent'));
         $this->pdo->prepare('UPDATE messages SET status=? WHERE tenant_id=? AND id=?')->execute([$status,$tid,$mid]);$m=zynkoRealtimeMessage($this->pdo,$tid,$mid);if($m)zynkoRealtimePublishSafe($this->pdo,$tid,'message.status',['conversation_id'=>(int)$m['conversation_id'],'message_id'=>$mid,'message'=>$m],'message',(string)$mid);
@@ -325,10 +325,18 @@ final class ChannelProviderGateway
                 if(!MetaCoexistence::webhookSubscribed($graph,$app,$waba,$token,$proof))return [false,'La app no está suscrita al webhook de la cuenta.'];
                 return [true,'Coexistence y suscripción verificadas.',$asset];
             }
-            if(in_array($type,['whatsapp','messenger','instagram'],true)){$asset=ChannelSecurity::asset($ch);if($asset==='')return [false,'Falta el identificador del activo.'];$fields=$type==='whatsapp'?'id,display_phone_number,verified_name':'id';$r=$this->http('GET',$this->graph().'/'.rawurlencode($asset).'?fields='.$fields,null,$this->auth($token));$this->check($ch,$r,false);return [(string)($r['json']['id']??'')===$asset,'Identidad de Meta validada.',$r['json']];}
+            if(in_array($type,['whatsapp','messenger','instagram'],true)){$asset=ChannelSecurity::asset($ch);if($asset==='')return [false,'Falta el identificador del activo.'];$fields=$type==='whatsapp'?'id,display_phone_number,verified_name':'id';$r=$this->http('GET',$this->graph().'/'.rawurlencode($asset).'?fields='.$fields,null,$this->auth($token));$this->check($ch,$r,false);return (string)($r['json']['id']??'')===$asset ? [true,'Identidad de Meta validada.',$r['json']] : [false,'El proveedor devolvió un activo distinto. Revise el identificador y el token.'];}
             return [false,'No hay validación remota para este canal.'];
         }catch(Throwable $e){return [false,$e instanceof ChannelDispatchException?$e->getMessage():'No se pudo validar la autorización.'];}
     }
+    public static function supportsTemplateCatalog(array $ch): bool
+    {
+        if(($ch['type']??'')!=='whatsapp'||($ch['status']??'')!=='connected'
+            ||!in_array(ChannelSecurity::mode($ch),['meta_cloud','meta_coexistence'],true)
+            ||empty($ch['token_ciphertext']))return false;
+        try {self::waba($ch); return true;} catch(ChannelDispatchException) {return false;}
+    }
+
     public function templates(array $ch,string $after=''): array
     {
         $waba=$this->waba($ch);$params=['fields'=>'id,name,status,category,language,components','limit'=>50];if($after!=='')$params['after']=$after;
@@ -376,6 +384,14 @@ final class ChannelProviderGateway
         if(ChannelSecurity::mode($ch)!=='meta_cloud'||!preg_match('/^\d{6}$/D',$pin))throw new ChannelDispatchException('Solo números Cloud API; PIN de seis dígitos obligatorio.');
         $r=$this->http('POST',$this->graph().'/'.ChannelSecurity::asset($ch).'/register',['messaging_product'=>'whatsapp','pin'=>$pin],$this->auth($this->token($ch)));$this->check($ch,$r);return $r['json'];
     }
+    public function telegramWebhookInfo(array $channel): array
+    {
+        $response=$this->http('GET','https://api.telegram.org/bot'.$this->token($channel).'/getWebhookInfo');
+        $this->check($channel,$response,false);
+        if(empty($response['json']['ok']))throw new ChannelDispatchException('Telegram no confirmó el estado del webhook.');
+        return $response['json']['result']??[];
+    }
+
     public function configureTelegramWebhook(array $ch,string $url,string $secret): bool
     {
         if(($ch['type']??'')!=='telegram'||!preg_match('/^[A-Za-z0-9_-]{1,256}$/D',$secret)||!str_starts_with($url,'https://'))return false;
@@ -407,7 +423,7 @@ final class ChannelProviderGateway
         }else throw new ChannelDispatchException('Canal sin descarga de adjuntos.');
         return ['bytes'=>$bytes,'mime'=>AttachmentMime::buffer($bytes)];
     }
-    private function waba(array $ch): string {$s=ChannelSecurity::settings($ch);$id=trim((string)($s['business_id']??''));if($id==='')$id=(string)($ch['external_account_id']??'');if(($ch['type']??'')!=='whatsapp'||ChannelSecurity::mode($ch)==='qr_bridge'||!preg_match('/^\d{5,30}$/D',$id))throw new ChannelDispatchException('Este canal no tiene una WABA oficial configurada.');return $id;}
+    private static function waba(array $ch): string {$s=ChannelSecurity::settings($ch);$id=trim((string)($s['business_id']??''));if($id==='')$id=(string)($ch['external_account_id']??'');if(($ch['type']??'')!=='whatsapp'||ChannelSecurity::mode($ch)==='qr_bridge'||!preg_match('/^\d{5,30}$/D',$id))throw new ChannelDispatchException('Este canal no tiene una WABA oficial configurada.');return $id;}
     private function graph(): string {return 'https://graph.facebook.com/'.ChannelSecurity::version($this->env);}
     private function token(array $ch): string {return ChannelSecurity::secret((string)($ch['token_ciphertext']??''),$this->env);}
     private function auth(string $token): array {if($token==='')throw new ChannelDispatchException('Falta token de autorización.');return ['Authorization: Bearer '.$token];}
@@ -419,8 +435,8 @@ final class ChannelProviderGateway
         if(($ch['type']??'')==='whatsapp'&&$code===131030)throw new ChannelDispatchException('Meta 131030: destinatario no autorizado en la lista de prueba.');
         if(($ch['type']??'')==='whatsapp'&&$code===131047)throw new ChannelDispatchException('Meta 131047: ventana de atención de 24 horas cerrada. Use una plantilla aprobada.');
         if(($ch['type']??'')==='whatsapp'&&$code===131026)throw new ChannelDispatchException('Meta 131026: mensaje no entregable. Compruebe el número y las restricciones de WhatsApp.');
-        if(($ch['type']??'')==='messenger'&&($status===403||in_array($code,[10,200],true))){
-            $this->markWarning($ch);throw new ChannelDispatchException('Permisos de página insuficientes. Revise el acceso a Messenger.');
+        if(in_array(($ch['type']??''),['messenger','instagram'],true)&&($status===403||in_array($code,[10,200],true))){
+            $this->markWarning($ch);throw new ChannelDispatchException('La autorización no tiene permisos suficientes para el activo. Revise los permisos del canal.');
         }
         if($status===401||$code===190){$this->markWarning($ch);throw new ChannelDispatchException('Autorización del proveedor vencida o revocada. Vuelva a conectar el canal.');}
         if($status===429||in_array($code,[4,17,32,613,130429,131056],true))throw new ChannelDispatchException('Límite temporal del proveedor (HTTP '.$status.').','retrying',max(60,min(3600,(int)($r['json']['parameters']['retry_after']??60))));

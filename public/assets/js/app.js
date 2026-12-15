@@ -92,7 +92,8 @@ async function zynkoConfirmOperationIdentity(data,csrf){
   const result=await Swal.fire({
     title:zynkoUiLang('Confirmar identidad','Confirm identity'),
     workspace:{icon:'fa-solid fa-user-shield',subtitle:zynkoUiLang('Autoriza la operación en curso.','Authorize the current operation.')},
-    html:fields,showCancelButton:true,allowOutsideClick:false,
+    html:fields,showCancelButton:true,allowOutsideClick:false,showLoaderOnConfirm:true,
+    didOpen:()=>password.focus({preventScroll:true}),
     confirmButtonText:zynkoUiLang('Confirmar y continuar','Confirm and continue'),
     cancelButtonText:zynkoUiLang('Cancelar','Cancel'),
     preConfirm:async()=>{
@@ -106,7 +107,7 @@ async function zynkoConfirmOperationIdentity(data,csrf){
       if(factor)body.set('verification_code',factor.value);
       const response=await fetch('?page=security',{method:'POST',body,headers:{Accept:'application/json'},credentials:'same-origin',cache:'no-store'});
       const result=await response.json();
-      if(!result.ok){Swal.showValidationMessage(result.message||zynkoUiLang('No se pudo confirmar la identidad.','Identity confirmation failed.'));return false;}
+      if(!result.ok){Swal.showValidationMessage(result.message||zynkoUiLang('No se pudo confirmar la identidad.','Identity confirmation failed.'));password.focus({preventScroll:true});password.select();return false;}
       return true;
     },
     willClose:()=>{password.value='';if(factor)factor.value='';}
@@ -491,7 +492,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  // modals
  const openModal=id=>window.ZynkoModal.open(document.getElementById(id)); const closeModal=m=>window.ZynkoModal.close(m.closest('.modal-shell'));
  $$('[data-open]').forEach(b=>b.addEventListener('click',()=>openModal(b.dataset.open)));
- const channelNames={whatsapp:'WhatsApp Business',messenger:'Messenger',instagram:'Instagram Messaging',telegram:'Telegram',x:'X / Twitter'};
+ const channelNames={whatsapp:'WhatsApp Business',messenger:'Messenger',instagram:'Instagram Messaging',telegram:'Telegram',threads:'Threads',x:'X / Twitter'};
  const channelForm=$('#channelForm');
  const channelCSRF=()=>channelForm?.elements.namedItem('channel_csrf')?.value||'';
  const resetChannelSecrets=()=>{
@@ -523,7 +524,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    [...channelWizard.querySelectorAll('.wa-wizard-progress li')].forEach((el,i)=>{
      if(i===stage)el.setAttribute('aria-current','step');else el.removeAttribute('aria-current');
    });
-   wizardBack.hidden=stage<1||stage>=4;
+   wizardBack.hidden=stage<1||stage>=5;
    channelTest.hidden=stage===5||(stage>=0&&stage!==4)||(stage<0&&!Number(channelForm.elements.id.value));
    channelTest.disabled=stage<0&&channelDirty;
    channelSubmit.hidden=stage===4;
@@ -545,10 +546,54 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    }
    if(focus)window.ZynkoModal.focus('#channelModal');
  };
+ const renderChannelStatus=(status,detail='')=>{
+   const badge=$('#channelConnectionState'),message=$('#channelConnectionDetail');
+   if(!badge||!message)return;
+   const t=zynkoUiLang,labels={
+     connected:t('Conexión verificada','Connection verified'),
+     warning:t('Requiere atención','Needs attention'),
+     disconnected:t('Desconectado','Disconnected'),
+     pending:t('Pendiente de validar','Awaiting validation'),
+     validating:t('Validando conexión','Checking connection')
+   };
+   badge.textContent=labels[status]||labels.pending;
+   badge.className='ui-badge '+(status==='connected'?'success':status==='warning'?'warning':'info');
+   message.textContent=detail;
+ };
+ const validateSavedChannel=async(id,generation,extra={})=>{
+   const t=zynkoUiLang;
+   renderChannelStatus('validating');
+   $('#channelInstallWebhook').hidden=true;
+   const notice=showNotify('loading',t('Validando conexión','Checking connection'),t('Comprobando la autorización y el activo con el proveedor.','Checking authorization and asset identity with the provider.'));
+   try{
+     const result=await channelAction('channel_validate',id,extra);
+     const detail=result.message||t('El proveedor no confirmó la conexión.','The provider did not confirm the connection.');
+     notice?.update(result.ok?'success':'warning',t('Canal','Channel'),detail);
+     if(generation!==wizardGeneration)return null;
+     renderChannelStatus(result.ok?'connected':'warning',detail);
+     $('#channelInstallWebhook').hidden=result.data?.next_action!=='telegram_webhook';
+     return result;
+   }catch(_){
+     const detail=t('No se pudo consultar el proveedor. La configuración sigue guardada.','Could not check the provider. The settings remain saved.');
+     notice?.update('error',t('Validación pendiente','Validation pending'),detail);
+     if(generation===wizardGeneration)renderChannelStatus('warning',detail);
+     return {ok:false,message:detail};
+   }
+ };
  const openWhatsAppWizard=mode=>openChannelConfig('whatsapp',{provider_mode:mode},true);
  const openChannelConfig=(type,config=null,guided=false)=>{
    if(!channelNames[type]||!channelForm)return;
-   stopWizard();channelDirty=false;wizardFeedback('');channelForm.reset();resetChannelSecrets();const qrPreview=$('#waWizardQr');if(qrPreview){qrPreview.hidden=true;qrPreview.removeAttribute('src');}
+   stopWizard();channelDirty=false;wizardFeedback('');channelForm.reset();resetChannelSecrets();
+   const modal=$('#channelModal');
+   modal.dataset.provider=type;
+   const subtitle=$('#channelConfigSubtitle');
+   if(subtitle)subtitle.textContent=type==='threads'?zynkoUiLang('Conexión segura · Actividad pública','Secure connection · Public activity'):zynkoUiLang('Conexión segura · Mensajería omnicanal','Secure connection · Omnichannel messaging');
+   const icon=$('#channelConfigIcon i');
+   if(icon)icon.className='fa-'+(type==='x'?'brands fa-x-twitter':type==='threads'?'brands fa-threads':type==='telegram'?'brands fa-telegram':type==='instagram'?'brands fa-instagram':type==='messenger'?'brands fa-facebook-messenger':'brands fa-whatsapp');
+   modal.querySelector('.channel-config-advanced').open=false;
+   $('#channelInstallWebhook').hidden=true;
+   renderChannelStatus(config?.status||'pending');const qrPreview=$('#waWizardQr');if(qrPreview){qrPreview.hidden=true;qrPreview.removeAttribute('src');}
+   channelForm.elements.create_id.value=crypto.randomUUID();
    $('#channelType').value=type;$('#channelModalTitle').textContent=zynkoUiLang('Configurar ','Configure ')+channelNames[type];
    const pm=$('#channelProviderMode');if(pm)pm.value=type==='whatsapp'?'meta_cloud':type;
    if(config)Object.entries(config).forEach(([k,v])=>{const el=channelForm.elements.namedItem(k);if(el&&k!=='token'&&k!=='action'&&k!=='type')el.value=v??'';});
@@ -556,8 +601,12 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    if(access){access.value='';access.placeholder=stored?'••••••••••••••••••••':zynkoUiLang('Se guardará cifrado','Stored encrypted');}
    if(help)help.textContent=stored?zynkoUiLang('Token guardado y cifrado. Déjalo vacío para conservarlo o ingresa uno nuevo para reemplazarlo.','Token saved and encrypted. Leave blank to keep it or enter a new one to replace it.'):zynkoUiLang('Ingresa el token de acceso del proveedor. Se guardará cifrado.','Enter the provider access token. It will be stored encrypted.');
    const wh=$('#providerWebhookPreview'),copy=$('#copyProviderWebhook');
-   if(wh)wh.value=config?.uuid?location.origin+location.pathname.replace(/\/[^/]*$/,'/')+'provider-webhook.php'+(config.app_webhook?'':'?channel='+encodeURIComponent(config.uuid)):zynkoUiLang('Se generará al guardar el canal','Generated when the channel is saved');
-   if(copy)copy.disabled=!config?.uuid;
+   if(wh)wh.value=type==='threads'?location.origin+location.pathname.replace(/\/[^/]*$/,'/')+'threads-webhook.php':config?.uuid?location.origin+location.pathname.replace(/\/[^/]*$/,'/')+'provider-webhook.php'+(config.app_webhook?'':'?channel='+encodeURIComponent(config.uuid)):zynkoUiLang('Se generará al guardar el canal','Generated when the channel is saved');
+   if(copy)copy.disabled=type!=='threads'&&!config?.uuid;
+   for(const option of pm.options){
+     const allowed=type==='whatsapp'?['meta_cloud','meta_coexistence','qr_bridge'].includes(option.value):option.value===type;
+     option.hidden=option.disabled=!allowed;
+   }
    if(window.jQuery&&jQuery.fn.select2)jQuery(channelForm).find('select').trigger('change.select2');pm?.dispatchEvent(new Event('change',{bubbles:true}));
    if(wizardMode){wizardMode.value=pm.value;if(window.jQuery)jQuery(wizardMode).trigger('change.select2');}
    wizardRender(guided?0:-1,false);
@@ -590,17 +639,41 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  if(channelModal)new MutationObserver(()=>{
    if(!channelModal.classList.contains('open')){
      stopWizard();resetChannelSecrets();
-     if(wizardStage>=4&&Number(channelForm.elements.id.value))location.reload();
+     if((wizardStage>=4||channelModal.dataset.refreshOnClose==='1')&&Number(channelForm.elements.id.value))location.reload();
    }
  }).observe(channelModal,{attributes:true,attributeFilter:['class']});
  const providerMode=$('#channelProviderMode');
  const syncProviderFields=()=>{
    if(!providerMode||!channelForm)return;
-   const qr=providerMode.value==='qr_bridge';
+   const mode=providerMode.value,type=$('#channelType').value;
+   const qr=mode==='qr_bridge',whatsapp=type==='whatsapp',threads=type==='threads',meta=['instagram','messenger','whatsapp'].includes(type);
+   const field=(name,show,label)=>{
+     const input=channelForm.elements.namedItem(name);
+     const group=input?.closest('.field');
+     group?.classList.toggle('provider-field-hidden',!show);
+     if(label&&group)group.querySelector('label').textContent=label;
+   };
+   const t=zynkoUiLang;
    channelForm.classList.toggle('qr-simple',qr);
    const intro=channelForm.querySelector('.qr-onboarding');if(intro)intro.hidden=!qr;
-   channelForm.querySelectorAll('[name=bridge_url],[name=session_id]').forEach(el=>{el.closest('.field')?.classList.add('provider-field-hidden');el.readOnly=true;});
-   channelForm.querySelectorAll('[name=external_account_id],[name=external_phone_id],[name=meta_app_id],[name=business_id],[name=meta_app_secret],[name=token],[name=verify_token]').forEach(el=>el.closest('.field')?.classList.toggle('provider-field-hidden',qr));
+   field('external_account_id',!qr&&!threads&&type!=='telegram'&&(whatsapp||!channelForm.elements.external_phone_id.value),
+     whatsapp?t('WhatsApp Business Account ID','WhatsApp Business Account ID'):type==='instagram'?'Instagram Account ID':type==='messenger'?'Facebook Page ID':t('Identificador externo','External ID'));
+   field('external_phone_id',!qr&&(whatsapp||(meta&&Boolean(channelForm.elements.external_phone_id.value))),
+     whatsapp?'Phone Number ID':type==='instagram'?'Instagram Account ID':'Facebook Page ID');
+   field('meta_app_id',meta&&!qr);
+   field('business_id',whatsapp&&!qr,t('ID empresarial de Meta (si corresponde)','Meta business ID (if applicable)'));
+   field('meta_app_secret',meta&&!qr);
+   field('token',!qr,type==='telegram'?t('Token del bot','Bot token'):t('Token de acceso','Access token'));
+   field('verify_token',meta&&!qr);
+   field('bridge_url',qr&&Boolean(channelForm.elements.bridge_url.value));
+   field('session_id',qr&&Boolean(channelForm.elements.session_id.value));
+   field('attention_mode',!threads);
+   $('#threadsOAuthStart').hidden=!threads;
+   $('#threadsPublicPolicy').hidden=!threads;
+   field('display_address',!threads,type==='instagram'?t('Usuario de Instagram','Instagram username'):t('Nombre o número visible','Display name or number'));
+   $('#channelConfigFields .channel-config-authorization').hidden=qr;
+   $('#channelConfigFields .channel-config-advanced').hidden=!meta||qr&&!channelForm.elements.session_id.value;
+
  };
  providerMode?.addEventListener('change',syncProviderFields);
  if(providerMode&&window.jQuery)jQuery(providerMode).on('select2:select',syncProviderFields);
@@ -625,7 +698,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    }
    wizardFeedback('');wizardRender(wizardStage+1);
  });
- wizardBack?.addEventListener('click',()=>{if(wizardStage>0&&wizardStage<4){wizardFeedback('');wizardRender(wizardStage-1);}});
+ wizardBack?.addEventListener('click',()=>{if(wizardStage>0&&wizardStage<=4){wizardFeedback('');wizardRender(wizardStage-1);}});
  $('#waWizardMeta')?.addEventListener('click',()=>{
    const mode=wizardMode.value==='meta_coexistence'?'coexistence':'cloud';
    $('#metaSignupPilot [data-production="1"][data-meta-pilot="'+mode+'"]')?.click();
@@ -636,25 +709,43 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    channelSubmit.disabled=true;
    const generation=wizardGeneration;
    const t=zynkoUiLang;
+   const threads=$('#channelType').value==='threads';
+   const saving=threads?showNotify('loading',t('Validando Threads','Validating Threads'),t('Verificando el token y la cuenta en Meta.','Checking the token and account with Meta.')):null;
    try{
      const result=await post(new FormData(channelForm));
      if(generation!==wizardGeneration)return;
      if(!result.ok)throw new Error(result.message);
      channelForm.elements.id.value=result.data.channel_id;
-     if(wizardStage===3){
-       resetChannelSecrets();
-       wizardFeedback(result.message);
-       wizardRender(4);
-     }else{
-       showNotify('success',t('Canal','Channel'),result.message);
-       location.reload();
-     }
+     resetChannelSecrets();
+     channelForm.querySelectorAll('input[type=password]').forEach(field=>field.value='');
+     channelDirty=false;
+     const guided=wizardStage===3;
+     if(guided)wizardRender(4,false);
+     channelTest.hidden=false;
+     if(result.data.validation_required||guided){
+       channelTest.disabled=true;
+       const checked=await validateSavedChannel(result.data.channel_id,generation,{automatic:'1'});
+       if(generation!==wizardGeneration)return;
+       if(guided&&checked){
+         wizardFeedback(checked.message,!checked.ok);
+         if(checked.ok)wizardRender(5);
+       }else if(checked?.ok){
+         channelModal.dataset.refreshOnClose='1';
+       }
+       channelTest.disabled=false;
+     }else if(threads&&result.data.validated){
+       renderChannelStatus('connected',result.message);
+       if(saving)saving.update('success',t('Conexión verificada','Connection verified'),result.message);
+       else showNotify('success',t('Conexión verificada','Connection verified'),result.message);
+     }else showNotify('success',t('Canal','Channel'),result.message);
+     channelModal.dataset.refreshOnClose='1';
    }catch(error){
      if(generation!==wizardGeneration)return;
      if(wizardStage===3)wizardFeedback(error.message,true);
+     else if(saving)saving.update('error',t('No se pudo validar','Validation failed'),error.message);
      else showNotify('error',t('Canal','Channel'),error.message);
      window.ZynkoFocusFirst?.(channelForm,{invalid:true,onlyIfIdle:false});
-   }finally{channelSubmit.disabled=false;}
+   }finally{channelSubmit.disabled=false;if(generation!==wizardGeneration)saving?.close?.();}
  });
  channelTest?.addEventListener('click',async()=>{
    const id=Number(channelForm.elements.id.value);
@@ -662,6 +753,15 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    const guided=wizardStage===4,qr=guided&&wizardMode.value==='qr_bridge';
    const generation=wizardGeneration,t=zynkoUiLang;
    channelTest.disabled=true;
+   if(!qr){
+     const checked=await validateSavedChannel(id,generation);
+     if(generation===wizardGeneration){
+       if(guided&&checked){wizardFeedback(checked.message,!checked.ok);if(checked.ok)wizardRender(5);}
+       channelTest.disabled=false;
+       channelModal.dataset.refreshOnClose='1';
+     }
+     return;
+   }
    const verify=async()=>{
      try{
        const result=await channelAction(qr?'channel_qr_start':'channel_validate',id);
@@ -683,6 +783,17 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
      if(generation===wizardGeneration)channelTest.disabled=false;
    };
    await verify();
+ });
+ $('#channelInstallWebhook')?.addEventListener('click',async event=>{
+   const button=event.currentTarget,id=Number(channelForm.elements.id.value);
+   if(!id||button.disabled||channelDirty)return;
+   const accepted=await Swal.fire({title:zynkoUiLang('Configurar webhook de Telegram','Set up Telegram webhook'),
+     text:zynkoUiLang('Telegram recibirá la URL de ZYNKO para los mensajes entrantes.','Telegram will receive the ZYNKO URL for incoming messages.'),
+     showCancelButton:true,allowOutsideClick:false});
+   if(!accepted.isConfirmed)return;
+   button.disabled=true;
+   try{await validateSavedChannel(id,wizardGeneration,{install_webhook:'1'});}
+   finally{button.disabled=false;}
  });
  $$('[data-coexistence-progress]').forEach(b=>{
    let notice;
@@ -708,9 +819,65 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    }finally{b.disabled=false;}
  }));
  const channelAction=async(action,id,extra={})=>{const fd=new FormData();fd.append('action',action);fd.append('channel_csrf',channelCSRF());fd.append('id',id);Object.entries(extra).forEach(([k,v])=>fd.append(k,v));return post(fd);};
- $$('.channel-disconnect').forEach(b=>b.addEventListener('click',async()=>{const a=await Swal.fire({title:zynkoUiLang("Desconectar canal","Disconnect channel"),text:zynkoUiLang("Se conservarán credenciales e historial. Se detendrá la atención desde ZYNKO.","Credentials and history will be kept. ZYNKO will stop handling this channel."),icon:'warning',showCancelButton:true});if(!a.isConfirmed)return;const j=await channelAction('channel_disconnect',b.dataset.id);showNotify(j.ok?'success':'error','Canal',j.message);if(j.ok)location.reload();}));
+ $$('.channel-disconnect').forEach(b=>b.addEventListener('click',async()=>{const a=await Swal.fire({title:zynkoUiLang("Desconectar canal","Disconnect channel"),text:b.dataset.provider==='threads'?zynkoUiLang("Se eliminará el token local y se conservará el historial público.","The local token will be removed and public history will be retained."):zynkoUiLang("Se conservarán credenciales e historial. Se detendrá la atención desde ZYNKO.","Credentials and history will be kept. ZYNKO will stop handling this channel."),icon:'warning',showCancelButton:true});if(!a.isConfirmed)return;const j=await channelAction('channel_disconnect',b.dataset.id);showNotify(j.ok?'success':'error','Canal',j.message);if(j.ok)location.reload();}));
  $$('.channel-register').forEach(b=>b.addEventListener('click',async()=>{const a=await Swal.fire({title:zynkoUiLang("Registrar número nuevo en Cloud API","Register a new Cloud API number"),text:zynkoUiLang("No utilizar para números que ya estén en WhatsApp Business ni para Coexistence. Ingrese un PIN de 6 dígitos.","Use only for a new number. For an existing WhatsApp Business number, use the appropriate onboarding process. Enter a 6-digit PIN."),input:'password',inputAttributes:{maxlength:6,inputmode:'numeric'},inputValidator:v=>/^\d{6}$/.test(v)?undefined:'PIN inválido',showCancelButton:true});if(!a.isConfirmed)return;const j=await channelAction('channel_cloud_register',b.dataset.id,{pin:a.value});showNotify(j.ok?'success':'error','Registro Cloud API',j.message);if(j.ok)location.reload();}));
  const connectX=async()=>{try{const j=await channelAction('channel_x_start',0);if(!j.ok)throw new Error(j.message);const u=new URL(j.data?.url||'');if(u.protocol!=='https:'||!['x.com','twitter.com'].includes(u.hostname)||u.pathname!=='/i/oauth2/authorize')throw new Error('Autorización inválida.');location.assign(u.href);}catch(e){showNotify('error','X',e.message);}};
+ $('#threadsOAuthStart')?.addEventListener('click',async event=>{
+   const button=event.currentTarget;
+   button.disabled=true;
+   try{
+     const data=await channelAction('threads_oauth_start',Number(channelForm.elements.id.value));
+     if(!data.ok)throw new Error(data.message);
+     const url=new URL(data.data.url);
+     if(url.origin!=='https://threads.com'||url.pathname!=='/oauth/authorize')throw new Error(zynkoUiLang('Autorización no disponible.','Authorization unavailable.'));
+     location.assign(url);
+   }catch(error){showNotify('error','Threads',error.message);}
+   finally{button.disabled=false;}
+ });
+ const threadsActivity=$('#threads-activity[data-channel-id]');
+ const threadsAction=async(button,action,details={})=>{
+   button.disabled=true;
+   const t=zynkoUiLang;
+   const progress=showNotify('loading','Threads',t('Consultando a Meta…','Contacting Meta…'));
+   try{
+     const result=await channelAction(action,threadsActivity.dataset.channelId,details);
+     if(!result.ok)throw new Error(result.message);
+     if(progress)progress.update('success','Threads',result.message);else showNotify('success','Threads',result.message);
+     if(action==='threads_insights'){
+       const list=$('#threadsMetrics');list.replaceChildren();
+       const names={views:t('Vistas','Views'),likes:t('Me gusta','Likes'),replies:t('Respuestas','Replies'),reposts:t('Republicaciones','Reposts'),quotes:t('Citas','Quotes'),shares:t('Compartidos','Shares'),followers_count:t('Seguidores','Followers')};
+       for(const metric of result.data.metrics||[]){
+         if(!names[metric.name])continue;
+         const value=metric.total_value?.value??metric.values?.at(-1)?.value;
+         if(typeof value!=='number')continue;
+         const label=document.createElement('dt'),count=document.createElement('dd');
+         label.textContent=names[metric.name];count.textContent=Intl.NumberFormat().format(value);list.append(label,count);
+       }
+       if(!list.children.length){const item=document.createElement('dt');item.textContent=t('Meta no devolvió métricas para esta selección.','Meta returned no metrics for this selection.');list.append(item);}
+       list.hidden=false;list.scrollIntoView({block:'nearest'});
+     }else location.reload();
+   }catch(error){
+     if(progress)progress.update('error','Threads',error.message);else showNotify('error','Threads',error.message);
+   }finally{button.disabled=false;}
+ };
+ threadsActivity?.querySelectorAll('[data-threads-action]').forEach(button=>button.addEventListener('click',()=>{
+   void threadsAction(button,button.dataset.threadsAction,{provider_id:button.dataset.providerId||''});
+ }));
+ let threadsDraftAttempt;
+ threadsActivity?.querySelector('[data-threads-publish]')?.addEventListener('submit',async event=>{
+   event.preventDefault();
+   const form=event.currentTarget,button=form.querySelector('button[type=submit]'),body=form.elements.body.value.trim(),t=zynkoUiLang;
+   if(button.disabled||!body)return;
+   button.disabled=true;
+   try{
+     const answer=await Swal.fire({title:t('Publicar en Threads','Publish on Threads'),
+       text:t('El contenido será público en Threads.','This content will be public on Threads.'),icon:'warning',
+       allowOutsideClick:false,showCancelButton:true,confirmButtonText:t('Publicar','Publish'),cancelButtonText:t('Cancelar','Cancel')});
+     if(!answer.isConfirmed)return;
+     if(threadsDraftAttempt?.body!==body)threadsDraftAttempt={body,id:crypto.randomUUID().replaceAll('-','')};
+     await threadsAction(button,'threads_publish',{body,request_id:threadsDraftAttempt.id,public_confirm:'1'});
+   }finally{button.disabled=false;}
+ });
  $$('.channel-x-connect').forEach(b=>b.addEventListener('click',connectX));
  const channelEscape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const metricSpec={
@@ -1215,8 +1382,12 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
 (()=>{
  const layout=()=>document.querySelector('.inbox-layout');if(!layout())return;
  const key='zynko.inbox.chatExpanded';let expanded=window.ZynkoInboxInitial?.expanded??false;if(!window.ZynkoInboxInitial)try{expanded=localStorage.getItem(key)==='1'}catch(_){}
- const sync=()=>{const l=layout(),b=document.getElementById('chatExpandBtn');if(!l)return;l.classList.toggle('chat-expanded',expanded);if(b){b.innerHTML=expanded?'<i class="fa-solid fa-compress"></i> '+zynkoUiLang('Restaurar','Restore'):'<i class="fa-solid fa-expand"></i> '+zynkoUiLang('Expandir','Expand');b.setAttribute('aria-expanded',String(expanded));b.title=expanded?zynkoUiLang('Restaurar vista completa','Restore full view'):zynkoUiLang('Expandir conversación','Expand conversation');}};
- document.addEventListener('click',e=>{if(!e.target.closest('#chatExpandBtn'))return;e.preventDefault();expanded=!expanded;try{localStorage.setItem(key,expanded?'1':'0')}catch(_){}sync()});
+ const sync=()=>{const l=layout(),b=document.getElementById('chatExpandBtn');if(!l)return;l.classList.toggle('chat-expanded',expanded);if(b){b.innerHTML=expanded?'<i class="fa-solid fa-compress"></i> '+zynkoUiLang('Restaurar','Restore'):'<i class="fa-solid fa-expand"></i> '+zynkoUiLang('Expandir','Expand');b.setAttribute('aria-expanded',String(expanded));b.title=expanded?zynkoUiLang('Restaurar vista completa','Restore full view'):zynkoUiLang('Expandir conversación','Expand conversation');}
+ document.querySelectorAll('[data-chat-expand]').forEach(option=>{
+   option.innerHTML=expanded?'<i class="fa-solid fa-compress"></i> '+zynkoUiLang('Restaurar conversación','Restore conversation'):'<i class="fa-solid fa-expand"></i> '+zynkoUiLang('Expandir conversación','Expand conversation');
+   option.setAttribute('aria-expanded',String(expanded));
+ });};
+ document.addEventListener('click',e=>{if(!e.target.closest('#chatExpandBtn,[data-chat-expand]'))return;e.preventDefault();expanded=!expanded;try{localStorage.setItem(key,expanded?'1':'0')}catch(_){}sync()});
  document.addEventListener('zynko:inbox-conversation-changed',sync);sync();
 })();
 
@@ -1960,7 +2131,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
  };
  window.ZynkoSendInboxContent=(form,content)=>sendComposer(form,content);
  const sendComposer=async (form,content=null)=>{
-   if(form.dataset.sending==='1')return;
+   if(form.dataset.sending==='1'||(form.hasAttribute('data-threads-public')&&form.querySelector('.composer-send-btn')?.disabled))return;
    if(content)content.rejected=false;
    const input=q('#messageInput',form),body=(content?content.comment:input.value).trim(),file=q('#chatFile',form),quick=q('#quickReplyId',form);
    const cid=form.elements.conversation_id.value;
@@ -1980,6 +2151,15 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
    if(button)button.disabled=true;
    try{
      const fd=new FormData(form);
+     if(form.hasAttribute('data-threads-public')){
+       const t=zynkoUiLang;
+       const answer=await Swal.fire({title:t('Enviar respuesta pública','Send public reply'),
+         text:t('Esta respuesta será visible en Threads.','This reply will be visible on Threads.'),icon:'warning',
+         showCancelButton:true,allowOutsideClick:false,confirmButtonText:t('Publicar respuesta','Publish reply'),
+         cancelButtonText:t('Cancelar','Cancel')});
+       if(!answer.isConfirmed||!form.isConnected)return;
+       fd.set('threads_public_confirm','1');
+     }
      fd.set('body',body);fd.set('send_request',attempt.id);
      if(content){
        fd.delete('quick_reply_id');
@@ -2144,8 +2324,8 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
   const shell=()=>q('#quickReplyModal');
   const open=()=>{const m=shell();if(!m)return;showLibrary();ZynkoModal.open(m,q('#quickReplyBtn'));q('#quickReplySearch')?.focus();};
   const close=()=>{const m=shell();if(m?.classList.contains('open'))ZynkoModal.close(m);};
-  const showLibrary=()=>{const m=shell();if(!m)return;q('.quick-reply-preview',m).hidden=true;renderLibrary();q('.quick-reply-library',m)?.removeAttribute('hidden');const editor=q('.quick-reply-editor',m);if(editor){editor.hidden=true;editor.reset();const id=editor.querySelector('[name=quick_reply_id]');if(id)id.value='0';const media=q('#quickReplyMedia',m),preview=q('#quickReplyUploadPreview',m);if(media)media.value='';if(preview){preview.hidden=true;preview.innerHTML='';}};const n=q('#quickReplyNew',m),b=q('#quickReplyBack',m),save=q('#quickReplySave',m);if(n)n.hidden=false;if(b)b.hidden=true;if(save)save.hidden=true;};
-  const showEditor=()=>{const m=shell();if(!m)return;q('.quick-reply-preview',m).hidden=true;const library=q('.quick-reply-library',m),editor=q('.quick-reply-editor',m);if(library)library.hidden=true;if(editor){editor.hidden=false;editor.querySelector('[name=title]')?.focus();}const n=q('#quickReplyNew',m),b=q('#quickReplyBack',m),save=q('#quickReplySave',m);if(n)n.hidden=true;if(b)b.hidden=false;if(save)save.hidden=false;};
+  const showLibrary=()=>{const m=shell();if(!m)return;q('.quick-reply-preview',m).hidden=true;q('.quick-reply-pagination',m).hidden=false;renderLibrary();q('.quick-reply-library',m)?.removeAttribute('hidden');const editor=q('.quick-reply-editor',m);if(editor){editor.hidden=true;editor.reset();const id=editor.querySelector('[name=quick_reply_id]');if(id)id.value='0';const media=q('#quickReplyMedia',m),preview=q('#quickReplyUploadPreview',m);if(media)media.value='';if(preview){preview.hidden=true;preview.innerHTML='';}};const n=q('#quickReplyNew',m),b=q('#quickReplyBack',m),save=q('#quickReplySave',m);if(n)n.hidden=false;if(b)b.hidden=true;if(save)save.hidden=true;};
+  const showEditor=()=>{const m=shell();if(!m)return;q('.quick-reply-preview',m).hidden=true;q('.quick-reply-pagination',m).hidden=true;const library=q('.quick-reply-library',m),editor=q('.quick-reply-editor',m);if(library)library.hidden=true;if(editor){editor.hidden=false;editor.querySelector('[name=title]')?.focus();}const n=q('#quickReplyNew',m),b=q('#quickReplyBack',m),save=q('#quickReplySave',m);if(n)n.hidden=true;if(b)b.hidden=false;if(save)save.hidden=false;};
   const post=async fd=>{const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd});return r.json();};
   const notify=(type,title,msg)=>window.showNotify?.(type,title,msg);
   const wrapSelection=(textarea,before,after=before)=>{
@@ -2282,13 +2462,16 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
   document.addEventListener('zynko:session-ended',closeSlash);
   document.addEventListener('click',e=>{
     const trigger=e.target.closest('#quickReplyBtn');if(trigger){e.preventDefault();open();return;}
+    if(e.target.closest('#quickReplyClear')){
+      const search=q('#quickReplySearch');search.value='';page=0;renderLibrary();search.focus();return;
+    }
     const step=e.target.closest('[data-reply-page]');
     if(step){page+=Number(step.dataset.replyPage);renderLibrary();return;}
     const row=e.target.closest('.inbox-reply-row');
     if(e.target.closest('[data-preview-reply]')&&row){
       previewItem=q('.quick-reply-item',row);
       const modal=shell(),view=q('.quick-reply-preview',modal);
-      q('.quick-reply-library',modal).hidden=true;q('#quickReplyNew').hidden=true;q('#quickReplyBack').hidden=false;
+      q('.quick-reply-library',modal).hidden=true;q('.quick-reply-pagination',modal).hidden=true;q('#quickReplyNew').hidden=true;q('#quickReplyBack').hidden=false;
       q('h3',view).textContent=previewItem.querySelector('b').textContent;
       const text=q('.quick-reply-preview-text',view);
       const channel=q('#messages')?.dataset.channelType;
@@ -2661,7 +2844,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  function setupHeader(){if(menu)return;const actions=q('.header-actions',header), user=q('.user-menu-wrap',header);if(!actions||!user)return;menu=document.createElement('details');menu.className='phone-header-menu phone-only';menu.innerHTML=`<summary aria-label="${t('Más opciones','More options')}"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></summary><div class="phone-header-items"></div>`;actions.insertBefore(menu,user);
  const fs=q('#fullscreenBtn',header);if(fs){const anchor=document.createComment('phone fullscreen position');fs.before(anchor);moves.push([fs,anchor]);actions.insertBefore(fs,menu);}const dest=q('.phone-header-items',menu);for(const sel of ['.header-public-site','#realtimePill','#theme','.header-language','#helpBtn']){const node=q(sel,header);if(!node)continue;const anchor=document.createComment('phone header position');node.before(anchor);moves.push([node,anchor]);dest.append(node);if(node.matches('button')&&!node.querySelector('.phone-option-label')){const label=document.createElement('span');label.className='phone-option-label phone-only';label.textContent=node.id==='theme'?t('Tema','Theme'):node.id==='helpBtn'?t('Ayuda','Help'):t('Pantalla completa','Full screen');node.append(label);}}}
  function setView(next,scroll=false){const layout=q('.inbox-layout');if(!layout)return;view=next;if(!q('.chat[data-current-conversation]',layout)&&view!=='list')view='list';layout.dataset.phoneView=view;document.body.classList.toggle('phone-chat-active',mq.matches&&view!=='list');if(scroll){requestAnimationFrame(()=>{const box=q('#messages');if(view==='chat'&&box)box.scrollTop=box.scrollHeight;});}}
- function setupInbox(){const layout=q('.inbox-layout');if(!layout)return;const toolbar=q('.inbox-premium-toolbar');if(toolbar)toolbar.classList.add('phone-filters-open');const chat=q('.chat-head',layout);if(chat&&!q('.phone-chat-nav',chat)){const nav=document.createElement('div');nav.className='phone-chat-nav phone-only';nav.append(button(t('Conversaciones','Conversations'),'fa-arrow-left',()=>setView('list')),button(t('Cliente','Contact'),'fa-address-card',()=>setView('info')));const a=button(t('Acciones','Actions'),'fa-ellipsis',event=>{event.preventDefault();event.stopPropagation();const dropdown=q('.chat-actions .inbox-more-menu',chat);if(!dropdown)return;dropdown.open=!dropdown.open;a.setAttribute('aria-expanded',String(dropdown.open));if(dropdown.open)dropdown.dispatchEvent(new Event('zynko:phone-menu-open'));});a.setAttribute('aria-expanded','false');const dropdown=q('.chat-actions .inbox-more-menu',chat);dropdown?.addEventListener('toggle',()=>a.setAttribute('aria-expanded',String(dropdown.open)));nav.append(a);chat.prepend(nav);}const info=q('.info',layout);if(info&&!q('.phone-info-back',info)){const b=button(t('Volver al chat','Back to chat'),'fa-arrow-left',()=>setView('chat'));b.classList.add('phone-info-back');info.prepend(b);}lastId=q('.chat',layout)?.dataset.currentConversation||'';setView(view);}
+ function setupInbox(){const layout=q('.inbox-layout');if(!layout)return;const toolbar=q('.inbox-premium-toolbar');if(toolbar)toolbar.classList.add('phone-filters-open');const chat=q('.chat-head',layout);if(chat&&!q('.phone-chat-nav',chat)){const nav=document.createElement('div');nav.className='phone-chat-nav phone-only';nav.append(button(t('Conversaciones','Conversations'),'fa-arrow-left',()=>setView('list')),button(t('Cliente','Contact'),'fa-address-card',()=>setView('info')));chat.prepend(nav);}const info=q('.info',layout);if(info&&!q('.phone-info-back',info)){const b=button(t('Volver al chat','Back to chat'),'fa-arrow-left',()=>setView('chat'));b.classList.add('phone-info-back');info.prepend(b);}lastId=q('.chat',layout)?.dataset.currentConversation||'';setView(view);}
  function sync(){if(!mq.matches){restore();document.body.classList.remove('phone-chat-active');return;}document.body.classList.add('zynko-phone');setupHeader();setupInbox();}
  mq.addEventListener?.('change',sync);sync();
  // En teléfonos, el viewport declara interactive-widget=resizes-content.
@@ -2747,13 +2930,13 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
    .map(el=>(el.getAttribute('href')||el.dataset.mediaPreviewUrl||'').replace(/&download=1$/,''))
    .filter(href=>/^channel-media\.php\?message_id=\d+&index=\d+$/.test(href));
  const allowedReply=node=>node?.dataset.replyable==='1'&&node.dataset.revoked!=='1'
-     &&['meta_cloud','meta_coexistence'].includes(q('#messages')?.dataset.channelMode)
-     &&q('[data-inbox-window]')?.dataset.status!=='closed';
+     &&(q('#messageForm[data-threads-public] .composer-send-btn:not(:disabled)')
+       ||(['meta_cloud','meta_coexistence'].includes(q('#messages')?.dataset.channelMode)&&q('[data-inbox-window]')?.dataset.status!=='closed'));
  const allowRetry=c=>c.out&&c.status==='failed'&&c.outbox!=='superseded';
  const showMenu=(c,x,y,above)=>{if(!c)return;ctx=c;q('#conversationContextMenu')?.classList.remove('open');
    const node=nodeFor(c),revoked=node?.dataset.revoked==='1';
    q('[data-message-action="copy"]',menu).hidden=revoked||!c.body;
-   q('[data-message-action="forward"]',menu).hidden=revoked||(!c.body&&!c.media.length);
+   q('[data-message-action="forward"]',menu).hidden=revoked||c.channel==='threads'||(!c.body&&!c.media.length);
    q('[data-message-action="reply"]',menu).hidden=!allowedReply(node);
    const star=q('[data-message-action="star"]',menu);
    star.hidden=revoked;star.querySelector('b').textContent=node?.dataset.starred==='1'
@@ -2861,7 +3044,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  const menuClose=()=>document.querySelectorAll('.inbox-more-menu[open]').forEach(d=>d.open=false);
  window.ZynkoInboxContactName=(ctx,mode)=>{if(!ctx?.id||!ctx.contact)return;form.elements.contact_id.value=ctx.contact;form.elements.conversation_id.value=ctx.id;form.elements.profile_mode.value=mode;form.elements.name.value=ctx.name||'';document.getElementById('inboxContactNameTitle').textContent=mode==='save'?'Guardar contacto':'Renombrar contacto';window.ZynkoModal.open('#inboxContactNameModal')};
  document.addEventListener('click',e=>{const b=e.target.closest('[data-inbox-contact-action]');if(b){const c=document.querySelector('.chat[data-current-conversation]');if(c)window.ZynkoInboxContactName({id:c.dataset.currentConversation,contact:c.dataset.contactId,name:c.dataset.contactName},b.dataset.inboxContactAction)}if(!e.target.closest('.inbox-more-menu')||e.target.closest('.inbox-more-menu .inbox-menu-option'))menuClose()});
- document.addEventListener('keydown',e=>{if(e.key==='Escape')menuClose()});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'){const open=document.querySelector('.inbox-more-menu[open]');if(open){menuClose();open.querySelector('summary')?.focus();}}});
  form.addEventListener('submit',async e=>{e.preventDefault();const b=document.querySelector('[form="inboxContactNameForm"]');if(b.disabled)return;b.disabled=true;try{const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:new FormData(form)});const j=await r.json();showNotify(j.ok?'success':'error',j.ok?'Contacto':'Error',j.message);if(j.ok){window.ZynkoModal.close('#inboxContactNameModal');location.reload()}}catch(_){showNotify('error','Contacto','No se pudo guardar el contacto.')}finally{b.disabled=false}});
 })();
 
@@ -2913,14 +3096,25 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelect
   document.querySelectorAll('.inbox-more-options').forEach(setup);
 })();
 
+document.addEventListener('click',event=>{
+  const trigger=event.target.closest('[data-followup-focus]');
+  if(!trigger)return;
+  requestAnimationFrame(()=>{
+    const form=document.querySelector('#client360DetailsModal.open #followupForm');
+    if(!form)return;
+    const body=form.closest('.client360-details-body');
+    if(body)body.scrollTop+=form.getBoundingClientRect().top-body.getBoundingClientRect().top-8;
+    const agent=form.querySelector('#followAgent');
+    (agent?.nextElementSibling?.querySelector('.select2-selection')||agent)?.focus({preventScroll:true});
+  });
+});
+
 /* Menú Más del chat en móvil: ubicarlo respecto a la ventana para evitar el recorte del panel. */
 (()=>{
   const isPhone=()=>document.body.classList.contains('zynko-phone')&&matchMedia('(max-width:760px)').matches;
   const position=details=>{
     if(!details?.open||!isPhone())return;
-    const phoneButton=details.closest('.chat-head')?.querySelector('.phone-chat-nav button:last-child');
-    const summary=details.querySelector(':scope > summary');
-    const trigger=window.innerWidth<=600&&phoneButton?phoneButton:summary;
+    const trigger=details.querySelector(':scope > summary');
     if(!trigger)return;
     const rect=trigger.getBoundingClientRect();
     const viewport=window.visualViewport;
@@ -3167,6 +3361,13 @@ function refreshFollowupAvailability(select){
   if(select?.id!=='followAgent')return;
   const form=select.form;
   const statuses=JSON.parse(select.dataset.followupAvailability||'{}')[select.value]||{};
+  const sender=form.elements.whatsapp_sender;
+  if(sender){
+    sender.closest('.field').hidden=!statuses.sender;
+    sender.disabled=!statuses.sender;
+    sender.replaceChildren();
+    if(statuses.sender)sender.add(new Option(statuses.sender.name,statuses.sender.id));
+  }
   for(const medium of ['email','whatsapp']){
     const input=form.elements['notify_'+medium],hint=form.querySelector('[data-followup-reason="'+medium+'"]');
     if(!input||!hint)continue;
@@ -3174,6 +3375,8 @@ function refreshFollowupAvailability(select){
     input.disabled=Boolean(reason);
     if(input.disabled)input.checked=false;
     hint.hidden=!reason;
+    const enabled=hint.parentElement.querySelector("[data-followup-enabled]");
+    if(enabled)enabled.hidden=Boolean(reason);
     hint.textContent=reason.endsWith('_recipient')?hint.dataset.recipient:hint.dataset.config;
   }
 }

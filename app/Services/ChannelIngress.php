@@ -183,6 +183,7 @@ final class ChannelIngress
                 $origin=$echo&&$coexistence?'whatsapp_business':(!$echo&&!$historical&&$officialWhatsApp
                     &&!in_array($ev['message_type']??'',['reaction','media_placeholder'],true)
                     &&$stamp!==null&&$stamp<=time()?'whatsapp_live':null);
+                if($type==='instagram'&&$echo&&!$historical)$origin='instagram_echo';
                 if($type==='messenger'&&!$historical){
                     $origin=$echo?'messenger_echo':($stamp&&$stamp<=time()&&empty($ev['passive'])?'messenger_live':null);
                     $ref=(string)($ev['reply_to']??'');
@@ -194,7 +195,7 @@ final class ChannelIngress
                 }
                 InboxMessageTrace::record($this->pdo,$tid,$mid,['origin'=>$origin,'timestamp'=>$stamp,'historical'=>$historical,
                     'quote'=>$ev['reply_to']??'','inbound_name'=>$echo?'':($ev['name']??'')]);
-                if(($businessEcho||$origin==='messenger_echo')&&strlen($external)<=512)$this->gateway->registerBusinessEcho($ch,$mid,$external,$from,$stamp??0);
+                if(($businessEcho||in_array($origin,['messenger_echo','instagram_echo'],true))&&strlen($external)<=512)$this->gateway->registerBusinessEcho($ch,$mid,$external,$from,$stamp??0);
                 if($media){foreach($media as $i=>&$f){if(!empty($f['provider_id'])&&$type==='whatsapp'&&ChannelSecurity::mode($ch)!=='qr_bridge')$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;elseif(!empty($f['provider_id'])&&in_array($type,['telegram','whatsapp','messenger','instagram'],true))$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;else unset($f['url']);}unset($f);$this->pdo->prepare('UPDATE messages SET media_json=? WHERE tenant_id=? AND id=?')->execute([json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$tid,$mid]);}
                 if($historical||$locationType==='reaction')$this->pdo->prepare('UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?) WHERE id=? AND tenant_id=?')->execute([$sentAt,$sentAt,$cid,$tid]);
                 else{
@@ -203,7 +204,7 @@ final class ChannelIngress
                         unread_count=unread_count+?,archived_at=NULL,status=IF(?=1 AND status='resolved','open',status)
                         WHERE id=? AND tenant_id=? AND deleted_at IS NULL")->execute([$sentAt,$sentAt,$echo?0:1,(int)$reopen,$cid,$tid]);
                 }
-                if($echo&&$locationType!=='reaction'&&!$historical&&!$apiOnlyConversation&&($businessEcho||$type==='messenger'))
+                if($echo&&$locationType!=='reaction'&&!$historical&&!$apiOnlyConversation&&($businessEcho||in_array($type,['messenger','instagram'],true)))
                     NivoAttention::hold($this->pdo,$tid,$cid,'external');
                 $publishStart=hrtime(true);
                 zynkoRealtimePublishMessage($this->pdo,$tid,$mid,['channel'=>$type,'sender'=>$sender,'historical'=>$historical]);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$type,'reason'=>$historical?'history_import':'provider_message','message_id'=>$mid],'conversation',(string)$cid);
@@ -326,6 +327,10 @@ final class ChannelIngress
                     $this->pdo->prepare("UPDATE conversations SET status='pending' WHERE tenant_id=? AND id=?")->execute([$tid,$cid]);
                     NivoAttention::hold($this->pdo,$tid,$cid,'transfer');
                     zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'reason'=>'handoff'],'conversation',(string)$cid);
+                    if(!$usedRule&&in_array($engine['source']??'',['handoff','fallback'],true)){
+                        $english=(bool)preg_match('/\b(?:what|how|please|could|would|help|person|human|where|when|who)\b/i',$text);
+                        $reply=trim($reply.($english?' Your request is queued for human assistance.':' Su solicitud quedó en cola para atención humana.'));
+                    }
                 }
                 if($reply===''){
                     if(empty($current['configured']))zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'reason'=>'handoff'],'conversation',(string)$cid);

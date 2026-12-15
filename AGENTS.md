@@ -94,3 +94,10 @@
 
 ## Referencias temporales
 - Mantener .codex-attachments/ fuera de Git y del producto. Retirar las copias temporales identificadas al terminar de consultarlas. Guardar evidencias de QA fuera del repositorio. Comprobar los archivos rastreados y el estado de Git antes de entregar. No incorporar capturas temporales, audios de clientes, respaldos ni datos privados.
+
+
+## Configuración de canales y teclado
+
+- Reutilizar las secciones de información, credenciales, ajustes avanzados y conectividad. En estos formularios, usar altura común de 40 px para campos, Select2 y controles integrados. Conservar una sola región desplazable y las acciones persistentes. Las pantallas de NIVO Web Chat y correo reutilizan la altura de los controles propios de configuración.
+- Validar las configuraciones nuevas o con credenciales modificadas mediante el servicio existente. Separar autorización e identidad verificadas de una prueba real de mensajería. Conservar la configuración ante fallos. Cualquier alta o cambio de webhook requiere una acción explícita cuando altera la configuración del proveedor.
+- Reutilizar el diálogo de identidad con foco en la contraseña, Enter en entradas de credenciales, Tab y Shift + Tab, Escape cuando se admite y un solo envío durante la validación. Excluir textarea, editores enriquecidos, Select2 abiertos y confirmaciones destructivas sin entrada de credenciales. Mantener Enter y Ctrl + Enter en el editor de Bandeja según sus preferencias.

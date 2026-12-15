@@ -137,11 +137,17 @@ function requireApiPlan(int $tenantId): void {
 function monthlyChatLimit(int $tid): ?int {$q=db()->prepare('SELECT sp.max_monthly_chats FROM tenant_subscriptions ts JOIN subscription_plans sp ON sp.id=ts.plan_id WHERE ts.tenant_id=? AND ts.status IN ("active","grace","trial") LIMIT 1');$q->execute([$tid]);$v=$q->fetchColumn();if($v===false||$v===null)return null;$n=(int)$v;return $n>0?$n:null;}
 function enforceMonthlyChatLimit(int $tid): void {$limit=monthlyChatLimit($tid);if($limit===null)return;try{$q=db()->prepare("SELECT COUNT(*) FROM conversations WHERE tenant_id=? AND api_only=0 AND created_at>=DATE_FORMAT(CURDATE(),'%Y-%m-01') AND created_at<DATE_ADD(LAST_DAY(CURDATE()),INTERVAL 1 DAY)");$q->execute([$tid]);$used=(int)$q->fetchColumn();if($used>=$limit)out(429,false,'La empresa alcanzó el límite de '.number_format($limit).' chats nuevos de este mes.',['limit'=>$limit,'used'=>$used,'period'=>'month']);}catch(Throwable $e){}}
 function logReq(int $tid,int $keyId,string $endpoint,string $idem,int $status,array $payload): void {try{db()->prepare('INSERT INTO api_request_logs(tenant_id,api_key_id,endpoint,idempotency_key,http_status,payload_hash,created_at) VALUES(?,?,?,?,?,?,NOW())')->execute([$tid,$keyId,$endpoint,$idem?:null,$status,hash('sha256',json_encode($payload))]);}catch(Throwable $e){}}
-function beginMessageWrite(int $tenant, int $credential, int $channel, string $endpoint, string $key, array $payload): ?string {
+function requireActiveWriteCredential(PDO $db, int $tenant, array $credential): void {
+    if (ApiIntegration::lockActiveCredential($db,$tenant,$credential)) return;
+    $db->rollBack();
+    out(401,false,'La clave API cambió, expiró o fue revocada.');
+}
+function beginMessageWrite(int $tenant, array $credential, int $channel, string $endpoint, string $key, array $payload): ?string {
     if (strlen($key)>190) out(422,false,'Idempotency-Key demasiado extensa.');
     $pdo=db();
     $pdo->beginTransaction();
-    [$scope,$replay]=zynkoReserveMessageReceipt($pdo,$tenant,$credential,$channel,$endpoint,$key,$payload);
+    requireActiveWriteCredential($pdo,$tenant,$credential);
+    [$scope,$replay]=zynkoReserveMessageReceipt($pdo,$tenant,ApiIntegration::id($credential),$channel,$endpoint,$key,$payload);
     if ($replay!==null) {
         $pdo->rollBack();
         [$status,$response]=$replay;
@@ -233,7 +239,7 @@ try{
  }
  $key=auth($method==='GET'&&$path==='v1/health/functional');$tid=(int)$key['tenant_id'];$keyChannel=(int)($key['channel_id']??0);
  $apiOnly=(string)($key['delivery_mode']??'inbox')==='independent'||(zynkoPlanContext(db(),$tid,false)['plan_code']??'')==='api_only';
- if($method==='GET'&&($path===''||$path==='v1/health'))out(200,true,'ZYNKO API disponible.',['version'=>'v1','tenant_id'=>$tid]);
+ if($method==='GET'&&($path===''||$path==='v1/health'))out(200,true,'ZYNKO API disponible.',['version'=>'v1','tenant_id'=>$tid,'integration_id'=>ApiIntegration::id($key)]);
  requireApiPlan($tid);
  if($method==='POST'&&$path==='v1/izzy/billing-help'){
   header('Cache-Control: no-store');
@@ -276,18 +282,74 @@ try{
   hasAnyScope($key,['messages:send','messages:bulk']);
   $uuid=(string)($_GET['message_uuid']??'');
   if(!preg_match('/^[a-f0-9-]{36}$/D',$uuid))out(422,false,'message_uuid inválido.');
-  $sql="SELECT m.uuid message_uuid,m.status,o.state queue_state,o.last_error,ch.type channel_type,ch.name channel_name FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id WHERE m.uuid=? AND m.tenant_id=? AND m.direction='out'".($keyChannel>0?' AND ch.id=?':'')." LIMIT 1";
-  $q=db()->prepare($sql);$q->execute($keyChannel>0?[$uuid,$tid,$keyChannel]:[$uuid,$tid]);$record=$q->fetch();
-  if(!$record)out(404,false,'Mensaje no disponible para esta clave.');
+  $integration=ApiIntegration::id($key);
+  $membership=ApiIntegration::keyMembership('h.tenant_id');
+  $sql="SELECT m.uuid message_uuid,m.status,o.state queue_state,o.last_error,ch.type channel_type,ch.name channel_name FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id WHERE m.uuid=? AND m.tenant_id=? AND m.direction='out'
+    AND EXISTS (SELECT 1 FROM api_message_history h WHERE h.tenant_id=m.tenant_id AND h.message_id=m.id
+        AND h.channel_id=ch.id AND h.api_key_id IN ($membership))".($keyChannel>0?' AND ch.id=?':'')." LIMIT 1";
+  $q=db()->prepare($sql);$args=[$uuid,$tid,$integration,$integration];if($keyChannel>0)$args[]=$keyChannel;
+  $q->execute($args);$record=$q->fetch();
+  if(!$record||!zynkoPlanAllowsChannel(zynkoPlanContext(db(),$tid,false),$record['channel_type']))out(404,false,'Mensaje no disponible para esta clave.');
   out(200,true,'Estado consultado.',$record);
+ }
+ if($method==='GET'&&$path==='v1/whatsapp/templates'){
+  header('Cache-Control: no-store');
+  hasScope($key,'whatsapp:templates:read');
+  if(!zynkoPlanAllowsChannel(zynkoPlanContext(db(),$tid,false),'whatsapp'))out(403,false,'El plan no permite WhatsApp.');
+  $channel=isset($_GET['channel_id'])?filter_var($_GET['channel_id'],FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]):null;
+  $after=$_GET['after']??'';
+  if($channel===false||!is_string($after)||strlen($after)>2048||preg_match('/[[:cntrl:]]/',$after)||($channel===null&&$after!=='')){
+   out(422,false,'Indique channel_id y cursor válidos.');
+  }
+  if($channel!==null&&$keyChannel>0&&$channel!==$keyChannel)out(403,false,'Canal no autorizado para esta clave.');
+  $selected=$channel??($keyChannel?:null);
+  $q=db()->prepare("SELECT id,uuid,name,type,status,settings_json,external_account_id,token_ciphertext
+      FROM channels WHERE tenant_id=? AND type='whatsapp' AND status='connected'".($selected!==null?' AND id=?':'').' ORDER BY name,id');
+  $q->execute($selected!==null?[$tid,$selected]:[$tid]);
+  $channels=array_values(array_filter($q->fetchAll(),[ChannelProviderGateway::class,'supportsTemplateCatalog']));
+  $publicChannels=array_map(static fn(array $row)=>array_intersect_key($row,array_flip(['id','uuid','name','type','status'])),$channels);
+  if($channel===null)out(200,true,'Canales habilitados para consultar plantillas.',['channels'=>$publicChannels]);
+  if(!$channels)out(404,false,'Canal no disponible para consultar plantillas.');
+  try{
+   $page=(new ChannelProviderGateway(db(),$root))->templates($channels[0],$after);
+  }catch(ChannelDispatchException){
+   out(502,false,'No se pudo consultar el catálogo del proveedor.',[],'WHATSAPP_TEMPLATE_CATALOG_UNAVAILABLE');
+  }
+  $catalog=[];
+  foreach($page['templates'] as $template){
+   if(($template['status']??'')!=='APPROVED'||!preg_match('/^[0-9]{1,30}$/D',(string)($template['id']??''))
+       ||empty($template['name'])||empty($template['language']))continue;
+   $components=[];
+   foreach($template['components']??[] as $component){
+    $item=array_intersect_key($component,array_flip(['type','format','text']));
+    if(isset($component['buttons']))$item['buttons']=array_map(static fn(array $button)=>
+      array_intersect_key($button,array_flip(['type','text','url','phone_number'])), $component['buttons']);
+    $components[]=$item;
+   }
+   try{
+    $positions=ChannelTemplateComponents::bodyParameterPositions($template);
+    $supported=count($positions)<=100;
+   }catch(InvalidArgumentException){
+    $positions=[];
+    $supported=false;
+   }
+   $catalog[]=['id'=>(string)$template['id'],'name'=>$template['name'],'language'=>$template['language'],
+     'category'=>$template['category']??null,'status'=>'APPROVED','components'=>$components,
+     'send_supported'=>$supported,'template_values'=>$supported?array_map(static fn(int $position)=>
+       ['component'=>'BODY','position'=>$position,'type'=>'text','required'=>true,'max_bytes'=>4096],$positions):null];
+  }
+  out(200,true,'Plantillas aprobadas.',['channel'=>$publicChannels[0],'templates'=>$catalog,'after'=>$page['after']]);
  }
  if($method==='GET'&&$path==='v1/whatsapp/history'){
   hasScope($key,'whatsapp:status');
+  if(!zynkoPlanAllowsChannel(zynkoPlanContext(db(),$tid,false),'whatsapp'))out(403,false,'El plan no permite WhatsApp.');
   $page=max(1,min(100000,(int)($_GET['page']??1)));
   $per=max(1,min(100,(int)($_GET['per_page']??20)));
   $search=mb_substr(trim((string)($_GET['q']??'')),0,80);
-  $where=' WHERE h.tenant_id=? AND h.api_key_id=? AND ch.type=\'whatsapp\'';
-  $args=[$tid,(int)$key['id']];
+  $integration=ApiIntegration::id($key);
+  $membership=ApiIntegration::keyMembership('h.tenant_id');
+  $where=" WHERE h.tenant_id=? AND h.api_key_id IN ($membership) AND ch.type='whatsapp'";
+  $args=[$tid,$integration,$integration];
   if(!empty($key['channel_id'])){$where.=' AND h.channel_id=?';$args[]=(int)$key['channel_id'];}
   if($search!==''){$where.=' AND (h.destination LIKE ? OR m.uuid LIKE ?)';$like='%'.$search.'%';$args[]=$like;$args[]=$like;}
   $join=' FROM api_message_history h JOIN messages m ON m.id=h.message_id AND m.tenant_id=h.tenant_id JOIN channels ch ON ch.id=h.channel_id AND ch.tenant_id=h.tenant_id LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=h.tenant_id';
@@ -297,9 +359,70 @@ try{
   out(200,true,'Historial de WhatsApp API.',['page'=>$page,'per_page'=>$per,'total'=>$total,'pages'=>max(1,(int)ceil($total/$per)),'messages'=>$query->fetchAll()]);
  }
  if($method==='GET'&&$path==='v1/whatsapp/status'){
-  hasScope($key,'whatsapp:status');$uuid=(string)($_GET['message_uuid']??'');if(!preg_match('/^[a-f0-9-]{36}$/D',$uuid))out(422,false,'message_uuid inválido.');
-  $sql="SELECT m.uuid message_uuid,m.status,o.state queue_state,o.last_error FROM api_message_history h JOIN messages m ON m.id=h.message_id AND m.tenant_id=h.tenant_id JOIN channels ch ON ch.id=h.channel_id AND ch.tenant_id=h.tenant_id LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id WHERE m.uuid=? AND h.tenant_id=? AND h.api_key_id=? AND m.direction='out' AND ch.type='whatsapp'".($keyChannel>0?' AND h.channel_id=?':'')." LIMIT 1";
-  $q=db()->prepare($sql);$args=[$uuid,$tid,(int)$key['id']];if($keyChannel>0)$args[]=$keyChannel;$q->execute($args);$r=$q->fetch();if(!$r)out(404,false,'Mensaje no encontrado para esta clave API.');out(200,true,'Estado consultado.',$r);
+  hasScope($key,'whatsapp:status');
+  if(!zynkoPlanAllowsChannel(zynkoPlanContext(db(),$tid,false),'whatsapp'))out(403,false,'El plan no permite WhatsApp.');
+  $uuid=(string)($_GET['message_uuid']??'');if(!preg_match('/^[a-f0-9-]{36}$/D',$uuid))out(422,false,'message_uuid inválido.');
+  $integration=ApiIntegration::id($key);
+  $membership=ApiIntegration::keyMembership('h.tenant_id');
+  $sql="SELECT m.uuid message_uuid,m.status,o.state queue_state,o.last_error FROM api_message_history h JOIN messages m ON m.id=h.message_id AND m.tenant_id=h.tenant_id JOIN channels ch ON ch.id=h.channel_id AND ch.tenant_id=h.tenant_id LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id WHERE m.uuid=? AND h.tenant_id=? AND h.api_key_id IN ($membership) AND m.direction='out' AND ch.type='whatsapp'".($keyChannel>0?' AND h.channel_id=?':'')." LIMIT 1";
+  $q=db()->prepare($sql);$args=[$uuid,$tid,$integration,$integration];if($keyChannel>0)$args[]=$keyChannel;$q->execute($args);$r=$q->fetch();if(!$r)out(404,false,'Mensaje no encontrado para esta clave API.');out(200,true,'Estado consultado.',$r);
+ }
+ if($method==='GET'&&$path==='v1/requests/status'){
+  header('Cache-Control: no-store');
+  $operation=(string)($_GET['operation']??'');
+  $scopes=match($operation){
+   'v1/whatsapp/send'=>['whatsapp:status'],
+   'v1/messages/bulk'=>['messages:bulk'],
+   'v1/messages/send'=>['messages:send'],
+   'v1/messages/receive'=>['messages:receive','messages:send'],
+   default=>[],
+  };
+  if(!$scopes)out(422,false,'Operación de integración inválida.');
+  hasAnyScope($key,$scopes);
+  if($operation==='v1/messages/receive'&&$apiOnly)out(403,false,'Esta clave es exclusiva para envíos independientes.');
+  $channel=filter_var($_GET['channel_id']??null,FILTER_VALIDATE_INT);
+  $idem=trim((string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??''));
+  $batch=in_array($operation,['v1/whatsapp/send','v1/messages/bulk'],true);
+  if(!$channel||$channel<1||$idem===''||strlen($idem)>($batch?150:190))out(422,false,'Indique channel_id e Idempotency-Key válidos.');
+  if($keyChannel>0&&$channel!==$keyChannel)out(403,false,'Canal no autorizado para esta clave.');
+  $pdo=db();
+  $q=$pdo->prepare('SELECT type FROM channels WHERE tenant_id=? AND id=?');
+  $q->execute([$tid,$channel]);
+  $type=$q->fetchColumn();
+  if(!$type||($operation==='v1/whatsapp/send'&&$type!=='whatsapp'))out(404,false,'Canal no disponible.');
+  if(!zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tid,false),$type))out(403,false,'Canal no incluido en el plan.');
+  $integration=ApiIntegration::id($key);
+  $q=$pdo->prepare('SELECT response_json,http_status FROM api_idempotency WHERE tenant_id=? AND idempotency_key=?');
+  $q->execute([$tid,ApiIntegration::receiptKey($integration,$channel,$operation,$idem)]);
+  $receipt=$q->fetch();
+  if(!$receipt)out(404,false,'Solicitud sin registro para esta integración y canal.');
+  $entry=json_decode((string)$receipt['response_json'],true,512,JSON_THROW_ON_ERROR);
+  $ids=$batch?array_column($entry['data']['messages']??[],'message_id'):(isset($entry['message_id'])?[$entry['message_id']]:[]);
+  $messages=[];
+  if($ids){
+   $placeholders=implode(',',array_fill(0,count($ids),'?'));
+   $ownership='';
+   $args=[$tid,$channel,...$ids];
+   if($operation!=='v1/messages/receive'){
+    $membership=ApiIntegration::keyMembership('h.tenant_id');
+    $ownership=" AND EXISTS (SELECT 1 FROM api_message_history h WHERE h.tenant_id=m.tenant_id
+        AND h.channel_id=c.channel_id AND h.message_id=m.id AND h.api_key_id IN ($membership))";
+    array_push($args,$integration,$integration);
+   }
+   $q=$pdo->prepare("SELECT m.uuid message_uuid,m.status,o.state queue_state FROM messages m
+        JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id
+        LEFT JOIN channel_outbox o ON o.message_id=m.id AND o.tenant_id=m.tenant_id
+        WHERE m.tenant_id=? AND c.channel_id=? AND m.id IN ($placeholders)$ownership ORDER BY m.id");
+   $q->execute($args);
+   $messages=$q->fetchAll();
+  }
+  if($batch&&(!$ids||count($ids)!==count($messages)))out(404,false,'Solicitud sin registro para esta integración y canal.');
+  $acknowledged=$batch||isset($entry['response']);
+  out(200,true,'Solicitud consultada.',[
+   'operation'=>$operation,'channel_id'=>$channel,
+   'state'=>$acknowledged?'acknowledged':'pending_or_uncertain',
+   'original_http_status'=>$acknowledged?(int)$receipt['http_status']:null,'messages'=>$messages,
+  ]);
  }
  if($method==='POST'&&$path==='v1/whatsapp/send'){
   hasAnyScope($key,['whatsapp:send','whatsapp:bulk']);$j=body(30*1024*1024);$idem=trim($_SERVER['HTTP_IDEMPOTENCY_KEY']??'');if($idem===''||strlen($idem)>150)out(422,false,'Idempotency-Key obligatorio (máximo 150 caracteres).');
@@ -314,9 +437,9 @@ try{
    if(isset($a['url'])){if(isset($a['data_base64']))out(422,false,'Use url o data_base64, no ambas.');$url=$a['url'];$mime=$a['mime']??'';if(ChannelSecurity::mode($ch)==='qr_bridge')out(422,false,'Para QR utilice data_base64 en lugar de URL.');if(!is_string($url)||!is_string($mime)||!isset($mimeMap[$mime])||!ChannelProviderGateway::validPublicMediaUrl($url))out(422,false,'URL HTTPS pública o MIME inválido.');$files[]=['name'=>$name,'url'=>$url,'mime'=>$mime,'remote'=>true];continue;}
    $b64=$a['data_base64']??null;if(!is_string($b64)||strlen($b64)>14*1024*1024)out(422,false,'Adjunto demasiado grande o inválido.');$bytes=base64_decode($b64,true);if($bytes===false||$bytes===''||strlen($bytes)>10*1024*1024)out(422,false,'Adjunto inválido o superior a 10 MB.');$total+=strlen($bytes);if($total>20*1024*1024)out(422,false,'Máximo 20 MB por solicitud.');$mime=(new finfo(FILEINFO_MIME_TYPE))->buffer($bytes);if(!isset($mimeMap[$mime]))out(422,false,'Formato de archivo no permitido.');$files[]=['name'=>$name,'bytes'=>$bytes,'mime'=>$mime,'ext'=>$mimeMap[$mime]];
   }
-  $p=db();$idemKey='wa:'.hash('sha256',$key['id'].':'.$idem);$payloadHash=hash('sha256',json_encode($j,JSON_THROW_ON_ERROR));$saved=[];$created=[];$results=[];$p->beginTransaction();
+  $p=db();$idemKey=ApiIntegration::receiptKey(ApiIntegration::id($key),$channel,$path,$idem);$payloadHash=hash('sha256',json_encode($j,JSON_THROW_ON_ERROR));$saved=[];$created=[];$results=[];$p->beginTransaction();
   try{ // lock per tenant serializes admission and idempotency, not provider I/O
-   $q=$p->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE');$q->execute([$tid]);if(!$q->fetchColumn())throw new RuntimeException('Empresa no encontrada.');$lockedPlan=zynkoPlanContext($p,$tid,false);if(!zynkoPlanAllowsChannel($lockedPlan,'whatsapp'))throw new RuntimeException('Canal no incluido en el plan.');
+   requireActiveWriteCredential($p,$tid,$key);$lockedPlan=zynkoPlanContext($p,$tid,false);if(!zynkoPlanAllowsChannel($lockedPlan,'whatsapp'))throw new RuntimeException('Canal no incluido en el plan.');
    $q=$p->prepare('SELECT response_json,http_status FROM api_idempotency WHERE tenant_id=? AND idempotency_key=?');$q->execute([$tid,$idemKey]);if($old=$q->fetch()){$oldData=json_decode($old['response_json'],true);$p->commit();if(($oldData['data']['request_hash']??'')!==$payloadHash)out(409,false,'La clave ya se utilizó con otra solicitud.');http_response_code((int)$old['http_status']);echo $old['response_json'];exit;}
    $media=[];foreach($files as $f){if(!empty($f['remote'])){$media[]=$f;continue;}$rel='uploads/chat/'.$tid.'/api';$dir=$root.'/public/'.$rel;if(!is_dir($dir)&&!mkdir($dir,0750,true)&&!is_dir($dir))throw new RuntimeException('No se pudo crear almacenamiento.');$fn=bin2hex(random_bytes(20)).'.'.$f['ext'];$absolute=$dir.'/'.$fn;$saved[]=$absolute;if(file_put_contents($absolute,$f['bytes'],LOCK_EX)!==strlen($f['bytes']))throw new RuntimeException('No se pudo guardar adjunto.');chmod($absolute,0640);$media[]=['name'=>$f['name'],'url'=>$rel.'/'.$fn,'mime'=>$f['mime']];}
    $limit=monthlyChatLimit($tid);$used=0;if($limit!==null){$q=$p->prepare("SELECT COUNT(*) FROM conversations WHERE tenant_id=? AND api_only=0 AND created_at>=DATE_FORMAT(CURDATE(),'%Y-%m-01') AND created_at<DATE_ADD(LAST_DAY(CURDATE()),INTERVAL 1 DAY)");$q->execute([$tid]);$used=(int)$q->fetchColumn();}
@@ -353,12 +476,11 @@ try{
    $recipient=trim($item);$recipients[$recipient]=$recipient;
   }
   $recipients=array_values($recipients);
-  $pdo=db();$idemKey='bulk:'.hash('sha256',(int)$key['id'].':'.$idem);
+  $pdo=db();$idemKey=ApiIntegration::receiptKey(ApiIntegration::id($key),$channel,$path,$idem);
   $payloadHash=hash('sha256',json_encode($j,JSON_THROW_ON_ERROR));$result=[];$created=[];
   $pdo->beginTransaction();
   try{
-   $tenantLock=$pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE');$tenantLock->execute([$tid]);
-   if(!$tenantLock->fetchColumn())throw new RuntimeException('Empresa no encontrada.');
+   requireActiveWriteCredential($pdo,$tid,$key);
    $q=$pdo->prepare('SELECT response_json,http_status FROM api_idempotency WHERE tenant_id=? AND idempotency_key=?');$q->execute([$tid,$idemKey]);
    if($old=$q->fetch()){
     $previous=json_decode((string)$old['response_json'],true)?:[];$pdo->commit();
@@ -403,7 +525,7 @@ try{
  if($method==='POST'&&$path==='v1/messages/send'){
   hasScope($key,'messages:send');$j=body();$idem=trim($_SERVER['HTTP_IDEMPOTENCY_KEY']??'');if($apiOnly&&$idem==='')out(422,false,'Idempotency-Key obligatorio para envío independiente.');
   $channel=(int)($j['channel_id']??0);if($keyChannel>0&&$channel!==$keyChannel)out(403,false,'Esta clave API solo permite el canal seleccionado.');if(!is_string($j['to']??null))out(422,false,'to debe ser un número o identificador de texto; para varios números use v1/whatsapp/send.');$to=trim($j['to']);$name=trim((string)($j['contact_name']??$to));$text=trim((string)($j['message']??''));if($channel<1||$to===''||$text==='')out(422,false,'Requiere channel_id, to y message.');$q=db()->prepare('SELECT * FROM channels WHERE id=? AND tenant_id=?');$q->execute([$channel,$tid]);$ch=$q->fetch();if($ch&&!zynkoPlanAllowsChannel(zynkoPlanContext(db(),$tid,false),(string)$ch['type']))out(403,false,'Canal no incluido en el plan.');if(!$ch)out(404,false,'Canal no encontrado.');if($ch['status']!=='connected')out(409,false,'El canal existe pero aún no está conectado/autorizado con el proveedor.');
-  $receipt=beginMessageWrite($tid,(int)$key['id'],$channel,$path,$idem,$j);
+  $receipt=beginMessageWrite($tid,$key,$channel,$path,$idem,$j);
   $q=db()->prepare('SELECT contact_id FROM contact_identities WHERE tenant_id=? AND channel_id=? AND external_id=? LIMIT 1');$q->execute([$tid,$channel,$to]);$contact=(int)($q->fetchColumn()?:0);if(!$contact&&$ch['type']==='whatsapp'){$q=db()->prepare('SELECT id FROM contacts WHERE tenant_id=? AND phone=? LIMIT 1');$q->execute([$tid,$to]);$contact=(int)($q->fetchColumn()?:0);}if(!$contact){db()->prepare('INSERT INTO contacts(tenant_id,uuid,name,phone,email) VALUES(?,?,?,?,?)')->execute([$tid,uuid4(),$name,$ch['type']==='whatsapp'?$to:null,$ch['type']==='email'?$to:null]);$contact=(int)db()->lastInsertId();}db()->prepare('INSERT INTO contact_identities(tenant_id,contact_id,channel_id,external_id,profile_json) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE contact_id=VALUES(contact_id),profile_json=VALUES(profile_json)')->execute([$tid,$contact,$channel,$to,json_encode(['name'=>$name],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)]);
   $q=db()->prepare("SELECT id FROM conversations WHERE tenant_id=? AND channel_id=? AND contact_id=? AND status IN ('open','pending') AND api_only=? ORDER BY id DESC LIMIT 1");$q->execute([$tid,$channel,$contact,$apiOnly?1:0]);$cid=(int)($q->fetchColumn()?:0);$newConversation=false;if(!$cid){$cid=zynkoPlanCreateChat(db(),$tid,$channel,$contact,(string)$ch['type'],uuid4(),false,$apiOnly);$newConversation=true;if(!$apiOnly)zynkoRealtimePublish(db(),$tid,'conversation.created',['conversation_id'=>$cid,'channel'=>$ch['type'],'contact_name'=>$name],'conversation',(string)$cid);}
   $uuid=uuid4();db()->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'out','system','text',?,'queued',NOW())")->execute([$tid,$cid,$uuid,$text]);$messageId=(int)db()->lastInsertId();db()->prepare('INSERT INTO api_message_history(tenant_id,api_key_id,channel_id,message_id,destination,delivery_mode) VALUES(?,?,?,?,?,?)')->execute([$tid,(int)$key['id'],$channel,$messageId,$to,$apiOnly?'independent':'inbox']);db()->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=?')->execute([$cid]);if($receipt!==null){
@@ -417,10 +539,13 @@ try{
  if($method==='POST'&&$path==='v1/messages/receive'){
   if($apiOnly)out(403,false,'Esta clave es exclusiva para envíos independientes.');
   hasAnyScope($key,['messages:receive','messages:send']);$j=body();$idem=trim($_SERVER['HTTP_IDEMPOTENCY_KEY']??'');$channel=(int)($j['channel_id']??0);if($keyChannel>0&&$channel!==$keyChannel)out(403,false,'Esta clave API solo permite el canal seleccionado.');$from=trim((string)($j['from']??''));$name=trim((string)($j['contact_name']??$from));$text=trim((string)($j['message']??''));if($channel<1||$from===''||$text==='')out(422,false,'Requiere channel_id, from y message.');$q=db()->prepare('SELECT * FROM channels WHERE id=? AND tenant_id=?');$q->execute([$channel,$tid]);$ch=$q->fetch();if($ch&&!zynkoPlanAllowsChannel(zynkoPlanContext(db(),$tid,false),(string)$ch['type']))out(403,false,'Canal no incluido en el plan.');if(!$ch)out(404,false,'Canal no encontrado.');if($ch['status']!=='connected')out(409,false,'El canal todavía no está conectado/autorizado.');
-  $receipt=beginMessageWrite($tid,(int)$key['id'],$channel,$path,$idem,$j);
+  $receipt=beginMessageWrite($tid,$key,$channel,$path,$idem,$j);
   $q=db()->prepare('SELECT contact_id FROM contact_identities WHERE tenant_id=? AND channel_id=? AND external_id=? LIMIT 1');$q->execute([$tid,$channel,$from]);$contact=(int)($q->fetchColumn()?:0);if(!$contact&&$ch['type']==='whatsapp'){$q=db()->prepare('SELECT id FROM contacts WHERE tenant_id=? AND phone=? LIMIT 1');$q->execute([$tid,$from]);$contact=(int)($q->fetchColumn()?:0);}if(!$contact){db()->prepare('INSERT INTO contacts(tenant_id,uuid,name,phone,email) VALUES(?,?,?,?,?)')->execute([$tid,uuid4(),$name,$ch['type']==='whatsapp'?$from:null,$ch['type']==='email'?$from:null]);$contact=(int)db()->lastInsertId();}db()->prepare('INSERT INTO contact_identities(tenant_id,contact_id,channel_id,external_id,profile_json) VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE contact_id=VALUES(contact_id),profile_json=VALUES(profile_json)')->execute([$tid,$contact,$channel,$from,json_encode(['name'=>$name],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)]);
   $q=db()->prepare("SELECT id FROM conversations WHERE tenant_id=? AND channel_id=? AND contact_id=? AND api_only=0 AND status IN ('open','pending') AND archived_at IS NULL AND deleted_at IS NULL ORDER BY id DESC LIMIT 1");$q->execute([$tid,$channel,$contact]);$cid=(int)($q->fetchColumn()?:0);if(!$cid){$cid=zynkoPlanCreateChat(db(),$tid,$channel,$contact,(string)$ch['type'],uuid4());zynkoRealtimePublish(db(),$tid,'conversation.created',['conversation_id'=>$cid,'channel'=>$ch['type'],'contact_name'=>$name],'conversation',(string)$cid);}
   db()->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'in','contact','text',?,'received',NOW())")->execute([$tid,$cid,uuid4(),$text]);$inboundMessageId=(int)db()->lastInsertId();db()->prepare("UPDATE conversations SET unread_count=unread_count+1,last_message_at=NOW(),status=IF(assigned_user_id IS NULL,'open',status),archived_at=NULL WHERE id=? AND tenant_id=?")->execute([$cid,$tid]);zynkoRealtimePublishMessage(db(),$tid,$inboundMessageId,['channel'=>$ch['type'],'sender'=>'contact']);zynkoRealtimePublish(db(),$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$ch['type'],'reason'=>'inbound_message','message_id'=>$inboundMessageId],'conversation',(string)$cid);
+  if($receipt!==null){
+   db()->prepare("UPDATE api_idempotency SET response_json=JSON_SET(response_json,'$.message_id',?) WHERE tenant_id=? AND idempotency_key=?")->execute([$inboundMessageId,$tid,$receipt]);
+  }
   db()->commit();
   $ownership=db()->prepare('SELECT status,assigned_user_id FROM conversations WHERE id=? AND tenant_id=? LIMIT 1');$ownership->execute([$cid,$tid]);$ownerState=$ownership->fetch()?:[];$assignedUserId=(int)($ownerState['assigned_user_id']??0);
   $company=(string)(db()->query('SELECT name FROM tenants WHERE id='.(int)$tid)->fetchColumn()?:'la empresa');
@@ -513,4 +638,10 @@ try{
   $hits=[];foreach(NivoEngine::approvedSourceRows(db(),$tid,100) as $r){$hay=mb_strtolower(($r['name']??'').' '.($r['content']??''));$score=0;foreach($words as $w)if(str_contains($hay,$w))$score++;if($score)$hits[]=['id'=>$r['id'],'name'=>$r['name'],'content'=>mb_substr((string)$r['content'],0,2500),'score'=>$score];}usort($hits,fn($a,$b)=>$b['score']<=>$a['score']);out(200,true,'Contexto autorizado recuperado.',['query'=>$query,'sources'=>array_slice($hits,0,5),'note'=>'Este endpoint recupera conocimiento. La generación con IA se activa al configurar un proveedor/modelo en NIVO.']);
  }
  out(404,false,'Endpoint no encontrado.');
-}catch(OverflowException $e){out(429,false,$e->getMessage());}catch(Throwable $e){out(500,false,'Error interno de ZYNKO API.',['reference'=>substr(hash('sha256',$e->getMessage().microtime()),0,12)]);}
+}catch(OverflowException $e){out(429,false,$e->getMessage());}catch(Throwable $e){
+    $reference=bin2hex(random_bytes(6));
+    $code=$e instanceof PDOException?(string)$e->getCode():'';
+    $sqlState=preg_match('/^[A-Z0-9]{5}$/D',$code)?' SQLSTATE '.$code:'';
+    error_log('ZYNKO API '.$reference.' '.get_class($e).$sqlState.' '.basename($e->getFile()).':'.$e->getLine());
+    out(500,false,'Error interno de ZYNKO API.',['reference'=>$reference]);
+}
