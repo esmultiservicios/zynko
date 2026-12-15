@@ -75,8 +75,8 @@
    };
    trigger.onclick=()=>{clearTimeout(timer);panel.hidden=!panel.hidden;trigger.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)run()};
  }
- function player(link,url,video){
-   const inline=url+'&inline=1';
+ function player(link,url,video,local=false){
+   const inline=local?url:url+'&inline=1';
    const box=el('div','av-player'), media=el(video?'video':'audio'),bar=el('div','av-bar');
    media.preload='metadata';media.playsInline=true;media.dataset.src=inline+(video?'#t=0.01':'');
    const play=button('play',t('Reproducir','Play')), speed=button('gauge',t('Velocidad','Speed'),'1×');
@@ -140,6 +140,11 @@
      };
    }
    link.before(box);
+   if(local){
+     link.remove();
+     media.src=inline;
+     return;
+   }
    link.dataset.mediaPreviewName=link.textContent.trim();
    link.title=t('Descargar','Download')+' · '+link.dataset.mediaPreviewName;
    link.className='av-download';link.setAttribute('aria-label',link.title);link.removeAttribute('target');
@@ -154,6 +159,11 @@
    box.append(footer);
    visible.observe(box);
  }
+ window.ZynkoPreviewRecording=(container,url)=>{
+   const placeholder=document.createElement('span');
+   container.append(placeholder);
+   player(placeholder,url,false,true);
+ };
  const enhance=root=>{
    for(const link of root.querySelectorAll('.message-media a.message-file[data-mime]')){
      const url=link.getAttribute('href');

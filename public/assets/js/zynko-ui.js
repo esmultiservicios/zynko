@@ -437,6 +437,20 @@
   };
   if(smart){
     ta.zynkoRender=render;
+    ta.zynkoInsertReply=(text,range)=>{
+      editor.focus({preventScroll:true});
+      const selection=getSelection();
+      if(!range||!editor.contains(range.commonAncestorContainer)){
+        range=document.createRange();
+        range.selectNodeContents(editor);
+        range.collapse(false);
+        if(editor.textContent.trim())text='\n'+text;
+      }
+      selection.removeAllRanges();
+      selection.addRange(range);
+      document.execCommand('insertHTML',false,formatted(text)+'\u200b');
+      sync();
+    };
     ta.form?.addEventListener('reset',()=>queueMicrotask(render));
   }
   const sync=()=>{let val=(smart?serialize(editor):editor.innerText||'').replace(/\u00a0/g,' ');if(!val.trim()&&!editor.querySelector('img,video,iframe'))val='';const max=parseInt(ta.getAttribute('maxlength')||'0',10);if(max>0&&val.length>max){val=val.slice(0,max);ta.value=val;render();return}ta.value=val;ta.dispatchEvent(new Event('input',{bubbles:true}));updateCount()};
@@ -549,3 +563,18 @@
   };
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 })();
+
+// Floating composer panels share viewport positioning without blocking the application.
+window.ZynkoPositionComposerPopover=(panel,anchor)=>{
+  const rect=anchor.getBoundingClientRect();
+  const viewport=window.visualViewport;
+  const left=viewport?.offsetLeft||0,top=viewport?.offsetTop||0;
+  const width=viewport?.width||innerWidth,height=viewport?.height||innerHeight;
+  const above=rect.top-top-12,below=top+height-rect.bottom-12;
+  panel.style.maxWidth=Math.min(380,width-16)+'px';
+  panel.style.maxHeight=Math.max(80,Math.max(above,below))+'px';
+  panel.style.left=Math.max(left+8,Math.min(rect.left,left+width-panel.offsetWidth-8))+'px';
+  panel.style.top=(above>=panel.offsetHeight||above>=below
+    ? Math.max(top+8,rect.top-panel.offsetHeight-8)
+    : rect.bottom+8)+'px';
+};

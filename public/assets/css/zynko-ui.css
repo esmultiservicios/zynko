@@ -9070,7 +9070,7 @@ body.dark.page-inbox .conv-list .conversation:not(.active) .conversation-line>b{
 #inboxMessageInfoModal .inbox-message-info-row--timeline{grid-template-columns:auto minmax(0,1fr);align-items:center}
 #inboxMessageInfoModal .inbox-message-info-row--timeline .inbox-message-info-value{text-align:right}
 #inboxShareModal .modal-close{flex:none}
-#inboxShareModal .inbox-share:not([data-zynko-full-card]):has(.inbox-share-grid){height:auto;min-height:0}
+#inboxShareModal.modal-shell .inbox-share:not([data-zynko-full-card]):has(.inbox-share-grid){height:auto;min-height:0}
 #messageForm .zynko-rte-status{align-items:center;gap:6px}
 #messageForm .zynko-rte-count{margin-inline-start:auto}
 #messageForm .zynko-rte-status .inbox-record-trigger{background:color-mix(in srgb,var(--accent) 14%,var(--surface))!important;color:var(--accent)!important;width:28px!important;height:28px!important;min-width:28px!important;min-height:28px!important;padding:0!important;flex:none;border-radius:8px}
@@ -9086,8 +9086,8 @@ body.dark.page-inbox .conv-list .conversation:not(.active) .conversation-line>b{
 #assignModal #assignForm{padding:12px 16px!important}
 #inboxShareModal .modal-head{width:100%;box-sizing:border-box}
 #inboxShareModal .modal-head>.modal-close{position:static!important;display:inline-flex!important;align-items:center;justify-content:center}
-#inboxShareModal .inbox-share:not([data-zynko-full-card]){width:min(540px,calc(100vw - 20px))!important}
-#inboxShareModal .inbox-share:not([data-zynko-full-card]):has(.inbox-share-grid){width:min(422px,calc(100vw - 20px))!important}
+#inboxShareModal.modal-shell .inbox-share:not([data-zynko-full-card]){width:min(540px,calc(100vw - 20px))!important}
+#inboxShareModal.modal-shell .inbox-share:not([data-zynko-full-card]):has(.inbox-share-grid){width:min(422px,calc(100vw - 20px))!important}
 #assignForm{overflow:auto;padding:12px 16px}
 .agent-picker,.agent-options,.agent-option>span:last-child{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
 .agent-picker{gap:12px}
@@ -9103,4 +9103,65 @@ body.dark.page-inbox .conv-list .conversation:not(.active) .conversation-line>b{
 .followup-alerts input[type=checkbox]{width:18px;height:18px;margin-left:auto;accent-color:var(--accent)}
 
 .inbox-reply-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
-.inbox-reply-row [data-edit-reply]{padding:0;width:34px;height:34px}
+.quick-reply-actions [data-edit-reply]{width:auto;height:auto}
+
+/* Bandeja: floating composer tools and inline voice recording. */
+.composer-popover {
+  position:fixed; z-index:1250; width:380px; overflow:auto;
+  padding:12px; border:1px solid var(--line); border-radius:16px;
+  background:var(--card,var(--surface)); color:var(--text);
+  box-shadow:0 12px 30px #0b223428;
+}
+.composer-popover[hidden],.inbox-record-panel[hidden],#quickReplyModal [hidden]{display:none!important}
+#inboxShareModal.composer-popover .inbox-share,#inboxShareModal.inbox-record-panel .inbox-share{
+  position:static; width:100%!important; max-width:none; min-height:0; max-height:none;
+  border:0; box-shadow:none; padding:0; margin:0; overflow:visible; background:transparent;
+}
+#inboxShareModal.composer-popover .inbox-share-actions:empty{display:none}
+#inboxShareModal.composer-popover{padding:0}
+#inboxShareModal.composer-popover .inbox-share-body{padding:8px 10px}
+#inboxShareModal.composer-popover .inbox-share-tile{min-height:0!important;font-size:11px;overflow-wrap:normal}
+#inboxShareModal.composer-popover .inbox-share-grid{gap:4px}
+#inboxShareModal.inbox-record-panel .inbox-share-body{padding:6px;gap:6px}
+#inboxShareModal.inbox-record-panel .inbox-share-actions{justify-content:space-between;padding:8px 4px}
+#messageForm #inboxShareModal.inbox-record-panel .inbox-share-actions button{
+  width:auto!important; min-width:0!important; height:auto!important; min-height:34px!important;
+  padding:6px 8px!important; font-size:11px!important; white-space:normal;
+}
+#messageForm #inboxShareModal.inbox-record-panel .av-player input[type=range]{min-height:16px}
+
+.inbox-record-panel{width:100%; min-width:0; grid-column:1/-1}
+#messageForm.inbox-recording .composer-line>.zynko-rte-shell,#messageForm.inbox-recording .composer-line>.composer-send-btn{display:none!important}
+.inbox-record-panel canvas{display:block; max-width:100%; margin-inline:auto}
+.quick-reply-suggestions .quick-reply-suggestion{
+  display:flex; align-items:center; gap:8px; width:100%; text-align:left; margin-top:6px;
+  padding:5px 8px; color:inherit; background:color-mix(in srgb,var(--surface) 94%,var(--accent));
+}
+.quick-reply-suggestion-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.quick-reply-suggestion-head button{min-height:30px;min-width:30px;padding:0}
+.quick-reply-suggestions .quick-reply-suggestion:hover{background:color-mix(in srgb,var(--surface) 80%,var(--accent))}
+.quick-reply-suggestions .quick-reply-item-icon{width:30px;height:30px;flex:none}
+.quick-reply-suggestions .is-current{outline:2px solid #128b82;outline-offset:-2px}
+#quickReplyModal .quick-reply-modal{width:min(490px,calc(100vw - 20px))!important}
+.quick-reply-library #quickReplySearch{width:100%; margin-bottom:12px}
+.quick-reply-library .pagination{display:flex; justify-content:space-between; align-items:center; margin-top:10px}
+.quick-reply-actions{align-self:center}
+.quick-reply-actions summary{cursor:pointer;padding:8px;list-style:none}
+.quick-reply-actions button{display:block;margin-block:4px}
+.quick-reply-preview-text{white-space:pre-wrap;overflow-wrap:anywhere;border-radius:10px;padding:12px;background:color-mix(in srgb,#13988a 12%,transparent)}
+.client360-category-chip{border-radius:999px;background:color-mix(in srgb,#0b9586 18%,transparent)}
+.client360-category-chip:nth-child(3n+2){background:color-mix(in srgb,#287fe5 17%,transparent)}
+.client360-category-chip:nth-child(3n){background:color-mix(in srgb,#df9a20 22%,transparent)}
+.client360-category-chip .client360-category-remove{border-radius:50%;background:transparent;box-shadow:none}
+
+.quick-reply-item-copy .quick-reply-shortcut{
+  display:inline-flex; align-self:start; width:max-content; border-radius:999px;
+  padding:2px 8px; background:color-mix(in srgb,#128b82 14%,transparent);
+}
+.inbox-reply-row:nth-child(3n+2) .quick-reply-item-icon{color:#287fe5;background:color-mix(in srgb,#287fe5 13%,transparent)}
+.inbox-reply-row:nth-child(3n) .quick-reply-item-icon{color:#8e55db;background:color-mix(in srgb,#8e55db 13%,transparent)}
+
+.quick-reply-item:hover{background:color-mix(in srgb,var(--surface) 88%,var(--accent));transform:none;box-shadow:none}
+.quick-reply-actions[open]{grid-column:1/-1}
+.quick-reply-actions[open]>div{display:flex;flex-wrap:wrap;gap:8px}
+.quick-reply-suggestions>small{display:block;margin-top:8px;color:var(--muted)}

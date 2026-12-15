@@ -35,7 +35,7 @@ $canDelete=in_array((string)($_SESSION['user']['role']??''),['owner','admin'],tr
   if(!$zynkoInboxFragment){$pdo->exec("CREATE TABLE IF NOT EXISTS quick_replies (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,shortcut VARCHAR(80) NOT NULL,title VARCHAR(120) NOT NULL,body TEXT NOT NULL,media_json JSON NULL,team_id BIGINT UNSIGNED NULL,active TINYINT(1) DEFAULT 1,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,UNIQUE KEY uq_qr(tenant_id,shortcut),INDEX idx_qr_tenant(tenant_id,active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
   try{if(!$pdo->query("SHOW COLUMNS FROM quick_replies LIKE 'media_json'")->fetch())$pdo->exec("ALTER TABLE quick_replies ADD media_json JSON NULL AFTER body");}catch(Throwable $ignore){}
   try{if(!$pdo->query("SHOW COLUMNS FROM quick_replies LIKE 'created_at'")->fetch())$pdo->exec("ALTER TABLE quick_replies ADD created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP AFTER active, ADD updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP AFTER created_at");}catch(Throwable $ignore){}
-  } $qr=$pdo->prepare('SELECT id,shortcut,title,body,media_json,active FROM quick_replies WHERE tenant_id=? AND active=1 ORDER BY title,shortcut');$qr->execute([$tid]);$quickReplies=$qr->fetchAll();
+  } $quickReplies=zynkoInboxQuickReplies($pdo,$tid);
  }catch(Throwable $ignore){}
  try{$bp=$pdo->prepare('SELECT enabled FROM bot_profiles WHERE tenant_id=? LIMIT 1');$bp->execute([$tid]);$nivoEnabled=(int)($bp->fetchColumn()?:0)===1;}catch(Throwable $ignore){}
 
@@ -410,21 +410,38 @@ $filterQuery='&channel='.urlencode($channelFilter).'&assignment='.urlencode($ass
   </div>
   <div class="client360-details-body">
    <section class="client360-modal-section">
-    <div class="client360-modal-section-head"><span><i class="fa-solid fa-tags"></i></span><div><b>Categorías de la conversación</b><small>Clasifica este chat para filtros, CRM y seguimiento sin afectar otras conversaciones del contacto.</small></div><button type="button" class="icon-mini" data-open="categoryModal" title="<?=zynkoUiText('Crear categoría')?>"><i class="fa-solid fa-plus"></i></button></div>
-    <form id="contactCategoriesForm"><input type="hidden" name="action" value="contact_categories_save"><input type="hidden" name="conversation_id" value="<?=$selected['id']?>"><div class="field full client360-category-field"><label for="client360CategorySelect">Seleccionar categorías</label><select id="client360CategorySelect" class="select2" data-placeholder="Buscar y seleccionar categoría" aria-label="Categorías de la conversación"><option value="">Buscar y seleccionar categoría</option><?php foreach($categories as $cat):?><option value="<?=htmlspecialchars((string)$cat['id'],ENT_QUOTES,'UTF-8')?>"><?=htmlspecialchars($cat['name'],ENT_QUOTES,'UTF-8')?></option><?php endforeach?></select><div id="client360CategoryChips" class="client360-category-chips" aria-live="polite"><?php foreach($categories as $cat): if(!in_array((int)$cat['id'],$selectedCategories,true)) continue; ?><span class="client360-category-chip" data-category-id="<?=htmlspecialchars((string)$cat['id'],ENT_QUOTES,'UTF-8')?>"><span><?=htmlspecialchars($cat['name'],ENT_QUOTES,'UTF-8')?></span><button type="button" class="client360-category-remove" aria-label="Quitar categoría <?=htmlspecialchars($cat['name'],ENT_QUOTES,'UTF-8')?>" title="Quitar categoría"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button><input type="hidden" name="categories[]" value="<?=htmlspecialchars((string)$cat['id'],ENT_QUOTES,'UTF-8')?>"></span><?php endforeach?></div><small class="field-help"><i class="fa-solid fa-circle-info"></i> Selecciona categorías con el buscador. Puedes quitar cualquiera antes de guardar; usa + para crear una nueva.</small></div></form>
+    <div class="client360-modal-section-head"><span><i class="fa-solid fa-tags"></i></span><div><b>Categorías de la conversación</b><small>Clasifica este chat para filtros, CRM y seguimiento sin afectar otras conversaciones del contacto.</small></div><button type="button" class="primary" data-open="categoryModal" title="<?=zynkoUiText('Crear categoría')?>"><i class="fa-solid fa-plus"></i></button></div>
+    <form id="contactCategoriesForm"><input type="hidden" name="action" value="contact_categories_save"><input type="hidden" name="conversation_id" value="<?=$selected['id']?>"><div class="field full client360-category-field"><label for="client360CategorySelect">Seleccionar categorías</label><select id="client360CategorySelect" class="select2" data-placeholder="Buscar y seleccionar categoría" aria-label="Categorías de la conversación"><option value="">Buscar y seleccionar categoría</option><?php foreach($categories as $cat):?><option value="<?=htmlspecialchars((string)$cat['id'],ENT_QUOTES,'UTF-8')?>"><?=htmlspecialchars($cat['name'],ENT_QUOTES,'UTF-8')?></option><?php endforeach?></select><div id="client360CategoryChips" class="client360-category-chips" aria-live="polite"><?php foreach($categories as $cat): if(!in_array((int)$cat['id'],$selectedCategories,true)) continue; ?><span class="client360-category-chip" data-category-id="<?=htmlspecialchars((string)$cat['id'],ENT_QUOTES,'UTF-8')?>"><i class="fa-solid fa-tag" aria-hidden="true"></i><span><?=htmlspecialchars($cat['name'],ENT_QUOTES,'UTF-8')?></span><button type="button" class="client360-category-remove" aria-label="Quitar categoría <?=htmlspecialchars($cat['name'],ENT_QUOTES,'UTF-8')?>" title="Quitar categoría"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button><input type="hidden" name="categories[]" value="<?=htmlspecialchars((string)$cat['id'],ENT_QUOTES,'UTF-8')?>"></span><?php endforeach?></div><small class="field-help"><i class="fa-solid fa-circle-info"></i> Selecciona categorías con el buscador. Puedes quitar cualquiera antes de guardar; usa + para crear una nueva.</small></div></form>
    </section>
    <section class="client360-modal-section">
     <div class="client360-modal-section-head"><span><i class="fa-solid fa-bell"></i></span><div><b><?=zynkoUiText('Seguimiento')?></b><small>Programa un recordatorio para retomar esta conversación.</small></div></div>
-    <form id="followupForm" class="followup-form"><input type="hidden" name="action" value="followup_save"><input type="hidden" name="conversation_id" value="<?=$selected['id']?>"><?php require_once dirname(__DIR__).'/Support/InboxFollowup.php';?>
+    <form id="followupForm" class="followup-form"><input type="hidden" name="action" value="followup_save"><input type="hidden" name="conversation_id" value="<?=$selected['id']?>"><?php require_once dirname(__DIR__).'/Support/InboxFollowup.php';
+    $followAgentId=(int)($followup['user_id']??$selected['assigned_user_id']??$uid);
+    $followAvailability=InboxFollowup::availability($pdo,dirname(__DIR__,2),$tid,$agents);
+    $followReasons=[
+      'email_config'=>$tr('Correo de seguimiento deshabilitado o remitente sin configurar.','Follow-up email disabled or sender setup incomplete.'),
+      'email_recipient'=>$tr('El responsable debe verificar su correo.','The agent must verify their email.'),
+      'whatsapp_config'=>$tr('WhatsApp de seguimiento deshabilitado o canal sin configurar.','Follow-up WhatsApp disabled or channel setup incomplete.'),
+      'whatsapp_recipient'=>$tr('El responsable necesita autorización vigente para su WhatsApp personal.','The agent needs valid authorization for personal WhatsApp.')
+    ];
+    ?>
     <div class="field"><label for="followAgent"><i class="fa-solid fa-user"></i> <?=$tr('Responsable','Responsible agent')?></label>
-    <select id="followAgent" name="responsible" class="select2" required><?php foreach($agents as $agent):?>
+    <select id="followAgent" name="responsible" class="select2" required data-followup-availability="<?=htmlspecialchars(json_encode($followAvailability,JSON_THROW_ON_ERROR),ENT_QUOTES)?>"><?php foreach($agents as $agent):?>
     <option value="<?=(int)$agent['id']?>" <?=($followup['user_id']??$selected['assigned_user_id']??$_SESSION['user']['id'])==$agent['id']?'selected':''?>><?=htmlspecialchars($agent['name'])?></option><?php endforeach?></select></div>
-    <div class="settings-grid"><div class="field"><label><?=zynkoUiText('Fecha y hora')?> · <?=htmlspecialchars($inboxNow->getTimezone()->getName())?></label><input type="datetime-local" name="follow_up_at" value="<?=$followup?htmlspecialchars(date('Y-m-d\TH:i',strtotime($followup['follow_up_at']))):''?>" required></div><div class="field"><label><?=zynkoUiText('Motivo')?></label><input name="follow_up_note" value="<?=htmlspecialchars($followup['note']??'')?>" placeholder="Ej. Dar seguimiento a la solicitud"></div></div>
+    <div class="settings-grid">
+      <div class="field"><label for="followDate"><?=$tr('Fecha','Date')?></label><input id="followDate" type="date" name="follow_up_date" value="<?=htmlspecialchars(substr($followup['follow_up_at']??'',0,10))?>" required></div>
+      <div class="field"><label for="followTime"><?=$tr('Hora','Time')?> · <?=htmlspecialchars($inboxNow->getTimezone()->getName())?></label><input id="followTime" type="time" name="follow_up_time" value="<?=htmlspecialchars(substr($followup['follow_up_at']??'',11,5))?>" required></div>
+    </div>
+    <div class="field"><label for="followNote"><?=zynkoUiText('Motivo')?></label><input id="followNote" name="follow_up_note" value="<?=htmlspecialchars($followup['note']??'')?>" placeholder="<?=$tr('Ej. Dar seguimiento a la solicitud','E.g. Follow up on the request')?>"></div>
     <div class="followup-alerts"><b><?=$tr('Notificar al responsable','Notify agent')?></b>
     <span><i class="fa-solid fa-bell"></i> <?=$tr('Aviso interno','Internal alert')?></span>
-    <?php foreach(['email'=>['fa-solid fa-envelope',$tr('Correo electrónico','Email')],'whatsapp'=>['fa-brands fa-whatsapp',$tr('WhatsApp personal','Personal WhatsApp')]] as $medium=>[$icon,$label]):if(InboxFollowup::enabled($medium)):?>
-      <label><i class="<?=$icon?>"></i> <?=$label?> <input type="checkbox" name="notify_<?=$medium?>" value="1" <?=in_array($medium,explode(',',$followup['media']??''),true)?'checked':''?>></label>
-    <?php endif;endforeach?>
+    <?php foreach(['email'=>['fa-solid fa-envelope',$tr('Correo electrónico','Email')],'whatsapp'=>['fa-brands fa-whatsapp',$tr('WhatsApp personal','Personal WhatsApp')]] as $medium=>[$icon,$label]):$reason=$followAvailability[$followAgentId][$medium]??$medium.'_config';$enabled=$reason==='';?>
+      <label><i class="<?=$icon?>"></i> <?=$label?> <input type="checkbox" name="notify_<?=$medium?>" <?=$enabled?'':'disabled'?> value="1" <?=in_array($medium,explode(',',$followup['media']??''),true)?'checked':''?>></label>
+      <small data-followup-reason="<?=$medium?>" data-config="<?=htmlspecialchars($followReasons[$medium.'_config'],ENT_QUOTES)?>" data-recipient="<?=htmlspecialchars($followReasons[$medium.'_recipient'],ENT_QUOTES)?>" <?=$enabled?'hidden':''?>><?=htmlspecialchars($followReasons[$reason]??'')?></small>
+      <?php if(in_array($_SESSION['user']['role']??'',['owner','admin'],true)):?>
+      <a href="?page=<?=$medium==='email'?'email':'channels'?>"><i class="fa-solid fa-gear" aria-hidden="true"></i> <?=$tr('Ver configuración','View settings')?></a>
+      <?php endif?>
+    <?php endforeach?>
     <small><?=$tr('Recordatorio privado. No se enviará al prospecto.','Private reminder. It will not be sent to the prospect.')?></small></div></form>
    </section>
    <section class="client360-modal-section">
@@ -442,7 +459,8 @@ $filterQuery='&channel='.urlencode($channelFilter).'&assignment='.urlencode($ass
 </div>
 <?php endif?>
 
-<div class="modal-shell" id="quickReplyModal" aria-hidden="true">
+<?php require_once dirname(__DIR__).'/Support/MessageFormat.php'; ?>
+<div class="modal-shell" id="quickReplyModal" data-zynko-viewport aria-hidden="true">
  <div class="modal-card quick-reply-modal">
   <div class="modal-head">
    <div class="modal-title-with-icon"><span class="modal-title-icon"><i class="fa-solid fa-bolt"></i></span><span class="modal-title-copy"><b><?=zynkoUiText('Respuestas rápidas')?></b><small>Inserta respuestas frecuentes o crea plantillas con formato tipo WhatsApp y adjuntos.</small></span></div>
@@ -451,19 +469,36 @@ $filterQuery='&channel='.urlencode($channelFilter).'&assignment='.urlencode($ass
   <div class="quick-reply-modal-body">
    <section class="quick-reply-library">
     <div class="quick-reply-library-head"><div><b><?=zynkoUiText('Biblioteca')?></b><small>Haz clic para usar una respuesta en el chat.</small></div></div>
+    <input type="search" id="quickReplySearch" aria-label="<?=$tr('Buscar respuesta','Search replies')?>" placeholder="<?=$tr('Buscar respuesta o atajo…','Search replies or shortcuts…')?>">
     <div class="quick-reply-list" id="quickReplyList">
      <?php if(!$quickReplies):?><div class="empty-compact quick-reply-empty"><i class="fa-solid fa-bolt"></i><b>Aún no hay respuestas rápidas</b><span>Crea la primera para reutilizarla en cualquier conversación.</span></div><?php endif?>
      <?php foreach($quickReplies as $qr):$media=json_decode((string)($qr['media_json']??''),true)?:[];?>
-      <div class="inbox-reply-row"><button type="button" data-shortcut="<?=htmlspecialchars($qr['shortcut'],ENT_QUOTES)?>" class="quick-reply-item" data-quick-reply-id="<?=$qr['id']?>" data-quick-reply-body="<?=htmlspecialchars($qr['body'],ENT_QUOTES,'UTF-8')?>" data-quick-reply-media="<?=htmlspecialchars(json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),ENT_QUOTES,'UTF-8')?>">
-       <span class="quick-reply-item-icon"><i class="fa-solid fa-bolt"></i></span>
-       <span class="quick-reply-item-copy"><b><?=htmlspecialchars($qr['title'])?></b><small>/<?=htmlspecialchars($qr['shortcut'])?> · <?=htmlspecialchars(mb_substr(preg_replace('/\s+/u',' ',strip_tags($qr['body'])),0,90))?></small><?php if($media):?><em><i class="fa-solid fa-paperclip"></i> <?=count($media)?> adjunto(s)</em><?php endif?></span>
-       <span class="quick-reply-item-actions"><i class="fa-solid fa-arrow-right"></i></span>
-      </button><button type="button" class="soft" data-edit-reply title="<?=$tr('Editar respuesta','Edit reply')?>" aria-label="<?=htmlspecialchars($tr('Editar','Edit').' '.$qr['title'],ENT_QUOTES)?>"><i class="fa-solid fa-pen"></i></button></div>
+      <div class="inbox-reply-row"><button type="button" data-shortcut="<?=htmlspecialchars($qr['shortcut'],ENT_QUOTES)?>" class="quick-reply-item" title="<?=$tr('Insertar respuesta en el editor','Insert reply into the editor')?>" data-quick-reply-id="<?=$qr['id']?>" data-rich-preview="<?=htmlspecialchars(MessageFormat::html($qr['body']),ENT_QUOTES,'UTF-8')?>" data-quick-reply-body="<?=htmlspecialchars($qr['body'],ENT_QUOTES,'UTF-8')?>" data-quick-reply-media="<?=htmlspecialchars(json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE),ENT_QUOTES,'UTF-8')?>">
+       <span class="quick-reply-item-icon"><i class="fa-solid <?=match(ltrim($qr['shortcut'],'/')){'bienvenida'=>'fa-hand','sistemas'=>'fa-layer-group','izzy'=>'fa-receipt','cami'=>'fa-heart-pulse','zynko'=>'fa-comments','planes'=>'fa-clipboard-list','demo'=>'fa-display','revisar'=>'fa-magnifying-glass','seguimiento'=>'fa-calendar-check','gracias'=>'fa-heart',default=>'fa-bolt'}?>"></i></span>
+       <span class="quick-reply-item-copy"><b><?=htmlspecialchars($qr['title'])?></b><small><?=htmlspecialchars(mb_substr(preg_replace('/\s+/u',' ',MessageFormat::encode($qr['body'],'messenger')),0,90))?></small><em class="quick-reply-shortcut">/<?=htmlspecialchars(ltrim($qr['shortcut'],'/'))?></em><?php if($media):?><em><i class="fa-solid fa-paperclip"></i> <?=count($media)?> adjunto(s)</em><?php endif?></span>
+       <span class="quick-reply-item-actions"><i class="fa-solid fa-file-import" aria-hidden="true"></i></span>
+      </button><details class="quick-reply-actions"><summary title="<?=$tr('Acciones','Actions')?>"><i class="fa-solid fa-ellipsis"></i><span class="sr-only"><?=$tr('Acciones','Actions')?></span></summary><div>
+      <button type="button" class="soft" data-preview-reply><i class="fa-solid fa-eye"></i> <?=$tr('Vista previa','Preview')?></button>
+      <button type="button" class="soft" data-edit-reply title="<?=$tr('Editar respuesta','Edit reply')?>" aria-label="<?=htmlspecialchars($tr('Editar','Edit').' '.$qr['title'],ENT_QUOTES)?>"><i class="fa-solid fa-pen"></i> <?=$tr('Editar','Edit')?></button>
+      <button type="button" class="soft" data-duplicate-reply><i class="fa-solid fa-copy"></i> <?=$tr('Duplicar','Duplicate')?></button>
+      <button type="button" class="danger" data-delete-reply><i class="fa-solid fa-trash"></i> <?=$tr('Eliminar','Delete')?></button>
+      </div></details></div>
      <?php endforeach?>
     </div>
+    <p id="quickReplyNoMatches" hidden><?=$tr('Sin coincidencias','No matches')?></p>
+    <nav class="pagination" aria-label="<?=$tr('Paginación','Pagination')?>">
+      <button type="button" class="soft" data-reply-page="-1" aria-label="<?=$tr('Anterior','Previous')?>"><i class="fa-solid fa-chevron-left"></i></button>
+      <output id="quickReplyCount"></output>
+      <button type="button" class="soft" data-reply-page="1" aria-label="<?=$tr('Siguiente','Next')?>"><i class="fa-solid fa-chevron-right"></i></button>
+    </nav>
+   </section>
+   <section class="quick-reply-preview" hidden>
+     <h3></h3><p class="quick-reply-preview-text"></p>
+     <button type="button" class="soft" data-preview-edit><i class="fa-solid fa-pen"></i> <?=$tr('Editar','Edit')?></button>
+     <button type="button" class="primary" data-preview-insert><i class="fa-solid fa-file-import"></i> <?=$tr('Insertar respuesta','Insert reply')?></button>
    </section>
    <form id="quickReplyForm" class="quick-reply-editor" enctype="multipart/form-data" hidden>
-    <input type="hidden" name="action" value="quick_reply_save">
+    <input type="hidden" name="action" value="quick_reply_save"><input type="hidden" name="source_reply_id" value="0">
     <input type="hidden" name="quick_reply_id" value="0">
     <div class="quick-reply-editor-head"><div><b>Nueva respuesta rápida</b><small>El formato usa sintaxis compatible con WhatsApp.</small></div></div>
     <div class="settings-grid">

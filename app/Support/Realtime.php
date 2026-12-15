@@ -332,6 +332,13 @@ function zynkoInboxNotificationContext(PDO $pdo, int $tenant, int $conversation,
     return $chat;
 }
 
+function zynkoInboxQuickReplies(PDO $db, int $tenant): array
+{
+    $query = $db->prepare('SELECT id,shortcut,title,body,media_json FROM quick_replies WHERE tenant_id=? AND active=1 ORDER BY title,shortcut');
+    $query->execute([$tenant]);
+    return $query->fetchAll(PDO::FETCH_ASSOC);
+}
+
 function zynkoInboxCanReply(array $chat,array $plan): bool
 {
     $channel=$chat['channel_type'];

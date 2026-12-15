@@ -7,7 +7,9 @@ final class InboxFollowup
     {
         $cid=(int)$data['conversation_id'];
         $zone=InboxMessageTrace::zone($db,$tenant);
-        $input=(string)($data['follow_up_at']??'');
+        $input=isset($data['follow_up_date'],$data['follow_up_time'])
+            ? (string)$data['follow_up_date'].'T'.(string)$data['follow_up_time']
+            : (string)($data['follow_up_at']??'');
         $date=DateTimeImmutable::createFromFormat('!Y-m-d\TH:i',$input,$zone);
         if(!$date||$date->format('Y-m-d\TH:i')!==$input||$date->getTimestamp()<=time())
             throw new DomainException('Seleccione una fecha futura válida.');
@@ -52,6 +54,37 @@ final class InboxFollowup
     {
         return (self::config()['ZYNKO_FOLLOWUP_'.strtoupper($medium)]??'')==='1';
     }
+    public static function availability(PDO $db, string $root, int $tenant, array $agents): array
+    {
+        require_once __DIR__.'/../Services/NotificationService.php';
+        require_once __DIR__.'/ChannelSecurity.php';
+        $emailReady = self::enabled('email') && (new NotificationService($db,$root))->canSendMessageNotice($tenant);
+        $whatsappReady = self::enabled('whatsapp') && zynkoPlanAllowsChannel(zynkoPlanContext($db,$tenant),'whatsapp');
+        $email = $db->prepare('SELECT email_verified_at FROM users WHERE id=? AND status=?');
+        $channel = $db->prepare("SELECT * FROM channels WHERE tenant_id=? AND id=? AND type='whatsapp' AND status='connected'");
+        $result = [];
+        foreach ($agents as $agent) {
+            $user = (int)$agent['id'];
+            $status = ['email'=>'email_config','whatsapp'=>'whatsapp_config'];
+            if ($emailReady) {
+                $email->execute([$user,'active']);
+                $status['email'] = $email->fetchColumn() ? '' : 'email_recipient';
+            }
+            if ($whatsappReady) {
+                $grant = self::grant($db,$tenant,$user);
+                $status['whatsapp'] = 'whatsapp_recipient';
+                if ($grant) {
+                    $channel->execute([$tenant,$grant['channel']]);
+                    $configured = $channel->fetch();
+                    $status['whatsapp'] = $configured && in_array(ChannelSecurity::mode($configured),['meta_cloud','meta_coexistence'],true)
+                        ? '' : 'whatsapp_config';
+                }
+            }
+            $result[$user] = $status;
+        }
+        return $result;
+    }
+
     private static function grant(PDO $db,int $tenant,int $user):?array
     {
         $q=$db->prepare("SELECT u.uuid AS agent,t.uuid AS company FROM users u JOIN tenant_users tu ON tu.user_id=u.id JOIN tenants t ON t.id=tu.tenant_id WHERE u.id=? AND t.id=? AND u.status='active' AND t.status='active'");

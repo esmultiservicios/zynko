@@ -114,7 +114,7 @@ try {
         await capture('reacciones');
         await evaluate("document.querySelector('#quickReplyBtn').click()");
         await waitFor("document.querySelector('[data-shortcut=bienvenida]')?.getClientRects().length",'institutional reply');
-        await evaluate("document.querySelector('[data-shortcut=bienvenida]').nextElementSibling.click()");
+        await evaluate("document.querySelector('[data-shortcut=bienvenida]').nextElementSibling.querySelector('[data-edit-reply]').click()");
         await waitFor("document.querySelector('#quickReplyForm [name=shortcut]').value==='bienvenida' && document.querySelector('#quickReplyBody').value.includes('MULTISERVICIOS')",'editable reply');
         await evaluate("document.querySelector('#quickReplyBack').click();document.querySelector('[data-shortcut=bienvenida]').click()");
         await waitFor("document.activeElement.matches('.zynko-rte-editor') && document.activeElement.querySelector('b')?.textContent==='ES MULTISERVICIOS'",'formatted reply');
@@ -147,6 +147,13 @@ try {
                 await mkdir(evidence,{recursive:true});
                 await writeFile(join(evidence,'respuesta-'+width+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
             }
+            if(width===1440){
+                await command('Input.insertText',{text:'/cami'});
+                await waitFor("!document.querySelector('.quick-reply-suggestions').hidden && document.querySelector('.quick-reply-suggestions .quick-reply-suggestion')?.textContent.includes('/cami')",'notice slash suggestions');
+                await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+                await waitFor("document.querySelector('#inbox-notice-reply').value.startsWith('🏥 *CAMI*')",'notice shortcut inserted without sending');
+                await evaluate("(()=>{const input=document.querySelector('#inbox-notice-reply');input.value='';input.zynkoRender();document.activeElement.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
+            }
             if(width!==390){
                 await evaluate("document.querySelector('.inbox-notice-popup .zynko-workspace-close').click()");
                 await waitFor("!document.querySelector('.inbox-notice-response')",'reply closed');
@@ -169,6 +176,32 @@ try {
             await command('Emulation.setDeviceMetricsOverride',{width,height:880,deviceScaleFactor:1,mobile:false});
             await navigate('?page=inbox&conversation=2');
             await waitFor("document.querySelector('#attachBtn') && window.ZynkoSendInboxContent",'multimedia composer');
+            if(width===1440){
+                await evaluate("document.querySelector('#quickReplyBtn').click()");
+                await waitFor("document.querySelector('#quickReplyCount').value==='1–5 / 10'",'first library page');
+                await evaluate("document.querySelectorAll('[data-reply-page]')[1].click()");
+                await waitFor("document.querySelector('#quickReplyCount').value==='6–10 / 10'",'second library page');
+                await evaluate("document.querySelector('#quickReplySearch').value='sistemas';document.querySelector('#quickReplySearch').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-shortcut=sistemas]').nextElementSibling.querySelector('[data-preview-reply]').click()");
+                await waitFor("!!document.querySelector('.quick-reply-preview:not([hidden])') && document.querySelector('.quick-reply-preview strong')?.textContent==='IZZY:'",'formatted preview');
+                if(evidence)await writeFile(join(evidence,'respuestas-vista.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+                await evaluate("document.querySelector('#quickReplyClose').click();document.querySelector('#messageForm .zynko-rte-editor').focus()");
+                await command('Input.insertText',{text:'Fecha 14/12/2026 https://example.invalid/izzy'});
+                if(!await evaluate("document.querySelector('.quick-reply-suggestions').hidden"))throw Error('Slash captured URL or date');
+                await evaluate("(()=>{const input=document.querySelector('#messageInput');input.value='';input.zynkoRender();return true})()");
+                await command('Input.insertText',{text:'/'});
+                await waitFor("document.querySelectorAll('.quick-reply-suggestions .quick-reply-suggestion').length===10",'all slash shortcuts');
+                await command('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowDown',code:'ArrowDown',windowsVirtualKeyCode:40});
+                await waitFor("document.querySelector('.quick-reply-suggestions .quick-reply-suggestion:nth-of-type(2)').classList.contains('is-current')",'keyboard selection');
+                await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+                await waitFor("document.querySelector('.quick-reply-suggestions').hidden && document.querySelector('#messageInput').value==='/'",'Escape preserves command');
+                await evaluate("(()=>{const input=document.querySelector('#messageInput');input.value='';input.zynkoRender();return true})()");
+                await command('Input.insertText',{text:'Antes /izzy'});
+                await waitFor("!document.querySelector('.quick-reply-suggestions').hidden && document.querySelector('.quick-reply-suggestions .quick-reply-suggestion')?.textContent.includes('/izzy')",'slash suggestions');
+                if(evidence)await writeFile(join(evidence,'respuestas-slash.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+                await command('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+                await waitFor("document.querySelector('#messageInput').value.startsWith('Antes 🧾 *IZZY*') && document.querySelector('.quick-reply-suggestions').hidden",'slash insertion without sending');
+                await evaluate("(()=>{const input=document.querySelector('#messageInput');input.value='';input.zynkoRender();document.querySelector('#quickReplyId').value='';return true})()");
+            }
             await evaluate("window.qaPick=0;document.addEventListener('click',e=>{if(e.target.type==='file'){qaPick++;e.preventDefault()}});document.querySelector('#attachBtn').click()");
             if(await evaluate("qaPick || !document.querySelector('.zynko-rte-status [data-inbox-record]')"))throw Error('Clip opened file picker or microphone outside editor');;
             await waitFor("document.querySelectorAll('#inboxShareModal.open .inbox-share-tile').length>=5",'share menu');
@@ -225,10 +258,10 @@ try {
         await delay(600);
         await evaluate("document.querySelector('#inboxShareModal .fa-stop').parentElement.click()");
         await waitFor("document.querySelector('#inboxShareModal audio')?.readyState>=1",'playable voice preview');
-        await evaluate("document.querySelector('#inboxShareModal audio').play()");
+        await evaluate("document.querySelector('#inboxShareModal .av-bar button').click()");
         await waitFor("document.querySelector('#inboxShareModal audio').currentTime>0.1",'voice preview playback');
         const send = async comment=>{
-            await evaluate(`(()=>{const f=document.querySelector('#inboxShareModal textarea');f.value=${JSON.stringify(comment)};f.dispatchEvent(new Event('input'));document.querySelector('#inboxShareModal .fa-paper-plane').parentElement.click()})()`);
+            await evaluate(`(()=>{const f=document.querySelector('#inboxShareModal textarea');if(f){f.value=${JSON.stringify(comment)};f.dispatchEvent(new Event('input'));}document.querySelector('#inboxShareModal .fa-paper-plane').parentElement.click()})()`);
             await waitFor("!document.querySelector('#inboxShareModal.open')",'send complete');
             if(await evaluate("document.querySelector('#messageInput').value")!=='QA draft preserved')throw Error('Composer draft lost');
         };

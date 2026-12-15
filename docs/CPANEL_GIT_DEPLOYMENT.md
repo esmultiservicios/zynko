@@ -1,5 +1,12 @@
 ## 2.31.196 · Bandeja / Inbox
 
+## Actualización a v2.31.197 desde v2.31.196
+
+1. Preparar un candidato separado y verificar sus dependencias, la configuración externa y los respaldos. Ejecutar el preflight habitual con el PHP CLI de la cuenta.
+2. Usar el procedimiento de publicación y reversión de esta guía. La actualización desde v2.31.196 no requiere delta SQL. Conservar el consumidor de seguimientos configurado en v2.31.196, con una sola entrada por minuto.
+3. Verificar con una cuenta autorizada la biblioteca existente, la inserción manual mediante slash, la grabación con revisión antes del envío y la apertura de un aviso interno en su hilo. Las diez respuestas institucionales existentes se administran desde la biblioteca.
+
+
 Desde 2.31.195 se requiere el bloque manual de seguimiento antes del preflight del candidato, una tarea CLI y revisión de la precarga. [Procedimiento completo](BANDEJA-196.md). From 2.31.195, apply the manual follow-up block before candidate checks. Schedule the worker once and review the institutional seed before use.
 
 ## 2.31.190 · Publicación / Release

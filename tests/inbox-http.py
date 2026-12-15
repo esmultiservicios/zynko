@@ -307,7 +307,8 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                             input=json.dumps({"password":password,"sessionKey":session_qa_key}),text=True,check=True,timeout=140)
                     else:
                         exercise(origin, password, secret, app_key, args, sql, run_qa, path)
-                    assert sql("SELECT body FROM messages WHERE tenant_id=2 AND id=5;") == "QA secreto ajeno"
+                    foreign_body = sql("SELECT body FROM messages WHERE tenant_id=2 AND id=5;")
+                    assert foreign_body == "QA secreto ajeno", repr(foreign_body)
                     completed = True
                 finally:
                     server.terminate()
@@ -632,6 +633,7 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
                 "timestamp": str(int(time.time()) if at is None else at), "type": "text", "text": {"body": body}}
 
     if args.notice_reply:
+        assert "inserted=10" in run_qa("bin/inbox-followups.php","--seed-replies")
         subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
             input=json.dumps({"password":password,"noticeReply":True}),text=True,check=True,timeout=110)
         _, inbox=request("?page=inbox&conversation=2")
@@ -645,10 +647,13 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
         return
 
     if args.compose_media:
+        assert "inserted=10" in run_qa("bin/inbox-followups.php","--seed-replies")
         subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
             input=json.dumps({"password":password,"composeMedia":True}), text=True,check=True,timeout=220)
         rows=sql("SELECT body FROM messages WHERE conversation_id=2 AND direction='out' AND type='media' AND body LIKE 'QA multimedia%'").splitlines()
-        assert sorted(rows)==['QA multimedia audio','QA multimedia camera','QA multimedia video'],rows
+        assert sorted(rows)==['QA multimedia camera','QA multimedia video'],rows
+        assert sql("SELECT COUNT(*) FROM messages WHERE conversation_id=2 AND direction='out' AND type='media' AND media_json LIKE '%grabacion.%'")!="0"
+
         import uuid
 
         def upload(files, request_id):
@@ -685,6 +690,21 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
             raise AssertionError("Private media accepted unauthenticated request")
         except urllib.error.HTTPError as error:
             assert error.code==401,error.code
+        def save_reply(**data):
+            _, payload = request("?page=inbox",dict(action="quick_reply_save",csrf=form_token,**data),{"X-ZYNKO-AJAX":"1"})
+            return json.loads(payload)["ok"]
+        assert save_reply(shortcut="qa-original",title="QA original",body="**Frase**")
+        original=sql("SELECT id FROM quick_replies WHERE tenant_id=1 AND shortcut='qa-original'")
+        sql("UPDATE quick_replies SET media_json=JSON_ARRAY(JSON_OBJECT('name','QA.pdf','url','uploads/quick-replies/1/fixture.pdf')) WHERE id="+original)
+        assert save_reply(source_reply_id=original,shortcut="qa-copia",title="QA copia",body="**Frase**")
+        copy=sql("SELECT id FROM quick_replies WHERE tenant_id=1 AND shortcut='qa-copia'")
+        assert sql("SELECT JSON_UNQUOTE(JSON_EXTRACT(media_json,'$[0].name')) FROM quick_replies WHERE id="+copy)=="QA.pdf"
+        assert save_reply(quick_reply_id=copy,shortcut="qa-copia",title="QA editada",body="**Editada**")
+        _, payload = request("?page=inbox",dict(action="quick_reply_delete",csrf=form_token,quick_reply_id=copy),{"X-ZYNKO-AJAX":"1"})
+        assert json.loads(payload)["ok"]
+        assert sql("SELECT active FROM quick_replies WHERE id="+copy)=="0"
+        assert sql("SELECT COUNT(*) FROM quick_replies WHERE tenant_id<>1")=="0"
+        print("OK authenticated quick reply create, duplicate attachment, edit, remove and tenant binding")
         print("OK mixed upload rejection, six-file limit, private download and idempotent multifile retry")
         return
 
@@ -718,7 +738,7 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
         if sql("SELECT COALESCE(assigned_user_id,0) FROM conversations WHERE id=2")=='0':
             assert inbox_post('conversation_assign',user_id=1)['ok']
         assert sql("SELECT assigned_user_id FROM conversations WHERE id=2")=='1'
-        params=dict(responsible=1,follow_up_at="2032-01-02T09:15",follow_up_note="QA")
+        params=dict(responsible=1,follow_up_date="2032-01-02",follow_up_time="09:15",follow_up_note="QA")
         assert not inbox_post('followup_save',**params,notify_whatsapp=1)['ok']
         for _ in range(2):assert inbox_post('followup_save',**params)['ok']
         assert sql("SELECT COUNT(*) FROM conversation_followup_delivery WHERE state='pending'")=='1'

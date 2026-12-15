@@ -1,5 +1,13 @@
 [
 {
+  "version": "2.31.197",
+  "date": "2026-12-14",
+  "title": "Multimedia y respuestas rápidas en Bandeja",
+  "title_en": "Inbox media and quick replies",
+  "changes": ["Menú de adjuntos anclado y grabación de voz dentro del editor.", "Biblioteca de respuestas rápidas con búsqueda, vista previa y sugerencias mediante barra.", "Fecha y hora separadas y disponibilidad de medios en Cliente 360°."],
+  "changes_en": ["Anchored attachment menu and in-editor voice recording.", "Searchable quick reply library with previews and slash suggestions.", "Separate date and time fields and delivery availability in Customer 360."]
+},
+{
   "version": "2.31.196",
   "date": "2026-12-14",
   "title": "Reacciones, adjuntos y seguimientos de Bandeja",

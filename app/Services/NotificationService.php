@@ -86,6 +86,13 @@ final class NotificationService
         return $config;
     }
 
+    public function canSendMessageNotice(int $tenantId): bool
+    {
+        if (empty($this->setting($tenantId)['message_enabled'])) return false;
+        $config = $this->cfg($tenantId);
+        return $config !== null && empty($config['_sender_route_error']);
+    }
+
     private function setting(int $tenantId): array
     {
         $defaults = [

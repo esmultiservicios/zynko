@@ -1,4 +1,7 @@
-# ZYNKO v2.31.196 · Bandeja omnicanal
+# ZYNKO v2.31.197 · Bandeja omnicanal
+
+**Actualización desde v2.31.196.** Publicar el candidato con el preflight habitual. Esta versión reutiliza las tablas, respuestas institucionales y tarea de seguimientos existentes. [Continuidad y validación](docs/ZYNKO-2.31.165-r12-continuidad.md).
+
 
 Las reacciones se agrupan por mensaje cuando se dispone del identificador original. El clip abre el menú del canal y el micrófono se integra en el editor. Cliente 360° permite programar un aviso privado para un responsable.
 

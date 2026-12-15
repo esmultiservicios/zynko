@@ -59,6 +59,7 @@
     const input=element('textarea','');
     input.rows=2;input.maxLength=4000;input.name='body';input.value=draft.body;
     input.dataset.messageFormat='';
+    input.zynkoQuickReplies=chat.quick_replies||[];
     input.placeholder=t('Escribir respuesta…','Write a reply…');
     input.setAttribute('aria-label',t('Respuesta rápida','Quick reply'));
     const row=element('div','','inbox-notice-compose');

@@ -1,3 +1,17 @@
+## 2026-12-14 · 2.31.197 · Experiencia de Bandeja
+
+El clip abría el selector de contenido mediante el modal de viewport. El menú de contenido ahora se posiciona respecto al clip y mantiene disponibles las demás vistas de Bandeja. La grabación y la revisión de la nota de voz viven en el editor y reutilizan el reproductor de Bandeja. El comando slash no tenía un controlador en el editor enriquecido. El nuevo selector usa el catálogo activo de la empresa e inserta sobre el rango escrito.
+
+| Área | Alcance de la comprobación local |
+|---|---|
+| Multimedia | Edge autenticado a 1920, 1440, 820 y 390 px. Menú claro y oscuro, cierre, archivos, cámara y micrófono virtuales, grabación, pausa, reproducción y envío privado local a NIVO Web Chat. |
+| Biblioteca y slash | Búsqueda por nombre, atajo y contenido, cinco resultados por página, vista previa enriquecida y selección mediante teclado. Creación, edición, duplicación con adjunto y eliminación por HTTP autenticado. |
+| Avisos | Edge y service worker local. Respuesta con /cami, foco, formato, emoji, recuperación ante rechazo y deduplicación entre sesiones. Los avisos admiten respuestas de texto. Para usar una plantilla con adjunto, abrir el chat. |
+| Cliente 360° | Fecha y hora separadas, ejecución CLI, reprogramación y apertura del hilo. Correo y WhatsApp usan transportes simulados. Validada la protección contra el envío al prospecto. |
+| Entorno | PHP 8.5.13, MySQL 8.0.30 y MariaDB 10.11.20 en bases aisladas. Capturas fuera del repositorio en qa197 y qa197-maria. |
+
+Pendiente la aceptación productiva con los proveedores, el hardware físico y los perfiles de usuario de producción. Llamadas, videollamadas y pantalla compartida continúan en la planificación. La publicación desde v2.31.196 conserva los textos institucionales y el consumidor de seguimientos existente. [Procedimiento de publicación](CPANEL_GIT_DEPLOYMENT.md).
+
 ## 2026-12-14 · 2.31.196 · Textos institucionales definitivos
 
 La prueba dirigida con PHP 8.5.13 y MySQL 8.0.30 aislado verificó los diez cuerpos exactos, la edición autenticada y la reejecución con cero duplicados y conservación de la edición. Se comprobaron las salidas de WhatsApp, Messenger y HTML del motor compartido. [Publicación y precarga](BANDEJA-196.md).

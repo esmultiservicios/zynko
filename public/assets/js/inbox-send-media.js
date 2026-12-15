@@ -44,10 +44,21 @@
     stopInputs(state);
     state.urls.forEach(URL.revokeObjectURL);
     body.replaceChildren(); footer.replaceChildren();
+    if(modal.dataset.presentation!=='modal'){
+      modal.hidden=true;
+      modal.classList.remove('open');
+      modal.setAttribute('aria-hidden','true');
+      document.body.append(modal);
+    }
+    state.trigger?.setAttribute('aria-expanded','false');
+    if(state.inline&&state.form.isConnected){
+      state.form.classList.remove('inbox-recording');
+      window.ZynkoFocusInboxEditor?.();
+    }
   }
-  const close = () => {window.ZynkoModal.close(modal); cleanup();};
+  const close = () => {if(modal.dataset.presentation==='modal')window.ZynkoModal.close(modal); cleanup();};
   new MutationObserver(()=>{
-    if(!modal.classList.contains('open'))cleanup();
+    if(modal.dataset.presentation==='modal'&&!modal.classList.contains('open'))cleanup();
   }).observe(modal,{attributes:true,attributeFilter:['class']});
   new MutationObserver(()=>{
     if(active&&!active.form.isConnected)close();
@@ -66,6 +77,26 @@
     if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)return '';
     return ['audio/ogg;codecs=opus','audio/mp4;codecs=mp4a.40.2','audio/mp4'].find(mime=>
       caps.formats?.audio?.[mime.split(';')[0]]&&MediaRecorder.isTypeSupported(mime))||'';
+  }
+  function present(mode){
+    if(modal.dataset.presentation===mode&&!modal.hidden&&modal.classList.contains('open'))return;
+    if(modal.dataset.presentation==='modal'&&modal.classList.contains('open'))ZynkoModal.close(modal);
+    modal.dataset.presentation=mode;
+    modal.hidden=false;
+    const card=get('.inbox-share');
+    if(mode==='modal')card.setAttribute('aria-modal','true');
+    else card.removeAttribute('aria-modal');
+    modal.setAttribute('aria-hidden','false');
+    modal.style.removeProperty('top');modal.style.removeProperty('left');
+    modal.style.removeProperty('max-height');modal.style.removeProperty('max-width');
+    if(mode==='modal'){
+      modal.className='modal-shell';
+      document.body.append(modal);
+      ZynkoModal.open(modal,active.trigger);
+      return;
+    }
+    modal.className=mode==='inline'?'inbox-record-panel open':'composer-popover open';
+    (mode==='inline'?active.form.querySelector('.composer-line'):document.body).append(modal);
   }
   function panel(action,title,subtitle='') {
     const [icon] = categories[action]||['fa-paperclip'];
@@ -90,16 +121,17 @@
         t('Use una plantilla aprobada para continuar.','Use an approved template to continue.'));
       return;
     }
-    cleanup();
-    active={form:target,caps:capabilities(target),urls:[]};
-    ZynkoModal.open(modal,trigger);
+    close();
+    active={form:target,caps:capabilities(target),urls:[],trigger,inline:record};
     const saved=pending.get(keyOf(target));
-    if(saved){if(saved.structured)structured(saved.action,saved);else preview(saved);return;}
+    if(saved){active.inline=saved.action==='record';if(saved.structured)structured(saved.action,saved);else preview(saved);return;}
     if(record){void recorder();return;}
     menu();
   }
   function menu() {
     const {caps}=active;
+    present('popover');
+    active.trigger.setAttribute('aria-expanded','true');
     panel('attach',t('Compartir contenido','Share content'),[document.getElementById('messages')?.dataset.channelLabel,t('Archivos y multimedia','Files and media')].filter(Boolean).join(' · '));
     const grid=document.createElement('div');grid.className='inbox-share-grid';
     const options=Object.keys(caps.formats);
@@ -117,6 +149,8 @@
       grid.append(tile);
     }
     body.append(grid);
+    window.ZynkoPositionComposerPopover(modal,active.trigger);
+    grid.querySelector('button')?.focus({preventScroll:true});
   }
   function withinLimits(files,action) {
     const caps=active.caps;
@@ -156,6 +190,17 @@
   function preview(content,action=content.action||'audio') {
     content.action=action;
     const owner=active;
+    if(action==='record'){
+      present('inline');
+      owner.inline=true;owner.form.classList.add('inbox-recording');
+      panel('record',t('Nota de voz','Voice note'),t('Lista para enviar','Ready to send'));
+      window.ZynkoPreviewRecording(body,url(content.files[0]));
+      footer.append(button('fa-trash',t('Descartar','Discard'),close),
+        button('fa-rotate',t('Volver a grabar','Record again'),()=>void recorder()),
+        button('fa-paper-plane',content.id?t('Consultar o reintentar','Check or retry'):t('Enviar','Send'),e=>submit(owner,content,e.currentTarget),'primary'));
+      return;
+    }
+    present('modal');
     panel(action,t('Vista previa del envío','Send preview'),labelFor(action));
     for(const [index,file] of content.files.entries()){
       const card=document.createElement('section');card.className='inbox-share-file';
@@ -243,6 +288,7 @@
     }finally{send.disabled=false;}
   }
   function structured(action,retry) {
+    present('modal');
     const owner=active;
     panel(action,labelFor(action),action==='location'?t('Compartir un punto fijo','Share a fixed point'):t('Compartir una ficha de contacto','Share a contact card'));
     function field(es,en,value){
@@ -286,6 +332,7 @@
     }
   }
   async function camera() {
+    present('modal');
     const owner=active;
     panel('camera',labelFor('camera'),t('Vista previa de la cámara','Camera preview'));
     footer.append(cancel());
@@ -310,6 +357,8 @@
   async function recorder() {
     const owner=active, mime=recordType(owner.caps);
     if(!mime)return;
+    present('inline');
+    owner.inline=true;owner.form.classList.add('inbox-recording');
     panel('record',labelFor('record'),t('Permiso del micrófono','Microphone access'));
     footer.append(cancel());
     const stream=await device(owner,{audio:true,video:false});
@@ -356,11 +405,10 @@
         if(active!==owner)return;
         if(size>owner.caps.maxBytes||!chunks.length){
           showNotify('warning',labelFor('record'),t('La grabación está vacía o supera el límite.','The recording is empty or exceeds the limit.'));
-          menu();return;
+          close();return;
         }
         const type=mime.split(';')[0], ext=owner.caps.formats.audio[type];
         preview({files:[new File(chunks,'grabacion.'+ext,{type})],comment:''},'record');
-        footer.prepend(button('fa-rotate',t('Volver a grabar','Record again'),()=>void recorder()));
       };
       recording.onerror=()=>{stopInputs(owner);close();showNotify('error',labelFor('record'),t('No se pudo grabar el audio.','Audio could not be recorded.'));};
       const pause=button('fa-pause',t('Pausar','Pause'),()=>{
@@ -380,8 +428,20 @@
     }
   }
   document.addEventListener('click',event=>{
+    if(active?.inline&&event.target.closest('[data-fold-editor]')){close();return;}
     const trigger=event.target.closest('#attachBtn,[data-inbox-record]');
-    if(trigger){event.preventDefault();open(trigger,trigger.hasAttribute('data-inbox-record'));}
+    if(trigger){event.preventDefault();if(active?.trigger===trigger&&modal.dataset.presentation==='popover'){close();return;}open(trigger,trigger.hasAttribute('data-inbox-record'));}
+  });
+  document.addEventListener('pointerdown',event=>{
+    if(active&&modal.dataset.presentation==='popover'&&!modal.contains(event.target)&&!active.trigger.contains(event.target))close();
+  });
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||!active||modal.dataset.presentation!=='popover')return;
+    event.preventDefault();event.stopImmediatePropagation();
+    const trigger=active.trigger;close();trigger.focus({preventScroll:true});
+  },true);
+  window.addEventListener('resize',()=>{
+    if(active&&modal.dataset.presentation==='popover')window.ZynkoPositionComposerPopover(modal,active.trigger);
   });
   const mic=form()?.querySelector('[data-inbox-record]');
   if(mic)mic.hidden=!recordType(capabilities(form()));

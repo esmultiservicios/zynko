@@ -16,7 +16,7 @@ require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 require_once __DIR__.'/../app/Support/ZynkoCredentialMigration.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);
-$releaseVersion='2.31.196';
+$releaseVersion='2.31.197';
 require_once $root.'/app/Support/Language.php';
 require_once $root.'/app/Support/SecuritySessions.php';
 require_once $root.'/app/Support/LegalDocuments.php';
@@ -799,6 +799,13 @@ if(($_SERVER['REQUEST_METHOD']??'')==='GET'&&$page==='inbox'&&(isset($_GET['brow
                     $data['can_reply']=InboxMessageTrace::window($db,$tenant,$cid)['state']!=='closed';
                 }
 
+                if($data['can_reply']&&!isset($_GET['notice_delivery'])){
+                    $data['quick_replies']=[];
+                    foreach(zynkoInboxQuickReplies($db,$tenant) as $reply){
+                        if(json_decode((string)$reply['media_json'],true))continue;
+                        $data['quick_replies'][]=['shortcut'=>$reply['shortcut'],'title'=>$reply['title'],'body'=>$reply['body']];
+                    }
+                }
                 if($id=(int)($_GET['notice_delivery']??0)){
                     $q=$db->prepare("SELECT status FROM messages WHERE id=? AND tenant_id=? AND conversation_id=? AND sender_user_id=? AND direction='out'");
                     $q->execute([$id,$tenant,$cid,$notificationUser]);
@@ -2320,7 +2327,8 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
   if($action==='quick_reply_save'){
    $id=max(0,(int)($_POST['quick_reply_id']??0));$title=mb_substr(trim((string)($_POST['title']??'')),0,120);$shortcut=mb_strtolower(trim((string)($_POST['shortcut']??'')),'UTF-8');$shortcut=preg_replace('/[^a-z0-9_-]+/u','',$shortcut)??'';$body=mb_substr(trim((string)($_POST['body']??'')),0,5000);
    if($title===''||$shortcut===''||$body==='')throw new RuntimeException('Completa título, atajo y mensaje.');
-   $media=[];if($id){$q=$pdo->prepare('SELECT media_json FROM quick_replies WHERE id=? AND tenant_id=? LIMIT 1');$q->execute([$id,$tid]);$existing=$q->fetchColumn();if($existing===false)throw new RuntimeException('Respuesta rápida no encontrada.');$media=json_decode((string)$existing,true)?:[];}
+   $source=$id?:max(0,(int)($_POST['source_reply_id']??0));
+   $media=[];if($source){$q=$pdo->prepare('SELECT media_json FROM quick_replies WHERE id=? AND tenant_id=? LIMIT 1');$q->execute([$source,$tid]);$existing=$q->fetchColumn();if($existing===false)throw new RuntimeException('Respuesta rápida no encontrada.');$media=json_decode((string)$existing,true)?:[];}
    if(!empty($_FILES['media']['name'])&&($_FILES['media']['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_NO_FILE){
     if(($_FILES['media']['error']??1)!==UPLOAD_ERR_OK)throw new RuntimeException('No se pudo cargar el adjunto.');
     if(($_FILES['media']['size']??0)>10*1024*1024)throw new RuntimeException('El adjunto debe ser menor de 10 MB.');
