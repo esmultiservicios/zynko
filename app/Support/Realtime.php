@@ -152,7 +152,7 @@ function zynkoInboxNotificationFeed(PDO $pdo, int $tenantId, ?int $after): array
         WHERE e.tenant_id=? AND e.id>? AND e.created_at >= NOW() - INTERVAL 15 MINUTE
           AND c.api_only=0 AND c.deleted_at IS NULL AND c.archived_at IS NULL
           AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.historical')),'false')<>'true'
-          AND ((e.event_type='message.created' AND m.direction='in' AND m.sender_type='contact' AND m.meta_coexistence_revoked=0)
+          AND ((e.event_type='message.created' AND m.direction='in' AND m.sender_type='contact' AND m.type<>'reaction' AND m.meta_coexistence_revoked=0)
             OR (e.event_type IN ('conversation.updated','conversation.assigned') AND JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.reason'))='handoff'))
         ORDER BY e.id LIMIT 51");
     $q->execute([$tenantId,$after]);
@@ -188,6 +188,7 @@ function zynkoInboxConversation(PDO $pdo, int $tenant, int $conversation): ?arra
     return zynkoPlanAllowsChannel(zynkoPlanContext($pdo,$tenant),$row['channel_type'])?$row:null;
 }
 
+require_once __DIR__.'/InboxContact.php';
 function zynkoInboxMessages(PDO $pdo,int $tenant,int $conversation,int $user=0,?int $message=null): array
 {
     $zone=InboxMessageTrace::zone($pdo,$tenant);
@@ -223,6 +224,14 @@ function zynkoInboxMessages(PDO $pdo,int $tenant,int $conversation,int $user=0,?
         if(!$row['origin']&&$row['api_key_id']){$row['origin']='api';$row['source_name']=$row['api_name'];}
         $row['source']=InboxMessageTrace::presentation($row,$english);
         $row['display_body']=InboxMessageTrace::displayBody($row);
+        if($row['media_json'] && $row['type']==='media' && preg_match('/^\[(audio|video|image|imagen|document|documento)\]$/iuD',trim($row['display_body']))){
+            foreach(json_decode($row['media_json'],true)?:[] as $index=>$asset){
+                if(is_array($asset)&&InboxContact::mediaUrl($asset,(int)$row['id'],(int)$index)!==''){
+                    $row['display_body']='';
+                    break;
+                }
+            }
+        }
         $locationType=$row['type'];
         if(!$row['revoked']&&(in_array($locationType,['location','live_location','location_unsupported'],true)||$row['outgoing_location']!==null)){
             $point=null;
@@ -253,6 +262,32 @@ function zynkoInboxMessages(PDO $pdo,int $tenant,int $conversation,int $user=0,?
     foreach($rows as &$row)$row['quote']=$lookup[(int)$row['quote_id']]??null;
     unset($row);
     usort($rows,static fn(array $a,array $b):int=>($a['order_epoch']<=>$b['order_epoch'])?:((int)$a['id']<=>(int)$b['id']));
+    if($message===null){
+        // One reacting account per direction in a direct WhatsApp thread.
+        $positions=array_flip(array_column($rows,'id'));
+        foreach($rows as $index=>$event){
+            if($event['type']!=='reaction'||$event['revoked'])continue;
+            $target=$positions[(int)$event['quote_id']]??null;
+            $emoji=trim(preg_replace('/^\[Reacción\]\s*/iu','',(string)$event['body']));
+            if($target!==null && isset($rows[$target]) && $rows[$target]['type']!=='reaction'){
+                $side=$event['direction'];
+                if($emoji==='')unset($rows[$target]['reactions'][$side]);
+                elseif(!$rows[$target]['revoked'])$rows[$target]['reactions'][$side]=$emoji;
+                unset($rows[$index]);
+            }else{
+                $hint=$english?'Original message unavailable':'Mensaje original no disponible';
+                $rows[$index]['quote']=null;
+                $rows[$index]['reaction_html']='<span class="inbox-reaction" title="'.$hint.'">'.htmlspecialchars($emoji?:($english?'Reaction removed':'Reacción retirada'),ENT_QUOTES,'UTF-8').'</span>';
+            }
+        }
+        foreach($rows as &$item)if(!empty($item['reactions'])){
+            $badges=[];
+            foreach(array_count_values($item['reactions']) as $icon=>$count)$badges[]=$icon.($count>1?' ×'.$count:'');
+            $item['reaction_badges']='<span class="inbox-reaction">'.htmlspecialchars(implode(' ',$badges),ENT_QUOTES,'UTF-8').'</span>';
+        }
+        unset($item);
+        $rows=array_values($rows);
+    }
     return $rows;
 }
 

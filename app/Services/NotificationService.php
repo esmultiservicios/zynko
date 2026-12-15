@@ -198,7 +198,8 @@ final class NotificationService
                 'logo_url' => !empty($branding['logo_path'])
                     ? $base . '/' . ltrim((string)$branding['logo_path'], '/')
                     : '',
-                'app_url' => $base . '/?page=' . ($event === 'message' || $event === 'handoff' ? 'inbox' : 'dashboard'),
+                'app_url' => $base . '/?page=' . ($event === 'message' || $event === 'handoff' ? 'inbox' : 'dashboard')
+                    . (isset($meta['followup_conversation'])?'&conversation='.(int)$meta['followup_conversation']:''),
             ],
             $event === 'login' ? 'SEGURIDAD' : strtoupper($event)
         );

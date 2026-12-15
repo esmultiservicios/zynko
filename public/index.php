@@ -16,7 +16,7 @@ require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 require_once __DIR__.'/../app/Support/ZynkoCredentialMigration.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);
-$releaseVersion='2.31.195';
+$releaseVersion='2.31.196';
 require_once $root.'/app/Support/Language.php';
 require_once $root.'/app/Support/SecuritySessions.php';
 require_once $root.'/app/Support/LegalDocuments.php';
@@ -807,7 +807,14 @@ if(($_SERVER['REQUEST_METHOD']??'')==='GET'&&$page==='inbox'&&(isset($_GET['brow
             }
             http_response_code($data?200:404);
             echo json_encode(['ok'=>(bool)$data,'data'=>$data],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
-        }else echo json_encode(zynkoInboxNotificationFeed($db,$tenant,$cursor===null?null:(int)$cursor),JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+        }else{
+            $feed=zynkoInboxNotificationFeed($db,$tenant,$cursor===null?null:(int)$cursor);
+            $feed['scope']=$scope;
+            $q=$db->prepare("SELECT d.followup_id,f.conversation_id FROM conversation_followup_delivery d JOIN conversation_followups f ON f.id=d.followup_id AND f.tenant_id=d.tenant_id JOIN conversations c ON c.id=f.conversation_id AND c.tenant_id=f.tenant_id WHERE d.tenant_id=? AND d.user_id=? AND d.medium='internal' AND d.state='ready' AND f.status='pending' AND c.api_only=0 AND c.deleted_at IS NULL ORDER BY d.due_utc LIMIT 5");
+            $q->execute([$tenant,$notificationUser]);
+            foreach($q->fetchAll(PDO::FETCH_ASSOC) as $item)if(zynkoInboxConversation($db,$tenant,(int)$item['conversation_id']))$feed['followups'][]=$item;
+            echo json_encode($feed,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
+        }
     }
     catch(Throwable $error){error_log('ZYNKO inbox read: '.get_class($error));http_response_code(503);echo '{}';}
     exit;
@@ -1453,7 +1460,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
   $operationalActions=[
    'channels'=>['channel_save','channel_validate','channel_qr_start','channel_templates_list','channel_template_create','channel_template_update','channel_template_delete','channel_qr_pair','channel_qr_unlink','channel_x_start','channel_metrics','channel_cloud_register','channel_disconnect'],
    'webchat'=>['webchat_widget_save','webchat_installation_add','webchat_installation_update','webchat_installation_toggle','webchat_installation_delete'],
-   'inbox'=>['inbox_media_ai','attention_hold','identity_refresh','conversation_create','conversation_assign','conversation_auto_assign','conversation_bulk_action','conversation_mark_state','conversation_note_add','conversation_secure_delete','conversation_snapshot','message_send','inbox_message_retry','inbox_message_info','inbox_message_star','inbox_approved_templates','inbox_forward_targets','contact_update','contact_categories_save','contact_categories_list','category_add','followup_save','quick_reply_save','quick_reply_delete'],
+   'inbox'=>['inbox_media_ai','attention_hold','identity_refresh','conversation_create','conversation_assign','conversation_auto_assign','conversation_bulk_action','conversation_mark_state','conversation_note_add','conversation_secure_delete','conversation_snapshot','message_send','inbox_message_retry','inbox_message_info','inbox_message_star','inbox_approved_templates','inbox_forward_targets','contact_update','contact_categories_save','contact_categories_list','category_add','followup_seen','followup_save','quick_reply_save','quick_reply_delete'],
   ];foreach($operationalActions as $module=>$actions){if(in_array($action,$actions,true))zynkoPlanRequireModule($planCtx,$module);}
   if (($action === 'settings_save' || in_array($action,$moduleActions['automations'],true)
       || in_array($action,$operationalActions['webchat'],true))
@@ -1463,7 +1470,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
   // La bandeja nunca accede por ID a una conversación técnica del API.
   if(in_array($action,$operationalActions['inbox'],true)){
     $requestedCid=(int)($_POST['conversation_id']??$_POST['cid']??0);
-    $requiresConversation=in_array($action,['conversation_assign','conversation_auto_assign','followup_save','conversation_note_add'],true);
+    $requiresConversation=in_array($action,['conversation_assign','conversation_auto_assign','followup_seen','followup_save','conversation_note_add'],true);
     if(($requestedCid>0 || $requiresConversation) && !zynkoInboxConversation($pdo,$tid,$requestedCid))throw new RuntimeException('Conversación no disponible en la bandeja.');
     $requestedMid=(int)($_POST['message_id']??0);
     if($requestedMid>0){$visibility=$pdo->prepare('SELECT c.api_only FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id WHERE m.id=? AND m.tenant_id=?');$visibility->execute([$requestedMid,$tid]);$flag=$visibility->fetchColumn();if($flag===false||(int)$flag!==0)throw new RuntimeException('Mensaje disponible únicamente en el historial API.');}
@@ -2340,7 +2347,7 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    if(!$result['reused'])zynkoRealtimePublishSafe($pdo,$tid,'conversation.created',$result,'conversation',(string)$result['conversation_id']);
    jsonOut(true,$result['reused']?'Conversación existente abierta.':'Conversación creada.',$result);
   }
-  if($action==='conversation_assign'){$cid=(int)($_POST['conversation_id']??0);$uid=(int)($_POST['user_id']??0);$q=$pdo->prepare("SELECT u.name FROM users u JOIN tenant_users tu ON tu.user_id=u.id WHERE u.id=? AND tu.tenant_id=? AND u.status='active'");$q->execute([$uid,$tid]);$name=$q->fetchColumn();if(!$name)throw new RuntimeException('El agente no está disponible.');$q=$pdo->prepare('UPDATE conversations SET assigned_user_id=?,status=\'open\' WHERE id=? AND tenant_id=?');$q->execute([$uid,$cid,$tid]);if(!$q->rowCount())throw new RuntimeException('Conversación no encontrada.');$body='Hola 👋 ¿En qué puedo ayudarle?';$pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,sender_user_id,type,body,status,sent_at) VALUES(?,?,?,'out','system',?,'text',?,'queued',NOW())")->execute([$tid,$cid,uuid4(),$uid,$body]);$assignmentMessageId=(int)$pdo->lastInsertId();zynkoRealtimePublishMessage($pdo,$tid,$assignmentMessageId,['channel'=>'admin','sender'=>'system']);zynkoRealtimePublish($pdo,$tid,'conversation.assigned',['conversation_id'=>$cid,'agent'=>$name,'message'=>$body],'conversation',(string)$cid);jsonOut(true,'Conversación asignada a '.$name.'.',['greeting'=>$body,'message_id'=>$assignmentMessageId]);}
+  if($action==='conversation_assign'){$cid=(int)($_POST['conversation_id']??0);$uid=(int)($_POST['user_id']??0);$q=$pdo->prepare("SELECT u.name FROM users u JOIN tenant_users tu ON tu.user_id=u.id WHERE u.id=? AND tu.tenant_id=? AND u.status='active'");$q->execute([$uid,$tid]);$name=$q->fetchColumn();if(!$name)throw new RuntimeException('El agente no está disponible.');$q=$pdo->prepare('UPDATE conversations SET assigned_user_id=?,status=\'open\' WHERE id=? AND tenant_id=?');$q->execute([$uid,$cid,$tid]);if(!$q->rowCount())throw new RuntimeException('Conversación no encontrada.');$pdo->prepare("INSERT INTO conversation_audit_logs(tenant_id,conversation_id,user_id,action,details_json) VALUES(?,?,?,'assigned',?)")->execute([$tid,$cid,(int)$_SESSION['user']['id'],json_encode(['agent'=>$uid])]);$body='Hola 👋 ¿En qué puedo ayudarle?';$pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,sender_user_id,type,body,status,sent_at) VALUES(?,?,?,'out','system',?,'text',?,'queued',NOW())")->execute([$tid,$cid,uuid4(),$uid,$body]);$assignmentMessageId=(int)$pdo->lastInsertId();zynkoRealtimePublishMessage($pdo,$tid,$assignmentMessageId,['channel'=>'admin','sender'=>'system']);zynkoRealtimePublish($pdo,$tid,'conversation.assigned',['conversation_id'=>$cid,'agent'=>$name,'message'=>$body],'conversation',(string)$cid);jsonOut(true,'Conversación asignada a '.$name.'.',['greeting'=>$body,'message_id'=>$assignmentMessageId]);}
   if($action==='conversation_auto_assign'){$cid=(int)($_POST['conversation_id']??0);$q=$pdo->prepare("SELECT u.id,u.name FROM users u JOIN tenant_users tu ON tu.user_id=u.id LEFT JOIN agent_presence ap ON ap.user_id=u.id AND ap.tenant_id=tu.tenant_id WHERE tu.tenant_id=? AND u.status='active' AND tu.role_code IN ('agent','supervisor','admin','owner') AND COALESCE(ap.status,'online')='online' ORDER BY RAND() LIMIT 1");$q->execute([$tid]);$a=$q->fetch();$display=null;$uid=null;if($a){$uid=(int)$a['id'];$display=$a['name'];}elseif(isPlatformOwner()){$q=$pdo->prepare('SELECT display_name FROM nivo_agent_aliases WHERE tenant_id=? AND active=1 ORDER BY RAND() LIMIT 1');$q->execute([$tid]);$display=$q->fetchColumn();}if(!$display){$body='En este momento no hay agentes disponibles. Dejé tu conversación en cola para que el próximo agente disponible continúe contigo.';$pdo->prepare("UPDATE conversations SET status='pending',assigned_user_id=NULL WHERE id=? AND tenant_id=?")->execute([$cid,$tid]);}else{$body='Hola 👋 ¿En qué puedo ayudarle?';$pdo->prepare("UPDATE conversations SET status='open',assigned_user_id=? WHERE id=? AND tenant_id=?")->execute([$uid,$cid,$tid]);}$pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,sender_user_id,type,body,status,sent_at) VALUES(?,?,?,'out','system',?,'text',?,'queued',NOW())")->execute([$tid,$cid,uuid4(),$uid,$body]);$assignmentMessageId=(int)$pdo->lastInsertId();zynkoRealtimePublishMessage($pdo,$tid,$assignmentMessageId,['channel'=>'admin','sender'=>'system']);zynkoRealtimePublish($pdo,$tid,'conversation.assigned',['conversation_id'=>$cid,'agent'=>$display,'message'=>$body],'conversation',(string)$cid);jsonOut(true,$display?'Conversación transferida.':'Conversación puesta en cola.',['agent'=>$display,'message'=>$body,'message_id'=>$assignmentMessageId]);}
   if($action==='inbox_forward_targets'){
    assertAuthCsrf();
@@ -2642,7 +2649,16 @@ if($action==='contact_categories_list'){
   }
   if($action==='category_add'){$name=trim($_POST['category_name']??'');if($name==='')throw new RuntimeException('Escribe el nombre de la categoría.');$pdo->prepare('INSERT INTO contact_categories(tenant_id,name,color) VALUES(?,?,?) ON DUPLICATE KEY UPDATE active=1')->execute([$tid,$name,'#14b8a6']);$createdCategory=$pdo->prepare('SELECT id,name FROM contact_categories WHERE tenant_id=? AND name=? LIMIT 1');$createdCategory->execute([$tid,$name]);$categoryRow=$createdCategory->fetch(PDO::FETCH_ASSOC);jsonOut(true,'Categoría creada.',['category_id'=>(int)($categoryRow['id']??0),'category_name'=>(string)($categoryRow['name']??$name)]);}
   if($action==='contact_categories_save'){$conversation=(int)($_POST['conversation_id']??0);$ids=array_values(array_unique(array_map('intval',$_POST['categories']??[])));$q=$pdo->prepare('SELECT id FROM conversations WHERE id=? AND tenant_id=? AND deleted_at IS NULL');$q->execute([$conversation,$tid]);if(!$q->fetchColumn())throw new RuntimeException('Conversación no disponible.');$pdo->beginTransaction();$pdo->prepare('DELETE ccm FROM conversation_category_map ccm JOIN contact_categories cc ON cc.id=ccm.category_id WHERE ccm.conversation_id=? AND cc.tenant_id=?')->execute([$conversation,$tid]);$ins=$pdo->prepare('INSERT INTO conversation_category_map(conversation_id,category_id) SELECT ?,id FROM contact_categories WHERE id=? AND tenant_id=?');foreach($ids as $id)if($id>0)$ins->execute([$conversation,$id,$tid]);$pdo->commit();jsonOut(true,'Categorías de la conversación actualizadas.');}
-  if($action==='followup_save'){$cid=(int)($_POST['conversation_id']??0);$at=trim($_POST['follow_up_at']??'');$note=trim($_POST['follow_up_note']??'');if(!$cid||$at==='')throw new RuntimeException('Selecciona fecha y hora de seguimiento.');$dt=date('Y-m-d H:i:s',strtotime($at));$pdo->prepare("UPDATE conversation_followups SET status='cancelled' WHERE tenant_id=? AND conversation_id=? AND status='pending'")->execute([$tid,$cid]);$pdo->prepare('INSERT INTO conversation_followups(tenant_id,conversation_id,follow_up_at,note,created_by) VALUES(?,?,?,?,?)')->execute([$tid,$cid,$dt,$note?:null,(int)$_SESSION['user']['id']]);jsonOut(true,'Seguimiento programado.');}
+  if($action==='followup_seen'){
+    $q=$pdo->prepare("UPDATE conversation_followup_delivery d JOIN conversation_followups f ON f.id=d.followup_id AND f.tenant_id=d.tenant_id SET d.state='seen',d.updated_utc=UTC_TIMESTAMP() WHERE d.tenant_id=? AND d.user_id=? AND f.conversation_id=? AND d.followup_id=? AND d.medium='internal' AND d.state='ready'");
+    $q->execute([$tid,(int)$_SESSION['user']['id'],$requestedCid,(int)$_POST['followup_id']]);
+    jsonOut($q->rowCount()===1,'Seguimiento');
+  }
+  if($action==='followup_save'){
+    require_once dirname(__DIR__).'/app/Support/InboxFollowup.php';
+    InboxFollowup::save($pdo,$tid,(int)$_SESSION['user']['id'],$_POST);
+    jsonOut(true,'Seguimiento programado.');
+  }
   if($action==='conversation_note_add'){$cid=(int)($_POST['conversation_id']??0);$body=trim($_POST['note']??'');if($body==='')throw new RuntimeException('Escribe una nota interna.');$pdo->prepare('INSERT INTO conversation_notes(tenant_id,conversation_id,user_id,body) VALUES(?,?,?,?)')->execute([$tid,$cid,(int)$_SESSION['user']['id'],$body]);jsonOut(true,'Nota interna agregada.');}
   if($action==='conversation_snapshot'){
    $data=zynkoInboxSnapshot($pdo,$tid,(int)($_POST['conversation_id']??0),(int)$_SESSION['user']['id']);

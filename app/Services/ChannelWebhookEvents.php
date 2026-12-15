@@ -169,11 +169,19 @@ final class ChannelWebhookEvents
         }
         elseif($type==='contacts')$text='[Contacto compartido]';
         elseif($type==='media_placeholder')$text='[Adjunto histórico no disponible]';
-        elseif($type==='reaction')$text='[Reacción] '.($m['reaction']['emoji']??'');
+        elseif($type==='reaction'){
+            if(!is_array($m['reaction']??null)||!is_string($m['reaction']['emoji']??null))return null;
+            $text='[Reacción] '.mb_substr($m['reaction']['emoji'],0,32);
+        }
         elseif($type==='unsupported'||$type==='system'||$type==='unknown')return null;
         else $text='['.$type.']';
         if($from===''||trim($text)===''||empty($m['id']))return null;
         $event=self::message($from,$text,(string)$m['id'],$name,$echo,$media,(int)($m['timestamp']??0),$type);$event['reply_to']=(string)($m['context']['id']??'');
+        if($type==='reaction'){
+            $target=(string)($m['reaction']['message_id']??'');
+            $event['reply_to']=strlen($target)<=512?$target:'';
+            $event['passive']=true;
+        }
         if($location!==null)$event['location']=$location;
         return $event;
     }

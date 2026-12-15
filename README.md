@@ -1,4 +1,10 @@
-# ZYNKO v2.31.195 · Preferencias responsive y compositor de Bandeja
+# ZYNKO v2.31.196 · Bandeja omnicanal
+
+Las reacciones se agrupan por mensaje cuando se dispone del identificador original. El clip abre el menú del canal y el micrófono se integra en el editor. Cliente 360° permite programar un aviso privado para un responsable.
+
+**Actualización desde 2.31.195**. Aplicar el bloque final de seguimiento del SQL consolidado antes de activar el código. Configurar el consumidor de recordatorios y revisar la precarga institucional opcional. [Guía operativa, diagnóstico y aceptación](docs/BANDEJA-196.md).
+
+## Funcionalidades conservadas de v2.31.195
 
 El clip de Bandeja abre el centro multimedia del canal. Los archivos y las capturas se revisan antes de enviar. La grabación requiere permiso de micrófono y un formato admitido por el navegador y el canal. WhatsApp oficial admite compartir puntos fijos y fichas de contacto. [Capacidades, límites y publicación ES/EN](docs/ATENCION-192.md#centro-multimedia-v231195).
 

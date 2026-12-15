@@ -837,7 +837,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    const poll=async()=>{if(closed||busy)return;busy=true;try{const fd=new FormData();fd.append('action','channel_qr_start');fd.append('channel_csrf',channelCSRF());fd.append('id',id);const j=await post(fd);if(closed)return;if(!j.ok){closed=true;Swal.close();showNotify('error','WhatsApp QR',j.message);return;}if(j.data?.connected){closed=true;Swal.close();showNotify('success','WhatsApp QR',zynkoUiLang('Sesión conectada.','Session connected.'));location.reload();return;}const img=document.getElementById('zynkoQrImage');const msg=document.getElementById('zynkoQrMessage');if(img&&typeof j.data?.qr==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(j.data.qr)){img.src=j.data.qr;img.hidden=false;if(msg)msg.textContent=zynkoUiLang('Escanee desde Dispositivos vinculados.','Scan from Linked devices.');}else if(img){img.hidden=true;img.removeAttribute('src');}}catch(e){if(!closed){closed=true;Swal.close();showNotify('error','WhatsApp QR',zynkoUiLang('No se pudo consultar la sesión.','Could not query the session.'));}}finally{busy=false;}};
    try{await Swal.fire({title:zynkoUiLang('Vincular WhatsApp por QR','Link WhatsApp via QR'),html:'<p id="zynkoQrMessage"></p><img id="zynkoQrImage" hidden alt="QR WhatsApp" style="max-width:290px;width:100%;border-radius:16px">',icon:'info',confirmButtonText:zynkoUiLang('Cerrar','Close'),allowOutsideClick:false,timer:180000,didOpen:()=>{const msg=document.getElementById('zynkoQrMessage');if(msg)msg.textContent=zynkoUiLang('Generando QR…','Generating QR…');poll();timer=setInterval(poll,2500);},willClose:()=>{closed=true;clearInterval(timer);}});}finally{closed=true;clearInterval(timer);if(b)b.disabled=false;}
  };$$('.channel-qr').forEach(b=>b.addEventListener('click',()=>openQr(b.dataset.id,b)));
- bindAjax('#userForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#userEditForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#avatarForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#settingsForm',(j,f)=>{const t=f.querySelector('[name=theme]')?.value||'system';applyZynkoTheme(t);setTimeout(()=>location.reload(),700)}); bindAjax('#seoForm',()=>setTimeout(()=>location.reload(),550)); $('#publicFaqForm')?.addEventListener('invalid',e=>{const card=e.target.closest('.faq-admin-card');if(card)card.open=true;},true); bindAjax('#publicFaqForm',(j,f)=>{f.querySelectorAll('.faq-admin-card').forEach(card=>{const title=card.querySelector('summary b'),field=card.querySelector('input[name$="[q_es]"]');if(title&&field)title.textContent=title.textContent.split(' · ')[0]+' · '+field.value.trim();});}); bindAjax('#publicSiteForm',()=>setTimeout(()=>location.reload(),550)); bindAjax('#metaPlatformForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#envAdminForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#envFullForm',(j,f)=>{const d=j.data||{},key=$('#envFullKey'),list=$('.env-full-list');if(!key||!list||!d.key)return;let row=[...list.querySelectorAll('[data-env-key]')].find(x=>x.dataset.envKey===d.key);if(!row){row=document.createElement('div');row.className='field';row.dataset.envKey=d.key;row.append(document.createElement('label'),document.createElement('small'));row.lastElementChild.className='field-help';list.append(row);}row.firstElementChild.textContent=d.key;row.lastElementChild.textContent=d.display??'';[...list.children].sort((a,b)=>(a.dataset.envKey||'').localeCompare(b.dataset.envKey||'')).forEach(x=>list.append(x));if(![...key.options].some(o=>o.value===d.key))key.add(new Option(d.key,d.key));[...key.options].slice(2).sort((a,b)=>a.value.localeCompare(b.value)).forEach(o=>key.append(o));key.value=d.key;key.dispatchEvent(new Event('change',{bubbles:true}));if(window.jQuery)window.jQuery(key).trigger('change.select2');const count=$('#envFullCount');if(count)count.textContent=`Solo Owner principal · ${d.count} variables existentes · respaldo automático`;if(!d.protected){document.querySelectorAll('#envAdminForm [name],#metaPlatformForm [name]').forEach(el=>{if(el.name==='env_'+d.key&&el.type!=='password'){el.value=d.display;if(window.jQuery&&el.tagName==='SELECT')window.jQuery(el).trigger('change.select2');}});}f.querySelector('[name=owner_password]').value='';f.querySelector('[name=allow_empty]').checked=false;$('#envNewKey').value='';$('#envNewValue').value='';$('#envNewValue').type='password';$('#envRevealValue').checked=false;}); bindAjax('#serviceMonitorForm',()=>setTimeout(()=>location.reload(),550)); bindAjax('#apiPolicyForm',()=>setTimeout(()=>location.reload(),550)); bindAjax('#botForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#openAiProviderForm',()=>setTimeout(()=>location.reload(),550)); bindAjax('#tenantAiForm',()=>setTimeout(()=>location.reload(),550)); bindAjax('#assignForm',()=>document.querySelector('#assignModal')?.classList.remove('open'));
+ bindAjax('#userForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#userEditForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#avatarForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#settingsForm',(j,f)=>{const t=f.querySelector('[name=theme]')?.value||'system';applyZynkoTheme(t);setTimeout(()=>location.reload(),700)}); bindAjax('#seoForm',()=>setTimeout(()=>location.reload(),550)); $('#publicFaqForm')?.addEventListener('invalid',e=>{const card=e.target.closest('.faq-admin-card');if(card)card.open=true;},true); bindAjax('#publicFaqForm',(j,f)=>{f.querySelectorAll('.faq-admin-card').forEach(card=>{const title=card.querySelector('summary b'),field=card.querySelector('input[name$="[q_es]"]');if(title&&field)title.textContent=title.textContent.split(' · ')[0]+' · '+field.value.trim();});}); bindAjax('#publicSiteForm',()=>setTimeout(()=>location.reload(),550)); bindAjax('#metaPlatformForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#envAdminForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#envFullForm',(j,f)=>{const d=j.data||{},key=$('#envFullKey'),list=$('.env-full-list');if(!key||!list||!d.key)return;let row=[...list.querySelectorAll('[data-env-key]')].find(x=>x.dataset.envKey===d.key);if(!row){row=document.createElement('div');row.className='field';row.dataset.envKey=d.key;row.append(document.createElement('label'),document.createElement('small'));row.lastElementChild.className='field-help';list.append(row);}row.firstElementChild.textContent=d.key;row.lastElementChild.textContent=d.display??'';[...list.children].sort((a,b)=>(a.dataset.envKey||'').localeCompare(b.dataset.envKey||'')).forEach(x=>list.append(x));if(![...key.options].some(o=>o.value===d.key))key.add(new Option(d.key,d.key));[...key.options].slice(2).sort((a,b)=>a.value.localeCompare(b.value)).forEach(o=>key.append(o));key.value=d.key;key.dispatchEvent(new Event('change',{bubbles:true}));if(window.jQuery)window.jQuery(key).trigger('change.select2');const count=$('#envFullCount');if(count)count.textContent=`Solo Owner principal · ${d.count} variables existentes · respaldo automático`;if(!d.protected){document.querySelectorAll('#envAdminForm [name],#metaPlatformForm [name]').forEach(el=>{if(el.name==='env_'+d.key&&el.type!=='password'){el.value=d.display;if(window.jQuery&&el.tagName==='SELECT')window.jQuery(el).trigger('change.select2');}});}f.querySelector('[name=owner_password]').value='';f.querySelector('[name=allow_empty]').checked=false;$('#envNewKey').value='';$('#envNewValue').value='';$('#envNewValue').type='password';$('#envRevealValue').checked=false;}); bindAjax('#serviceMonitorForm',()=>setTimeout(()=>location.reload(),550)); bindAjax('#apiPolicyForm',()=>setTimeout(()=>location.reload(),550)); bindAjax('#botForm',()=>setTimeout(()=>location.reload(),700)); bindAjax('#openAiProviderForm',()=>setTimeout(()=>location.reload(),550)); bindAjax('#tenantAiForm',()=>setTimeout(()=>location.reload(),550)); bindAjax('#assignForm',()=>ZynkoModal.close('#assignModal'));
  // search + records-per-page behavior
  const refreshRecordList=(panel)=>{
    const q=(panel.querySelector('.list-search')?.value||'').trim().toLowerCase();
@@ -930,7 +930,7 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  });
  // inbox rich composer
  const messageInput=$('#messageInput');
- $('#attachBtn')?.addEventListener('click',()=>$('#chatFile')?.click());
+
 
 })();
 
@@ -1233,7 +1233,7 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
  const messageState={queued:['Pendiente','Pending','fa-clock'],retrying:['Reintentando','Retrying','fa-rotate'],sending:['Enviando','Sending','fa-clock'],sent:['Enviado','Sent','fa-check'],delivered:['Entregado','Delivered','fa-check-double'],read:['Leído','Read','fa-check-double'],failed:['Fallido','Failed','fa-circle-exclamation'],uncertain:['Revisar envío','Check delivery','fa-circle-question'],partial:['Envío parcial','Partial delivery','fa-triangle-exclamation']};
  const stateLabel=state=>messageState[state]?zynkoUiLang(...messageState[state].slice(0,2)):zynkoUiLang('Sin confirmación','Not confirmed');
  const messageHtml=m=>{
-   const out=m.direction==='out',bot=m.sender_type==='bot',body=cleanAgentBody(m),at=String(m.sent_at||''),state=out&&!['webchat','email'].includes(current().box?.dataset.channelType||'webchat')?String(m.status||''):'';
+   const out=m.direction==='out',bot=m.sender_type==='bot',body=m.display_body??cleanAgentBody(m),at=String(m.sent_at||''),state=out&&!['webchat','email'].includes(current().box?.dataset.channelType||'webchat')?String(m.status||''):'';
    const incoming=current().box?.dataset;
    const source=m.source||{},channelType=incoming?.channelType;
    const sender=out
@@ -1242,7 +1242,7 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
    const who=`<b class="message-sender ${out&&bot?'sender-nivo':'sender-agent'}"><i class="fa-solid ${esc(out?source.icon||'fa-user':'fa-user')}" aria-hidden="true"></i> ${esc(sender)}</b>`;
    const quote=m.quote&&!m.revoked?`<button type="button" class="inbox-quoted-message" data-quote-jump="${Number(m.quote_id)}"><b>${esc(m.quote.name||zynkoUiLang('Mensaje citado','Quoted message'))}</b><span>${esc(m.quote.revoked?zynkoUiLang('Mensaje eliminado','Message deleted'):m.quote.body||zynkoUiLang('Adjunto','Attachment'))}</span></button>`:'';
    const content=m.revoked?`<p class="inbox-message-muted"><i class="fa-solid fa-ban" aria-hidden="true"></i> ${zynkoUiLang('Este mensaje fue eliminado.','This message was deleted.')}</p>`
-     :m.location_html||(body.trim()?`<p class="message-text ${out?'me':'them'}">${['whatsapp','webchat'].includes(channelType)?m.whatsapp_html||esc(body):esc(m.plain_body??body)}</p>`:'');
+     :m.reaction_html||m.location_html||(body.trim()?`<p class="message-text ${out?'me':'them'}">${['whatsapp','webchat'].includes(channelType)?m.whatsapp_html||esc(body):esc(m.plain_body??body)}</p>`:'');
    let media='';if(!m.revoked)try{media=window.ZynkoInboxMedia.html(m)}catch(_){}
    const origin=source.detail?`<small class="inbox-message-source"><i class="fa-solid ${esc(source.icon)}" aria-hidden="true"></i> ${esc(source.detail)}</small>`:'';
    const edited=m.edited_at&&!m.revoked?`<small class="inbox-message-muted">${zynkoUiLang('Editado','Edited')} · ${esc(m.edited_at.slice(11,16))}</small>`:'';
@@ -1252,7 +1252,7 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
    const {channelIcon,channelLabel}=current().box?.dataset||{};
    const channel=channelIcon?`<span class="inbox-message-channel" role="img" title="${esc(channelLabel)}" aria-label="${esc(channelLabel)}"><i class="${esc(channelIcon)}" aria-hidden="true"></i></span>`:'';
    const options=zynkoUiLang('Opciones del mensaje','Message options');
-   return `<div class="message-wrap ${out?'out':'in'} ${bot?'is-bot':''}" data-message-id="${Number(m.id||0)}" data-starred="${Number(!!m.starred)}" data-revoked="${Number(!!m.revoked)}" data-replyable="${Number(Boolean(Number(m.provider_replyable)))}" data-message-at="${esc(at)}" data-message-status="${esc(m.status||'')}" data-message-outbox="${esc(m.outbox_state||'')}" data-message-error="${esc(m.delivery_error||'')}" data-sender-type="${esc(m.sender_type||'')}"><div class="message-bubble" data-bubble-state="${esc(state)}">${who}${quote}${content}${media}${edited}${failure}<div class="inbox-message-meta">${channel}${origin}${star}<time datetime="${esc(m.sent_utc?m.sent_utc.replace(' ','T')+'Z':at.replace(' ','T'))}" title="${esc(at)}">${esc(at.slice(11,16))}</time>${receipt}<button type="button" class="message-options-trigger" data-message-action="menu" title="${options}" aria-label="${options}"><i class="fa-solid fa-ellipsis"></i></button></div></div></div>`;
+   return `<div class="message-wrap ${out?'out':'in'} ${bot?'is-bot':''}" data-message-id="${Number(m.id||0)}" data-starred="${Number(!!m.starred)}" data-revoked="${Number(!!m.revoked)}" data-replyable="${Number(Boolean(Number(m.provider_replyable)))}" data-message-at="${esc(at)}" data-message-status="${esc(m.status||'')}" data-message-outbox="${esc(m.outbox_state||'')}" data-message-error="${esc(m.delivery_error||'')}" data-sender-type="${esc(m.sender_type||'')}"><div class="message-bubble" data-bubble-state="${esc(state)}">${who}${quote}${content}${media}${edited}${failure}<div class="inbox-message-meta">${channel}${origin}${star}<time datetime="${esc(m.sent_utc?m.sent_utc.replace(' ','T')+'Z':at.replace(' ','T'))}" title="${esc(at)}">${esc(at.slice(11,16))}</time>${receipt}<button type="button" class="message-options-trigger" data-message-action="menu" title="${options}" aria-label="${options}"><i class="fa-solid fa-ellipsis"></i></button></div>${m.reaction_badges||""}</div></div>`;
  };
  const dateLabel=(box,day)=>{if(day===box.dataset.today)return zynkoUiLang('Hoy','Today');if(day===box.dataset.yesterday)return zynkoUiLang('Ayer','Yesterday');const d=new Date(day+'T12:00:00');return isNaN(d)?day:new Intl.DateTimeFormat(document.documentElement.lang==='en'?'en-US':'es-HN',{year:'numeric',month:document.documentElement.lang==='en'?'short':'2-digit',day:'numeric'}).format(d)};
  const groupDates=box=>{if(!box)return;const existing=[...box.querySelectorAll('.inbox-date-separator')];let lastDay='',i=0;for(const el of [...box.querySelectorAll('.message-wrap')]){const day=(el.dataset.messageAt||'').slice(0,10);if(el.classList.contains('inbox-search-hidden')||!/^\d{4}-\d{2}-\d{2}$/.test(day)||day===lastDay)continue;lastDay=day;let sep=existing[i++];if(!sep){sep=document.createElement('div');sep.className='inbox-date-separator';sep.append(document.createElement('span'))}sep.dataset.messageDay=day;sep.firstElementChild.textContent=dateLabel(box,day);if(sep.nextElementSibling!==el)box.insertBefore(sep,el)}existing.slice(i).forEach(n=>n.remove())};
@@ -1860,7 +1860,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
  const setLoading=on=>{const layout=q('.inbox-layout');if(!layout)return;layout.classList.toggle('inbox-ajax-loading',on);layout.setAttribute('aria-busy',on?'true':'false')};
  const syncActive=id=>qa('.conversation').forEach(a=>{const active=String(a.dataset.conversationId||'')===String(id||'');a.classList.toggle('active',active);if(active){a.querySelector('.unread-badge')?.remove();a.setAttribute('aria-current','true')}else a.removeAttribute('aria-current')});
  const replaceNode=(selector,doc)=>{const old=q(selector),fresh=doc.querySelector(selector);if(old&&fresh)old.replaceWith(fresh)};
- const removeNode=selector=>q(selector)?.remove();
+ const removeNode=selector=>{const node=q(selector);if(node?.matches('.modal-shell.open'))ZynkoModal.close(node);node?.remove()};
  const hydrateSelect2=()=>window.ZynkoSearchSelects?.(document.querySelector('.inbox-layout')||document);
  const scrollMessages=(savedTop=null)=>{const box=q('#messages');if(!box)return;let cancelled=false;const stop=()=>{cancelled=true};box.addEventListener('wheel',stop,{once:true,passive:true});box.addEventListener('touchstart',stop,{once:true,passive:true});box.addEventListener('pointerdown',stop,{once:true,passive:true});const bottom=()=>{if(cancelled||!box.isConnected)return;box.scrollTop=savedTop??box.scrollHeight;box.dataset.historyReady='1'};bottom();requestAnimationFrame(()=>{bottom();requestAnimationFrame(bottom)});document.fonts?.ready.then(bottom);if(document.readyState!=='complete')window.addEventListener('load',bottom,{once:true});box.querySelectorAll('img').forEach(img=>{if(!img.complete){img.addEventListener('load',bottom,{once:true});img.addEventListener('error',bottom,{once:true})}});setTimeout(()=>{bottom();box.removeEventListener('wheel',stop);box.removeEventListener('touchstart',stop);box.removeEventListener('pointerdown',stop);},250);};
  // La Bandeja abre por defecto en el mensaje más reciente; luego respeta la posición manual del agente.
@@ -2041,7 +2041,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
    e.preventDefault();
    (async()=>{
      const j=await post(new FormData(form));showNotify(j.ok?'success':'error',j.ok?'Listo':'Error',j.message);if(!j.ok)return;
-     if(form.id==='assignForm')q('#assignModal')?.classList.remove('open');
+     if(form.id==='assignForm')ZynkoModal.close('#assignModal');
      await navigate(location.href,false);
    })();
  });
@@ -2161,7 +2161,17 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
   };
   document.addEventListener('click',e=>{
     const trigger=e.target.closest('#quickReplyBtn');if(trigger){e.preventDefault();open();return;}
-    if(e.target.closest('#quickReplyNew')){showEditor();return;}
+    const edit=e.target.closest('[data-edit-reply]');
+    if(edit||e.target.closest('#quickReplyNew')){
+      const item=edit?.previousElementSibling,form=q('#quickReplyForm');
+      q('.quick-reply-editor-head b',form).textContent=item?zynkoUiLang('Editar respuesta rápida','Edit quick reply'):zynkoUiLang('Nueva respuesta rápida','New quick reply');
+      form.elements.quick_reply_id.value=item?.dataset.quickReplyId||'0';
+      form.elements.title.value=item?.querySelector('b').textContent||'';
+      form.elements.shortcut.value=item?.dataset.shortcut||'';
+      form.elements.body.value=item?.dataset.quickReplyBody||'';
+      form.elements.body.zynkoRender?.();
+      showEditor();return;
+    }
     if(e.target.closest('#quickReplyBack,#quickReplyCancel')){showLibrary();return;}
     const format=e.target.closest('[data-qr-format]');if(format){const ta=q('#quickReplyBody'),type=format.dataset.qrFormat;if(type==='bold')wrapSelection(ta,'*');if(type==='italic')wrapSelection(ta,'_');if(type==='strike')wrapSelection(ta,'~');if(type==='code')wrapSelection(ta,'```');return;}
     const item=e.target.closest('.quick-reply-item');if(item){
@@ -2611,24 +2621,29 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  const errorNotice=e=>showNotify('error',lang('No se pudo completar','Could not complete'),e?.message||lang('Intenta nuevamente.','Try again.'));
  // Presentation-only message details. Statuses are taken from the existing server response.
  const messageInfoTone=status=>({read:'success',delivered:'success',sent:'success',received:'success',failed:'danger',uncertain:'warning',partial:'warning',queued:'neutral',retrying:'neutral',sending:'neutral'})[String(status||'').toLowerCase()]||'neutral';
- const addInfo=(box,label,value,options={})=>{if(value===undefined||value===null||value==='')return;const row=document.createElement('div');row.className='inbox-message-info-row';if(options.kind)row.classList.add('inbox-message-info-row--'+options.kind);const l=document.createElement('small');l.textContent=label;const v=document.createElement('div');v.className='inbox-message-info-value';if(options.kind==='status'){const badge=document.createElement('span');badge.className='inbox-message-status-badge inbox-message-status-badge--'+messageInfoTone(options.status);const dot=document.createElement('span');dot.className='inbox-message-status-dot';dot.setAttribute('aria-hidden','true');const title=document.createElement('span');title.textContent=String(value);badge.append(dot,title);v.append(badge)}else{const b=document.createElement('b');b.textContent=String(value);v.append(b)}row.append(l,v);box.append(row);return row};
+ const addInfo=(box,label,value,options={})=>{if(value===undefined||value===null||value==='')return;const row=document.createElement('div');row.className='inbox-message-info-row';if(options.kind)row.classList.add('inbox-message-info-row--'+options.kind);const l=document.createElement('small');l.textContent=label;
+ const icon=document.createElement('i');
+ icon.className='fa-solid fa-'+(options.icon||({[lang('Canal','Channel')]:'comments',[lang('Conexión','Connection')]:'link',[lang('Dirección','Direction')]:'arrow-right-arrow-left',[lang('Origen','Origin')]:'desktop',[lang('Remitente','Sender')]:'user',[lang('Tipo','Type')]:'tag',[lang('Identificador','Message ID')]:'hashtag'})[label]||'circle-info');
+ icon.setAttribute('aria-hidden','true');l.prepend(icon);const v=document.createElement('div');v.className='inbox-message-info-value';if(options.kind==='status'){const badge=document.createElement('span');badge.className='inbox-message-status-badge inbox-message-status-badge--'+messageInfoTone(options.status);const dot=document.createElement('span');dot.className='inbox-message-status-dot';dot.setAttribute('aria-hidden','true');const title=document.createElement('span');title.textContent=String(value);badge.append(dot,title);v.append(badge)}else{const b=document.createElement('b');b.textContent=String(value);v.append(b)}row.append(l,v);box.append(row);return row};
  const renderInfo=(c,remote)=>{
    const box=q('#inboxMessageInfoRows'),m=remote.message||{},state=String(remote.status||'');
    box.replaceChildren();
-   addInfo(box,lang('Canal','Channel'),(q('#messages')?.dataset.channelLabel||c.channel)+' · '+remote.channel_name);
+   const channelName=q('#messages')?.dataset.channelLabel||c.channel;
+   addInfo(box,lang('Canal','Channel'),remote.channel_name&&remote.channel_name!==channelName?channelName+' · '+remote.channel_name:channelName);
    addInfo(box,lang('Conexión','Connection'),({meta_cloud:'Cloud API',meta_coexistence:'Coexistence',qr_bridge:'QR'})[remote.connection]||remote.connection);
    addInfo(box,lang('Dirección','Direction'),m.direction==='out'?lang('Saliente','Outbound'):lang('Entrante','Inbound'));
    const origin=nodeFor(c)?.querySelector('.inbox-message-source')?.textContent.trim();
    addInfo(box,lang('Origen','Origin'),origin||lang('Sin registro de procedencia','Origin not recorded'));
    addInfo(box,lang('Remitente','Sender'),m.sender_name||m.inbound_name||c.sender);
-   addInfo(box,lang('Tipo','Type'),({text:lang('Texto','Text'),media:lang('Adjunto','Attachment'),structured:lang('Estructurado','Structured')})[m.type]||m.type);
+   addInfo(box,lang('Tipo','Type'),({text:lang('Texto','Text'),media:lang('Adjunto','Attachment'),structured:lang('Estructurado','Structured'),location:lang('Ubicación','Location'),live_location:lang('Ubicación en tiempo real','Live location'),location_unsupported:lang('Ubicación no compatible','Unsupported location'),contacts:lang('Contacto','Contact'),reaction:lang('Reacción','Reaction'),audio:'Audio',video:'Video',image:lang('Imagen','Image'),document:lang('Documento','Document'),template:lang('Plantilla','Template')})[m.type]||m.type);
    addInfo(box,lang('Plantilla','Template'),m.template_name);
-   addInfo(box,lang('Fecha y hora','Date and time'),m.sent_at);
-   addInfo(box,lang('Zona horaria','Time zone'),remote.zone||lang('Sin zona registrada','No recorded timezone'));
-   if(remote.technical_id)addInfo(box,lang('Identificador','Message ID'),'#'+remote.technical_id);
+   const dateRow=addInfo(box,lang('Fecha y hora local','Local date and time'),m.sent_at,{kind:'date',icon:'calendar-days'});
+   const zone=document.createElement('small');zone.textContent=remote.zone||lang('Sin zona registrada','No recorded timezone');
+   (dateRow||box).append(zone);
+   if(remote.technical_id)box.insertBefore(addInfo(box,lang('Identificador','Message ID'),'#'+remote.technical_id),dateRow||null);
    const title=document.createElement('h3');title.className='inbox-trace-heading';title.textContent=lang('Seguimiento de entrega','Delivery tracking');box.append(title);
    if(remote.events?.length){
-     remote.events.forEach(ev=>{const row=addInfo(box,stateLabel(ev.status),ev.time,{kind:'timeline'});row?.setAttribute('data-delivery',ev.status);});
+     [...remote.events].sort((a,b)=>String(a.time).localeCompare(String(b.time))).forEach(ev=>{const row=addInfo(box,stateLabel(ev.status),ev.time,{kind:'timeline',icon:['read','delivered'].includes(ev.status)?'check-double':ev.status==='sent'?'check':'circle-info'});row?.setAttribute('data-delivery',ev.status);});
    }else addInfo(box,lang('Estado registrado','Recorded status'),m.direction==='out'?stateLabel(state):lang('Recibido','Received'));
    if(remote.delivery_error)addInfo(box,lang('Motivo del error','Failure reason'),remote.delivery_error,{kind:'provider'});
  };
@@ -2990,3 +3005,10 @@ document.querySelectorAll('.plan-promotion-form').forEach(form=>form.addEventLis
   }catch{fail()}finally{button.disabled=false}
  });
 })();
+
+document.addEventListener('input',event=>{
+ if(!event.target.matches('[data-agent-search]'))return;
+ const picker=event.target.closest('.agent-picker'),term=event.target.value.trim().toLowerCase();
+ for(const row of picker.querySelectorAll('.agent-option'))row.hidden=!row.textContent.toLowerCase().includes(term);
+ picker.querySelector('[data-no-agent]').hidden=!!picker.querySelector('.agent-option:not([hidden])');
+});

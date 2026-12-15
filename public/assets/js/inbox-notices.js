@@ -380,7 +380,7 @@
     clearTimeout(timer);
     if(stopped||window.ZynkoSession?.ended||fetching)return;
     const p=settings();
-    if(!(p.desktop&&permission()==='granted')&&!p.incoming&&!p.handoff){cursor=null;return;}
+    const remindersOnly=!(p.desktop&&permission()==='granted')&&!p.incoming&&!p.handoff;
     const retry=zynkoRetryDelay();
     if(retry){timer=setTimeout(poll,retry);return;}
     recordReading();
@@ -394,7 +394,25 @@
       if([401,403,409].includes(response.status)){stopped=true;return;}
       if(!response.ok)throw Error();
       const data=await response.json();
+      if(data.scope!==scope){stopped=true;return;}
       cursor=data.cursor;
+      if(!document.hidden)for(const item of data.followups??[]){
+        await claim('followup:'+item.followup_id,async()=>{
+          const notice={conversation:String(item.conversation_id),message:'0',scope};
+          const toast=showNotify('warning',t('Seguimiento pendiente','Follow-up due'),t('Recordatorio privado','Private reminder'));
+          const link=actionButton(t('Abrir chat','Open chat'),'comments','soft');
+          toast.querySelector('.zynko-notify-copy')?.append(link);
+          link.onclick=async()=>{
+            link.disabled=true;
+            try{
+              const result=await post(notice,{action:'followup_seen',followup_id:item.followup_id});
+              if(!result.ok)throw Error();
+              toast.dismiss();await open(notice);
+            }catch{link.disabled=false;showNotify('error',t('Revise el seguimiento en Bandeja','Review the follow-up in Inbox'));}
+          };
+        });
+      }
+      if(remindersOnly){delay=60000;cursor=null;return;}
       for(const event of data.events??[])await deliver(event);
       if(data.more)delay=250;
     }catch{delay=12000}

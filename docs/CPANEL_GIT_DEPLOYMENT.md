@@ -1,3 +1,7 @@
+## 2.31.196 · Bandeja / Inbox
+
+Desde 2.31.195 se requiere el bloque manual de seguimiento antes del preflight del candidato, una tarea CLI y revisión de la precarga. [Procedimiento completo](BANDEJA-196.md). From 2.31.195, apply the manual follow-up block before candidate checks. Schedule the worker once and review the institutional seed before use.
+
 ## 2.31.190 · Publicación / Release
 
 1. Desde 2.31.189 conserva el esquema, PHP 8.5.13 con PHP-FPM, monitor, WSS, contrato de escritores, drenaje y allow_additive=false. Sin DDL ni tareas nuevas. El manifiesto debe incluir app/Support/InboxRecovery.php, bin/inbox-recover-clock.php, public/assets/js/emoji-picker.js, public/assets/css/emoji-picker.css y ambos directorios vendor de emojis con sus licencias. Valida el candidato con la regresión de Bandeja y mantenimiento indicada abajo.

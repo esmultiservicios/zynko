@@ -156,7 +156,19 @@ final class ChannelIngress
                 $stamp=InboxMessageTrace::eventEpoch((int)($ev['timestamp']??0));
                 $sentAt=$stamp===null?(string)$this->pdo->query('SELECT CURRENT_TIMESTAMP')->fetchColumn():
                     InboxMessageTrace::format(gmdate('Y-m-d H:i:s',$stamp),InboxMessageTrace::zone($this->pdo,$tid));
-                $conv=$this->conversation($tid,$id,$contact,$apiOnlyTenant,$historical,
+                $conv=null;
+                if($type==='whatsapp'&&$locationType==='reaction'&&!empty($ev['reply_to'])){
+                    // Keep reactions on their original thread, including a resolved or technical one.
+                    $parent=$this->pdo->prepare("SELECT c.id,c.status,c.api_only FROM conversations c
+                        JOIN messages m ON m.tenant_id=c.tenant_id AND m.conversation_id=c.id
+                        WHERE c.tenant_id=? AND c.channel_id=? AND c.contact_id=? AND c.deleted_at IS NULL AND (?=0 OR c.api_only=1)
+                        AND (m.external_message_id=? OR m.id IN (SELECT r.message_id FROM channel_message_receipts r
+                            WHERE r.tenant_id=? AND r.channel_id=? AND r.provider_key=? AND r.provider_id=?)) LIMIT 1");
+                    $ref=$ev['reply_to'];
+                    $parent->execute([$tid,$id,$contact,(int)$apiOnlyTenant,$ref,$tid,$id,hash('sha256',$ref),$ref]);
+                    $conv=$parent->fetch(PDO::FETCH_ASSOC)?:null;
+                }
+                $conv??=$this->conversation($tid,$id,$contact,$apiOnlyTenant,$historical,
                     $whatsappIncoming?(string)($ev['reply_to']??''):'',$whatsappIncoming,$stamp??time(),$businessEcho);
                 $cid=(int)($conv['id']??0);
                 $apiOnlyConversation=$conv?(bool)$conv['api_only']:$apiOnlyTenant;
@@ -184,14 +196,14 @@ final class ChannelIngress
                     'quote'=>$ev['reply_to']??'','inbound_name'=>$echo?'':($ev['name']??'')]);
                 if(($businessEcho||$origin==='messenger_echo')&&strlen($external)<=512)$this->gateway->registerBusinessEcho($ch,$mid,$external,$from,$stamp??0);
                 if($media){foreach($media as $i=>&$f){if(!empty($f['provider_id'])&&$type==='whatsapp'&&ChannelSecurity::mode($ch)!=='qr_bridge')$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;elseif(!empty($f['provider_id'])&&in_array($type,['telegram','whatsapp','messenger','instagram'],true))$f['url']='channel-media.php?message_id='.$mid.'&index='.$i;else unset($f['url']);}unset($f);$this->pdo->prepare('UPDATE messages SET media_json=? WHERE tenant_id=? AND id=?')->execute([json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$tid,$mid]);}
-                if($historical)$this->pdo->prepare('UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?) WHERE id=? AND tenant_id=?')->execute([$sentAt,$sentAt,$cid,$tid]);
+                if($historical||$locationType==='reaction')$this->pdo->prepare('UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?) WHERE id=? AND tenant_id=?')->execute([$sentAt,$sentAt,$cid,$tid]);
                 else{
                     $reopen=$whatsappIncoming&&($conv['status']??'')==='resolved';
                     $this->pdo->prepare("UPDATE conversations SET last_message_at=GREATEST(COALESCE(last_message_at,?),?),
                         unread_count=unread_count+?,archived_at=NULL,status=IF(?=1 AND status='resolved','open',status)
                         WHERE id=? AND tenant_id=? AND deleted_at IS NULL")->execute([$sentAt,$sentAt,$echo?0:1,(int)$reopen,$cid,$tid]);
                 }
-                if($echo&&!$historical&&!$apiOnlyConversation&&($businessEcho||$type==='messenger'))
+                if($echo&&$locationType!=='reaction'&&!$historical&&!$apiOnlyConversation&&($businessEcho||$type==='messenger'))
                     NivoAttention::hold($this->pdo,$tid,$cid,'external');
                 $publishStart=hrtime(true);
                 zynkoRealtimePublishMessage($this->pdo,$tid,$mid,['channel'=>$type,'sender'=>$sender,'historical'=>$historical]);zynkoRealtimePublish($this->pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>$type,'reason'=>$historical?'history_import':'provider_message','message_id'=>$mid],'conversation',(string)$cid);

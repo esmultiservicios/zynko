@@ -31,6 +31,7 @@ def main():
     parser.add_argument("--benchmark", type=int, help="Only authenticated list benchmark, samples per scenario")
     parser.add_argument("--scale", action="store_true")
     parser.add_argument("--session-only", action="store_true")
+    parser.add_argument("--seed-replies-only", action="store_true")
     parser.add_argument("--locations-only", action="store_true")
     parser.add_argument("--compose-media", action="store_true")
     parser.add_argument("--notice-reply", action="store_true")
@@ -145,6 +146,7 @@ def main():
                         (path/"previous/database"/name).write_text(original,encoding="utf-8")
                 (app / "bin").mkdir()
                 shutil.copy(ROOT / "bin/inbox-recover-clock.php", app / "bin")
+                shutil.copy(ROOT / "bin/inbox-followups.php", app / "bin")
             if (ROOT / "vendor").is_dir() and not (app / "vendor").exists():
                 shutil.copytree(ROOT / "vendor", app / "vendor")
             if args.plans:
@@ -331,7 +333,7 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                     if not args.expect_failure and not args.expect_echo_misroute:
                         expected = [line for line in diagnostics if re.search(
                             r"ZYNKO inbox render: PDOException .*SQLSTATE 42S02 driver 1146", line)]
-                        if (completed and not args.session_only and not args.locations_only and not args.compose_media and not args.notice_reply and not args.benchmark and not args.list_only and not args.media and len(expected) != 1) or len(diagnostics) != len(expected):
+                        if (completed and not args.session_only and not args.locations_only and not args.seed_replies_only and not args.compose_media and not args.notice_reply and not args.benchmark and not args.list_only and not args.media and len(expected) != 1) or len(diagnostics) != len(expected):
                             raise AssertionError("Unexpected PHP diagnostics or missing injected failure")
     finally:
         sql(f"DROP DATABASE {db_name};", False)
@@ -644,7 +646,7 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
 
     if args.compose_media:
         subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
-            input=json.dumps({"password":password,"composeMedia":True}), text=True,check=True,timeout=110)
+            input=json.dumps({"password":password,"composeMedia":True}), text=True,check=True,timeout=220)
         rows=sql("SELECT body FROM messages WHERE conversation_id=2 AND direction='out' AND type='media' AND body LIKE 'QA multimedia%'").splitlines()
         assert sorted(rows)==['QA multimedia audio','QA multimedia camera','QA multimedia video'],rows
         import uuid
@@ -686,7 +688,61 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
         print("OK mixed upload rejection, six-file limit, private download and idempotent multifile retry")
         return
 
+    if args.seed_replies_only:
+        expected = {'bienvenida': '93b5e3cfe2e4d26923964ef2288a042b2d4efd930183ad3b3169889d36261a7a', 'sistemas': '7f9e1ccab1f96b13fb9c75d9d87c7002363c0852b61eecca4ca6fabfe84bfc32', 'izzy': '2e06be2b9ec6f95a4c613594a867aacb5ed5d4f9050a0d26b15cc60a576b3cd4', 'cami': 'b8a39d4cf437be7795f07f2f162403927d18d877d18835cbac091b1ef85e10ad', 'zynko': 'e26ab7df76a3b8e7c7b377a411ba3a166e9adf603772dbc1f3534255f00fe92c', 'planes': 'd500b7c13161384d29cf2e8270b2938572599632447b9c2bbc01e7651ad41a24', 'demo': '8394529596539f63a3e1a0a362373956cdbb68b262a0764edcb2f4c4291acdc2', 'revisar': 'c8c4af5ff11c835c61a411044dacaff7ea3b3a61956cc6a445051fed559eb0f3', 'seguimiento': '6ea27672ff57abc4a018646c1471fc7c9057a1d0e033db2c795e2bc23f75b1a0', 'gracias': '81a0c9ab6e3f66f77b53f6827f53f14d185f796f11678301362ac543e8b61c33'}
+        assert "inserted=10" in run_qa("bin/inbox-followups.php","--seed-replies")
+        actual = dict(line.split("\t") for line in sql(
+            "SELECT shortcut,SHA2(body,256) FROM quick_replies WHERE tenant_id=1").splitlines())
+        assert actual == expected, actual
+        assert sql("SELECT COUNT(*) FROM quick_replies WHERE tenant_id<>1") == "0"
+        reply_id = sql("SELECT id FROM quick_replies WHERE tenant_id=1 AND shortcut='demo'")
+        _, response = request("?page=inbox", dict(action="quick_reply_save", csrf=form_token,
+            conversation_id=2, quick_reply_id=reply_id, shortcut="demo", title="QA", body="Personalizada"),
+            {"X-ZYNKO-AJAX":"1"})
+        assert json.loads(response)["ok"], response[:200]
+        assert "inserted=0" in run_qa("bin/inbox-followups.php","--seed-replies")
+        assert sql("SELECT body FROM quick_replies WHERE tenant_id=1 AND shortcut='demo'") == "Personalizada"
+        assert sql("SELECT COUNT(*) FROM quick_replies") == "10"
+        print("OK institutional replies exact UTF-8, authenticated edit, tenant isolation and no overwrite")
+        return
+
     if args.locations_only:
+        sql("INSERT INTO quick_replies(tenant_id,shortcut,title,body) VALUES(1,'demo','QA','personalizada')")
+        assert "inserted=9" in run_qa("bin/inbox-followups.php","--seed-replies")
+        assert "inserted=0" in run_qa("bin/inbox-followups.php","--seed-replies")
+        assert sql("SELECT COUNT(*) FROM quick_replies WHERE tenant_id=1")=="10"
+        assert sql("SELECT COUNT(*) FROM quick_replies WHERE tenant_id=2 OR (shortcut='demo' AND body!='personalizada')")=="0"
+        def inbox_post(action,**params):
+            return json.loads(request("?page=inbox",dict(action=action,csrf=form_token,conversation_id=2,**params),{"X-ZYNKO-AJAX":"1"})[1])
+        assert not inbox_post('conversation_assign',user_id=990)['ok']
+        if sql("SELECT COALESCE(assigned_user_id,0) FROM conversations WHERE id=2")=='0':
+            assert inbox_post('conversation_assign',user_id=1)['ok']
+        assert sql("SELECT assigned_user_id FROM conversations WHERE id=2")=='1'
+        params=dict(responsible=1,follow_up_at="2032-01-02T09:15",follow_up_note="QA")
+        assert not inbox_post('followup_save',**params,notify_whatsapp=1)['ok']
+        for _ in range(2):assert inbox_post('followup_save',**params)['ok']
+        assert sql("SELECT COUNT(*) FROM conversation_followup_delivery WHERE state='pending'")=='1'
+        assert sql("SELECT due_utc FROM conversation_followup_delivery WHERE state='pending'")=='2032-01-02 15:15:00'
+        assert not run_qa("bin/inbox-followups.php").strip()
+        sql("UPDATE conversation_followup_delivery SET due_utc=UTC_TIMESTAMP()-INTERVAL 1 MINUTE")
+        result=run_qa("bin/inbox-followups.php")
+        assert 'internal ready' in result,result
+        assert not run_qa("bin/inbox-followups.php").strip()
+        def reminders():return json.loads(request('?page=inbox&browser_notifications=1')[1]).get('followups',[])
+        items=reminders()
+        assert len(items)==1 and int(items[0]['conversation_id'])==2,items
+        if not args.edge:
+            assert inbox_post('followup_seen',followup_id=items[0]['followup_id'])['ok'] and not reminders()
+        if args.baseline:
+            run_qa('-r', '''
+                require 'app/Support/DeploymentMigrations.php';
+                require 'app/Support/DeploymentHealth.php';
+                function releaseRead($path){return file_get_contents($path);}
+                $db=ZynkoDeploymentHealth::database(parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW));
+                ZynkoDeploymentMigrations::plan($db,getcwd(),dirname(getcwd()).'/previous','2.31.195',false);
+            ''')
+            print('OK deployment manifest and update from 195')
+        print('OK institutional preload, preservation, assignment, reminder worker, reprogram, notification and acknowledgement',flush=True)
         fixed = {"latitude": 0, "longitude": -87.2068, "address": "QA <b>Destino</b>"}
         for outbound in (False, True):
             field, key = ("smb_message_echoes", "message_echoes") if outbound else ("messages", "messages")
@@ -696,6 +752,17 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
             for _ in range(2):
                 assert deliver(*webhook(field, key, [event]))[0] == 200
             assert sql(f"SELECT CONCAT(conversation_id,':',direction,':',type) FROM messages WHERE external_message_id='wamid.qa_location_{suffix}'") == f"1:{suffix}:location"
+        for idx,emoji in enumerate(['🙏','👍','','😊']):
+            event=message(f'wamid.qa_reaction_{idx}', '')
+            event.update(type='reaction',reaction={'message_id':'wamid.qa_location_out' if idx<3 else 'wamid.absent','emoji':emoji})
+            for _ in range(2):
+                assert deliver(*webhook('messages','messages',[event]))[0]==200
+            items=json.loads(request('?page=inbox&conversation=1&inbox_snapshot=1')[1])['data']['messages']
+            badges=[x['reaction_badges'] for x in items if x.get('reaction_badges')]
+            assert (len(badges)==1 and emoji in badges[0]) if idx<2 else not badges, badges
+            if idx==3:assert any('😊' in x.get('reaction_html','') for x in items)
+        assert sql("SELECT COUNT(*) FROM messages WHERE external_message_id LIKE 'wamid.qa_reaction_%'")=='4'
+        print('OK reaction add, replace, remove, missing target and replay')
         unsupported = message("wamid.qa_location_unsupported", "", echo=True)
         unsupported.update(type="unsupported", unsupported={"type": "location"})
         assert deliver(*webhook("smb_message_echoes", "message_echoes", [unsupported]))[0] == 200
@@ -712,6 +779,41 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path):
             assert "QA &lt;b&gt;Destino&lt;/b&gt;" in cards and "query=0%2C-87.2068" in cards, (suffix, re.findall(r'inbox-location-link.{0,180}',cards)[:2])
             assert "no compatible" in page
         assert sql("SELECT COUNT(*) FROM realtime_events WHERE payload_json LIKE '%87.2068%'") == "0"
+        live=message('wamid.qa_live_marker','',echo=True)
+        live.update(type='unsupported',unsupported={'type':'live_location'})
+        assert deliver(*webhook('smb_message_echoes','message_echoes',[live]))[0]==200
+        assert sql("SELECT type FROM messages WHERE external_message_id='wamid.qa_live_marker'")=='live_location'
+        if args.edge:
+            event=message('wamid.qa_rx_end','',echo=True)
+            event.update(type='reaction',reaction={'message_id':'wamid.qa_location_in','emoji':'🙏'})
+            assert deliver(*webhook('smb_message_echoes','message_echoes',[event]))[0]==200
+            status,view=request('?page=inbox&conversation=1')
+            assert view.count('class="inbox-reaction"')==2,(status,view.count('class="inbox-reaction"'),sql("SELECT m.id,m.type,m.conversation_id,t.quoted_provider_id FROM messages m LEFT JOIN inbox_message_trace t ON m.id=t.message_id WHERE m.type='reaction'"))
+            subprocess.run(['node',str(ROOT/'tests/inbox-edge.mjs'),args.edge,origin,str(args.evidence or '')],
+                input=json.dumps({'password':password,'reminder':True}),text=True,check=True,timeout=110)
+            assert not reminders()
+        # Replace only outbound adapters inside the disposable test copy. No network.
+        agent=sql("SELECT uuid FROM users WHERE id=1")
+        grant=json.dumps(dict(agent=agent,company="db3ff951-e88a-4631-a664-0321dfa24982",verified=True,
+                              authorized=True,until=int(time.time()+3600),phone="15555550999",channel=1,template="9999"),separators=(",",":"))
+        with (path/"qa.env").open("a") as cfg:
+            cfg.write(f'ZYNKO_FOLLOWUP_EMAIL=1\nZYNKO_FOLLOWUP_WHATSAPP=1\nZYNKO_FOLLOWUP_GRANT_1_1={grant}\n')
+        for service,method,stub in [
+            ("ChannelProviderGateway","sendApprovedTemplate","if($to!=='15555550999'||$id!=='9999')throw new LogicException();return ['messages'=>[['id'=>'qa']]];"),
+            ("NotificationService","send","if($to!=='inbox@example.invalid')throw new LogicException();return ['success'=>true];")]:
+            file=path/"app-copy/app/Services"/(service+".php")
+            code=file.read_text(encoding="utf8")
+            pos=code.index("{",code.index("public function "+method+"("))+1
+            file.write_text(code[:pos]+stub+code[pos:],encoding="utf8")
+        for blocked in [False,True]:
+            if blocked:
+                sql("UPDATE contacts SET phone='15555550999',email='inbox@example.invalid' WHERE tenant_id=1 AND id=2")
+            assert inbox_post('followup_save',**params,notify_whatsapp=1,notify_email=1)['ok']
+            sql("UPDATE conversation_followup_delivery SET due_utc=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE state='pending'")
+            outcome=run_qa("bin/inbox-followups.php")
+            assert outcome.count('blocked' if blocked else 'accepted')==2,outcome
+            assert not run_qa('bin/inbox-followups.php').strip()
+        print('OK simulated authorized email/WhatsApp, same contact blocked, no retry')
         print("OK signed incoming and echoed location, deduplication, unsupported, Inbox HTML and snapshot, no coordinates in realtime events")
         return
 

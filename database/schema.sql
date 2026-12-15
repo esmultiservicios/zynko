@@ -513,7 +513,7 @@ CREATE TABLE IF NOT EXISTS whatsapp_ai_calls (
 );
 
 CREATE TABLE system_settings (setting_key VARCHAR(80) PRIMARY KEY, setting_value TEXT NOT NULL, updated_by BIGINT UNSIGNED NULL, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP);
-INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES('app_version','2.31.195');
+INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES('app_version','2.31.196');
 -- Los planes incluidos ya reflejan la configuración comercial vigente; evitar migraciones históricas que los reescriban.
 INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES ('commercial_catalog_2_31_144','1'),('commercial_whatsapp_2_31_145','1'),('commercial_catalog_2_31_146','1'),('commercial_catalog_2_31_152','1'),('commercial_plan_config_2_31_154','1');
 UPDATE subscription_plans SET distinct_external_types=1 WHERE code IN ('free','starter','pro','business');
@@ -1364,4 +1364,18 @@ CREATE TABLE IF NOT EXISTS nivo_media_jobs (
  PRIMARY KEY(tenant_id,message_id,asset_index),
  INDEX idx_media_pending(state,created_at),
  CONSTRAINT fk_media_message FOREIGN KEY(message_id) REFERENCES messages(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- v2.31.196 followup delivery
+CREATE TABLE IF NOT EXISTS conversation_followup_delivery (
+    followup_id BIGINT UNSIGNED NOT NULL,
+    tenant_id BIGINT UNSIGNED NOT NULL,
+    user_id BIGINT UNSIGNED NOT NULL,
+    due_utc DATETIME NOT NULL,
+    medium ENUM('internal','email','whatsapp') NOT NULL,
+    state ENUM('pending','processing','ready','seen','accepted','blocked','uncertain','cancelled') NOT NULL DEFAULT 'pending',
+    updated_utc DATETIME NULL,
+    PRIMARY KEY (followup_id,medium),
+    KEY idx_followup_worker (state,due_utc),
+    KEY idx_followup_recipient (tenant_id,user_id,state)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

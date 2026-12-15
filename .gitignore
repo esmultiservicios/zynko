@@ -71,3 +71,6 @@ backups/
 storage/public-showcase.json
 
 /vendor/
+
+# Referencias temporales de diseño
+/.codex-attachments/

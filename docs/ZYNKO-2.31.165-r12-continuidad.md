@@ -1,3 +1,27 @@
+## 2026-12-14 · 2.31.196 · Textos institucionales definitivos
+
+La prueba dirigida con PHP 8.5.13 y MySQL 8.0.30 aislado verificó los diez cuerpos exactos, la edición autenticada y la reejecución con cero duplicados y conservación de la edición. Se comprobaron las salidas de WhatsApp, Messenger y HTML del motor compartido. [Publicación y precarga](BANDEJA-196.md).
+
+## 2026-12-14 · 2.31.196 · Bandeja omnicanal · candidato local
+
+[Diagnóstico sin escrituras, requisitos y publicación](BANDEJA-196.md). Sin intervención en WEB01 o Meta. PHP 8.5.13 con MySQL 8.0.30 y MariaDB 10.11.20 independientes en loopback. Se verificó la limpieza de las bases temporales. Pruebas en tests/inbox-http.py y tests/inbox-edge.mjs con datos sintéticos.
+
+| Incidencia | Aceptación local y evidencia | Límite o paso pendiente |
+|---|---|---|
+| Reacciones | Ambos motores, alta, sustitución, retirada, repetición, original ausente y eco firmado. Edge muestra insignia y ayuda. reacciones.png | No se reconstruyen enlaces perdidos. Confirmar con tráfico autorizado. |
+| Centro multimedia | Se retiró el segundo manejador del clip. Edge autenticado 1920, 1440, 820 y 390, menú claro y oscuro, X, Escape, selección, vista previa, límites y envío Web Chat local. menu-*.png | No prueba dispositivos físicos ni transporte de Meta. |
+| Editor | Micrófono en el editor. Grabación con dispositivo virtual, pausa, preescucha y reproducción real. editor-*.png y vista-audio.png | Verificar hardware físico en aceptación. |
+| Ubicación | Entrada y eco firmados, duplicado, tarjeta fija, aviso de incompatibilidad y proyección sin coordenadas en eventos. ubicacion.png | Sin evidencia del evento productivo de las 18:32. Consultar la guía. |
+| Información | Tarjetas y seguimiento con estado real de QA en cuatro tamaños. info-*.png | Confirmar estados con el proveedor en producción. |
+| Asignación | Búsqueda, selección y persistencia local. agente-*.png | Activo indica cuenta habilitada. Transferencia a departamento conserva su cola. |
+| Cliente 360° | Conversión a UTC, reprogramación, ejecución CLI, deduplicación, aviso interno y apertura del hilo correcto. seguimiento.png y aviso.png | Correo y WhatsApp simulados, colisión con el prospecto bloqueada en ambos. Autorización y entrega reales pendientes. |
+| Respuestas rápidas | Precarga institucional dos veces, nueve nuevas y cero adicionales con una personalizada preservada. Edición e inserción enriquecida. bienvenida.png | Los diez cuerpos definitivos ya están incorporados al comando de precarga. |
+| Avisos y regresión | Respuesta desde avisos en MySQL con acciones del worker simuladas. Pruebas dirigidas de multimedia y ubicaciones en ambos motores. | No certifica avisos nativos del SO, todos los roles ni la totalidad de módulos ajenos al cambio. |
+| Publicación | Esquema aislado y delta desde 195 reejecutable, manifiesto verificado. Sintaxis PHP y JS y diff revisados. | Aplicar bloque manual, preflight, precarga institucional y tarea de cuenta. Pendiente aceptación productiva. |
+| Repositorio | Se retiraron cinco referencias JPG de .codex-attachments y se excluyó la carpeta. Capturas completas fuera del repositorio en qa196/maria y qa196/mysql. | Las versiones históricas aún contienen capturas con nombres y posible avatar personal. Revisión por rutas, sin auditoría exhaustiva de contenido ni reescritura del historial. |
+
+Se mantienen pendientes voz, video y compartir pantalla en el encabezado, además de productos de interés, fecha tentativa e historial de oportunidades. Sin botones nuevos para esas funciones.
+
 ## 2026-12-14 · 2.31.195 · Respuesta rápida desde avisos
 
 - El diálogo excluía todos los campos del editor enriquecido y el clic principal del aviso activaba la respuesta rápida. Ahora el clic principal abre el hilo, Responder activa el editor compartido y Marcar leído actualiza el estado sin abrir el diálogo. El service worker comprueba el ámbito de empresa y usuario antes de entregar la acción a una pestaña.

@@ -415,6 +415,10 @@
   const editor=document.createElement('div');editor.className='zynko-rte-editor';editor.contentEditable='true';editor.spellcheck=true;editor.setAttribute('role','textbox');editor.setAttribute('aria-multiline','true');editor.dataset.placeholder=ta.placeholder||uiText('Escribe aquí…','Write here…');
   const status=document.createElement('div');status.className='zynko-rte-status';status.innerHTML=`<span><i class="fa-solid fa-pen-nib"></i> ${uiText('Editor de texto enriquecido','Rich text editor')}</span><span class="zynko-rte-count"></span>`;
   ta.parentNode.insertBefore(shell,ta);shell.append(toolbar,editor,status,ta);ta.classList.add('zynko-rte-native');
+  if(ta.id==='messageInput'){
+    const mic=ta.form?.querySelector('[data-inbox-record]');
+    if(mic)status.append(mic);
+  }
   const smart=ta.matches('#messageInput,#quickReplyBody,[data-message-format]');
   if(smart){
     bindMessage(editor,ta,status);

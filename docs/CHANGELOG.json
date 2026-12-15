@@ -1,5 +1,13 @@
 [
 {
+  "version": "2.31.196",
+  "date": "2026-12-14",
+  "title": "Reacciones, adjuntos y seguimientos de Bandeja",
+  "title_en": "Inbox reactions, attachments and follow-ups",
+  "changes": ["Reacciones vinculadas al mensaje original y vista compacta cuando falta.", "Un solo menú de adjuntos y micrófono integrado en el editor.", "Detalle de mensajes, buscador de agentes y edición de respuestas rápidas.", "Avisos privados de seguimiento para el responsable."],
+  "changes_en": ["Reactions attached to the original message with a compact fallback.", "Single attachment menu and microphone inside the editor.", "Message details, agent search and quick reply editing.", "Private follow-up reminders for the responsible agent."]
+},
+{
   "version": "2.31.195",
   "date": "2026-12-14",
   "title": "Preferencias responsive y foco en Bandeja",

@@ -84,10 +84,19 @@ final class ZynkoDeploymentMigrations
             else ++$newSteps;
         }
         if(isset($manifest['manual_media_sha256'])){
-            $media=$mediaStart===false?'':substr($newSql,$mediaStart);
+            $followStart=strpos($newSql,"\n-- v2.31.196 followup delivery");
+            $media=$mediaStart===false?'':substr($newSql,$mediaStart,$followStart===false?null:$followStart-$mediaStart);
             if(!$media||hash('sha256',$media)!==$manifest['manual_media_sha256'])throw new DomainException('Cambió el delta multimedia.');
             $expectedTail.=$media;
             if(str_contains($oldSql,$media))$historicalTail.=$media;
+            else ++$newSteps;
+        }
+        if(isset($manifest['manual_followup_sha256'])){
+            $tail=$followStart===false?'':substr($newSql,$followStart);
+            if(!$tail||hash('sha256',$tail)!==$manifest['manual_followup_sha256'])throw new DomainException('Cambió el delta de seguimiento.');
+            self::verifyFollowups($db);
+            $expectedTail.=$tail;
+            if(str_contains($oldSql,$tail))$historicalTail.=$tail;
             else ++$newSteps;
         }
         $baseLength=strlen($newSql)-strlen($expectedTail);
@@ -105,6 +114,11 @@ final class ZynkoDeploymentMigrations
             }
         }
         return $pending;
+    }
+
+    public static function verifyFollowups(PDO $db): void
+    {
+        $db->query('SELECT followup_id,tenant_id,user_id,due_utc,medium,state,updated_utc FROM conversation_followup_delivery LIMIT 0');
     }
 
     public static function verifyAttention(PDO $db): void
