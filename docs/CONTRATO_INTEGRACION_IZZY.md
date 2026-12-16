@@ -44,3 +44,7 @@ PHP 8.5.13 marcó `curl_close()` como obsoleto en `zynkoTransport()`. Retirar es
 Consulte los scopes, remitentes, adjuntos, estados y recuperación Offline en el [contrato de Email API](CONTRATO_EMAIL_API.md). Su aplicación puede conservar SMTP o Microsoft Graph propios.
 
 Para facturas, cotizaciones y estados de cuenta, vincule la identidad de correo de facturación por empresa y ambiente. Conserve junto a la cola documental el transporte elegido, el identificador de la operación y el acuse. La aceptación de Email API dentro de IZZY todavía requiere QA del adaptador.
+
+## Continuidad de folio en Ayuda NIVO
+
+Adoptar el [contrato de continuidad nativa](CONTRATO_NIVO_CONTINUIDAD.md). El proxy de Facturación debe guardar la aclaración al listar varias coincidencias y volver a consultar el folio exacto en IZZY con la misma autorización. ZYNKO conserva la separación de guías y consultas operativas. El estado visual de espera se corrige en el widget compartido.

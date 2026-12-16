@@ -42,7 +42,6 @@
     state.cancelUpload?.();
     if(state.recorder&&state.recorder.state!=='inactive')state.recorder.stop();
     stopInputs(state);
-    state.urls.forEach(URL.revokeObjectURL);
     body.replaceChildren(); footer.replaceChildren();
     if(modal.dataset.presentation!=='modal'){
       modal.hidden=true;
@@ -63,6 +62,7 @@
   new MutationObserver(()=>{
     if(active&&!active.form.isConnected)close();
     const current=form();
+    restoreDraft(current);
     const mic=current?.querySelector('[data-inbox-record]');
     if(mic) {
       const hidden = !recordType(capabilities(current));
@@ -73,6 +73,190 @@
   document.addEventListener('zynko:session-ended',()=>{pending.clear();close();});
 
   const capabilities = target => JSON.parse(target.dataset.sendMedia||'{}');
+  const fileKey = file => JSON.stringify([file.name,file.size,file.lastModified,file.type]);
+  const recorded = target => new Set(JSON.parse(target.dataset.recordedFiles||'[]'));
+  const draftStates=new WeakMap(),fileIds=new WeakMap(),thumbnails=new WeakMap();
+  const draftForm=target=>target?.hasAttribute('data-private-drafts')&&Object.keys(capabilities(target).formats||{}).length;
+  function draftRequest(target,operation,data=new FormData()){
+    data.set('action','inbox_composer_draft');data.set('operation',operation);
+    data.set('conversation_id',target.elements.conversation_id.value);data.set('csrf',target.elements.csrf.value);
+    const loadingFiles=operation==='save'&&[...data.keys()].some(key=>key.startsWith('draft_files['));
+    return zynkoAuthenticatedFetch('?page=inbox',{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:data},
+      loadingFiles?uploadTransport(target,true):undefined);
+  }
+  async function readDraft(target,operation,data){
+    const response=await draftRequest(target,operation,data),result=await response.json();
+    if(!result.ok)throw Error(result.message);
+    return result.data;
+  }
+  function draftAsset(target,id,operation){
+    const data=new FormData();data.set('file_id',id);
+    return draftRequest(target,operation,data);
+  }
+  function restoreDraft(target){
+    if(!draftForm(target)||draftStates.has(target))return;
+    const state={revision:'',existing:new Set(),timer:0};
+    draftStates.set(target,state);
+    target.dataset.recoveringAttachments='1';
+    state.chain=readDraft(target,'read').then(async draft=>{
+      state.revision=draft.revision;state.existing=new Set(draft.files.map(asset=>asset.id));state.text=draft.text||'';
+      if(!draft.files.length||state.changed||!target.isConnected)return;
+      const entries=await Promise.all(draft.files.map(async asset=>{
+        const response=await draftAsset(target,asset.id,'file');
+        if(!response.ok||response.headers.get('Content-Type')!==asset.mime)throw Error();
+        const file=new File([await response.blob()],asset.name,{type:asset.mime});
+        fileIds.set(file,asset.id);return [file,asset.recorded];
+      }));
+      const input=target.querySelector('#chatFile');
+      if(!target.isConnected||state.changed||input.files.length)return;
+      const transfer=new DataTransfer(),voices=[];
+      for(const [file,voice] of entries){transfer.items.add(file);if(voice)voices.push(fileKey(file));}
+      input.files=transfer.files;
+      // DataTransfer may expose a different File wrapper after assignment.
+      [...input.files].forEach((file,index)=>fileIds.set(file,draft.files[index].id));
+      target.dataset.recordedFiles=JSON.stringify(voices);
+      const field=target.querySelector('#messageInput');
+      if(!field.value&&state.text){field.value=state.text;field.zynkoRender?.();}
+      window.ZynkoInboxMedia?.fileState();
+    }).catch(()=>{
+      state.unavailable=true;
+    }).finally(()=>{delete target.dataset.recoveringAttachments;});
+  }
+  function saveDraft(target){
+    restoreDraft(target);
+    const state=draftStates.get(target);
+    if(!state)return Promise.resolve('');
+    clearTimeout(state.timer);
+    const files=[...target.querySelector('#chatFile').files],voices=recorded(target);
+    const draftText=target.querySelector('#messageInput').value;
+    const data=new FormData();
+    for(const [index,file] of files.entries()){
+      if(!fileIds.has(file))fileIds.set(file,crypto.randomUUID().replaceAll('-',''));
+      const id=fileIds.get(file);
+      data.append('file_ids[]',id);
+      if(voices.has(fileKey(file)))data.append('recorded_indexes[]',String(index));
+    }
+    const ids=data.getAll('file_ids[]');
+    const task=state.chain.catch(()=>{}).then(async()=>{
+      if(state.unavailable)throw Error(t('No se pudo recuperar el borrador.','Draft could not be recovered.'));
+      if(draftText===(state.text||'')&&ids.length===state.existing.size&&ids.every(id=>state.existing.has(id)))return state.revision;
+      if(!ids.length&&!state.revision)return '';
+      data.set('revision',state.revision);
+      data.set('draft_text',draftText);
+      files.forEach((file,index)=>{if(!state.existing.has(ids[index]))data.set('draft_files['+index+']',file);});
+      const saved=await readDraft(target,'save',data);
+      state.revision=saved.revision;state.existing=new Set(saved.files.map(asset=>asset.id));state.text=saved.text||'';
+      return state.revision;
+    });
+    state.chain=task;
+    return task;
+  }
+  function scheduleDraft(target){
+    restoreDraft(target);
+    const state=draftStates.get(target);
+    if(!state)return;
+    state.changed=true;
+    const newPdf=[...target.querySelector('#chatFile').files].some(file=>
+      (file.type==='application/pdf'||/\.pdf$/i.test(file.name))&&!state.existing.has(fileIds.get(file)));
+    clearTimeout(state.timer);
+    state.timer=setTimeout(()=>{void saveDraft(target).then(()=>{
+      if(newPdf&&target.isConnected)window.ZynkoInboxMedia?.fileState();
+    }).catch(error=>showNotify('warning',t('Borrador sin guardar','Draft not saved'),error.message));},200);
+  }
+  function kindFor(file,caps) {
+    const ext=file.name.split('.').at(-1)?.toLowerCase();
+    return Object.keys(caps.formats||{}).find(kind=>Object.entries(caps.formats[kind]).some(([mime,extension])=>
+      mime===file.type||((!file.type||file.type==='application/octet-stream')&&extension===ext)));
+  }
+  function stage(files,voice=false,target=form()) {
+    if(!target||target.dataset.sending==='1'||document.querySelector('[data-inbox-window]')?.dataset.status==='closed')return false;
+    const caps=capabilities(target),input=target.querySelector('#chatFile');
+    const previous=[...input.files],keys=new Set(previous.map(fileKey));
+    const added=files.filter(file=>{const key=fileKey(file);if(keys.has(key))return false;keys.add(key);return true;});
+    if(!added.length)return false;
+    const joined=[...previous,...added];
+    if(joined.length>caps.maxFiles||joined.reduce((sum,file)=>sum+file.size,0)>caps.maxTotal||
+      added.some(file=>{const kind=kindFor(file,caps);return !kind||!file.size||file.size>(kind==='image'?caps.maxImageBytes:caps.maxBytes);})){
+      showNotify('error',t('Adjuntos no preparados','Attachments could not be prepared'),
+        t('Revisa los formatos y el límite de archivos de este canal.','Check the supported formats and attachment limits for this channel.'));
+      return false;
+    }
+    const transfer=new DataTransfer();
+    joined.forEach(file=>transfer.items.add(file));
+    input.files=transfer.files;
+    const voices=recorded(target);
+    if(voice)added.forEach(file=>voices.add(fileKey(file)));
+    target.dataset.recordedFiles=JSON.stringify([...voices]);
+    input.dispatchEvent(new Event('change',{bubbles:true}));
+    return true;
+  }
+  function uploadTransport(target,preparing=false) {
+    const box=target.querySelector('[data-compose-upload]');
+    return (url,options)=>new Promise((resolve,reject)=>{
+      const xhr=new XMLHttpRequest();
+      const progress=box.querySelector('progress'),status=box.querySelector('[role=status]'),cancel=box.querySelector('button');
+      box.hidden=false;progress.value=0;cancel.hidden=false;
+      status.textContent=t('Cargando adjuntos…','Uploading attachments…');
+      xhr.open('POST',url);xhr.timeout=120000;
+      for(const [name,value] of options.headers||[])xhr.setRequestHeader(name,value);
+      cancel.onclick=()=>xhr.abort();
+      xhr.upload.onprogress=event=>{if(event.lengthComputable)progress.value=event.loaded/event.total;};
+      xhr.upload.onload=()=>{
+        cancel.hidden=true;progress.removeAttribute('value');
+        status.textContent=preparing?t('Guardando el borrador…','Saving the draft…'):
+          t('Confirmando el registro del envío…','Confirming the send record…');
+      };
+      function clean(){box.hidden=true;cancel.onclick=null;}
+      xhr.onload=()=>{
+        clean();
+        const headers=new Headers();
+        for(const line of xhr.getAllResponseHeaders().trim().split(/\r?\n/)){
+          const colon=line.indexOf(':');if(colon>0)headers.append(line.slice(0,colon),line.slice(colon+1).trim());
+        }
+        resolve(new Response(xhr.responseText,{status:xhr.status,headers}));
+      };
+      xhr.onerror=xhr.ontimeout=xhr.onabort=()=>{clean();reject(new Error('upload'));};
+      xhr.send(options.body);
+    });
+  }
+  window.ZynkoComposeFiles={
+    kindFor,recorded:(target,file)=>recorded(target).has(fileKey(file)),
+    removeVoice:(target,file)=>{if(!file)return;const voices=recorded(target);voices.delete(fileKey(file));target.dataset.recordedFiles=JSON.stringify([...voices]);},
+    dropAll:target=>{target.querySelector('#chatFile').value='';delete target.dataset.recordedFiles;window.ZynkoInboxMedia.fileState();scheduleDraft(target);},
+    restoreDraft,scheduleDraft,saveDraft,
+    clearDraft:target=>{const state=draftStates.get(target);if(state){clearTimeout(state.timer);state.revision='';state.existing.clear();state.text='';}},
+    thumbnail:(target,file)=>{
+      const id=fileIds.get(file);
+      if(!draftStates.get(target)?.existing.has(id))return;
+      if(!thumbnails.has(file))thumbnails.set(file,draftAsset(target,id,'thumbnail').then(response=>
+        response.ok&&response.headers.get('Content-Type')==='image/png'?response.blob():null).catch(()=>null));
+      return thumbnails.get(file);
+    },
+    uploadTransport,
+  };
+  document.addEventListener('change',event=>{if(event.target.id==='chatFile')scheduleDraft(event.target.form);});
+  document.addEventListener('input',event=>{
+    const target=event.target.closest?.('#messageForm');
+    if(target?.querySelector('#chatFile')?.files.length&&event.target.closest('#messageInput,.zynko-rte-editor'))scheduleDraft(target);
+  });
+  document.addEventListener('paste',event=>{
+    const target=event.target.closest?.('#messageForm');
+    const files=[...(event.clipboardData?.files||[])];
+    if(!target||!files.length)return;
+    if(stage(files,false,target)&&!event.clipboardData.getData('text/plain'))event.preventDefault();
+  },true);
+  document.addEventListener('dragover',event=>{
+    const target=event.target.closest?.('#messageForm');
+    if(!target||!event.dataTransfer?.types.includes('Files'))return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect='copy';
+  });
+  document.addEventListener('drop',event=>{
+    const target=event.target.closest?.('#messageForm');
+    if(!target||!event.dataTransfer?.files.length)return;
+    event.preventDefault();
+    stage([...event.dataTransfer.files],false,target);
+  });
   function recordType(caps) {
     if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)return '';
     return ['audio/ogg;codecs=opus','audio/mp4;codecs=mp4a.40.2','audio/mp4'].find(mime=>
@@ -96,7 +280,7 @@
       return;
     }
     modal.className=mode==='inline'?'inbox-record-panel open':'composer-popover open';
-    (mode==='inline'?active.form.querySelector('.composer-line'):document.body).append(modal);
+    (mode==='inline'?active.form.querySelector('[data-compose-recording]'):document.body).append(modal);
   }
   function panel(action,title,subtitle='') {
     const [icon] = categories[action]||['fa-paperclip'];
@@ -110,7 +294,6 @@
     const dismiss=button('fa-xmark','',close,'modal-close');
     dismiss.setAttribute('aria-label',t('Cerrar','Close'));
     if(!active.inline)get('.modal-head').append(dismiss);
-    active.urls.splice(0).forEach(URL.revokeObjectURL);
     body.replaceChildren(); footer.replaceChildren();
   }
   const labelFor = action => t(...categories[action].slice(1));
@@ -124,9 +307,9 @@
       return;
     }
     close();
-    active={form:target,caps:capabilities(target),urls:[],trigger,inline:record};
+    active={form:target,caps:capabilities(target),trigger,inline:record};
     const saved=pending.get(keyOf(target));
-    if(saved){active.inline=saved.action==='record';if(saved.structured)structured(saved.action,saved);else preview(saved);return;}
+    if(saved?.structured){structured(saved.action,saved);return;}
     if(record){void recorder();return;}
     menu();
   }
@@ -179,67 +362,11 @@
       if(active!==owner||!picker.files.length)return;
       const files=[...picker.files];
       if(!withinLimits(files,action))return;
-      preview({files,comment:''},action);
+      stage(files);
+      close();
     });
     body.append(picker);
     picker.click();
-  }
-  function url(file) {
-    const local=URL.createObjectURL(file);
-    active.urls.push(local);
-    return local;
-  }
-  function preview(content,action=content.action||'audio') {
-    content.action=action;
-    const owner=active;
-    if(action==='record'){
-      present('inline');
-      owner.inline=true;owner.form.classList.add('inbox-recording');
-      panel('record',t('Nota de voz','Voice note'),t('Lista para enviar','Ready to send'));
-      window.ZynkoPreviewRecording(body,url(content.files[0]));
-      footer.append(button('fa-trash',t('Descartar','Discard'),close,'danger'),
-        button('fa-rotate',t('Volver a grabar','Record again'),()=>void recorder()),
-        button('fa-paper-plane',content.id?t('Consultar o reintentar','Check or retry'):t('Enviar','Send'),e=>submit(owner,content,e.currentTarget),'primary'));
-      return;
-    }
-    present('modal');
-    panel(action,t('Vista previa del envío','Send preview'),labelFor(action));
-    for(const [index,file] of content.files.entries()){
-      const card=document.createElement('section');card.className='inbox-share-file';
-      const local=url(file);
-      let media;
-      if(action==='image'||action==='camera'){
-        media=document.createElement('img');media.alt=file.name;
-        const zoom=button('fa-magnifying-glass-plus',t('Zoom','Zoom'),()=>media.classList.toggle('is-zoomed'));
-        card.append(zoom);
-      }else if(action==='audio'||action==='video'||action==='record'){
-        media=document.createElement(action==='video'?'video':'audio');media.controls=true;media.preload='metadata';
-      }else if(file.type==='application/pdf'||/\.pdf$/i.test(file.name)){
-        media=document.createElement('iframe');media.title=file.name;media.setAttribute('sandbox','');
-      }
-      if(media){media.src=local;card.prepend(media);}
-      const meta=document.createElement('small');meta.textContent=file.name+' · '+(file.size/1048576).toFixed(2)+' MB';
-      if(media?.matches('video,audio'))media.addEventListener('loadedmetadata',()=>{
-        if(Number.isFinite(media.duration)){
-          const length=Math.floor(media.duration);
-          meta.textContent+=' · '+Math.floor(length/60)+':'+String(length%60).padStart(2,'0');
-        }
-      },{once:true});
-      card.append(meta);
-      if(!content.id)card.append(button('fa-trash',t('Quitar','Remove'),()=>{
-        content.files.splice(index,1);
-        if(!content.files.length)menu();else preview(content);
-      }));
-      body.append(card);
-    }
-    const comment=document.createElement('textarea');
-    comment.placeholder=t('Agregar un comentario…','Add a comment…');
-    comment.setAttribute('aria-label',comment.placeholder);
-    comment.rows=2;comment.value=content.comment;comment.readOnly=Boolean(content.id);
-    comment.addEventListener('input',()=>content.comment=comment.value);
-    body.append(comment);
-    const send=button('fa-paper-plane',content.id?t('Consultar o reintentar','Check or retry'):t('Enviar','Send'),()=>submit(owner,content,send),'primary');
-    footer.append(cancel(),send);
   }
   async function submit(owner,content,send) {
     if(active!==owner||!owner.form.isConnected||owner.form.dataset.sending==='1')return;
@@ -284,8 +411,7 @@
         if(active===owner){close();window.ZynkoFocusInboxEditor({form:owner.form,automatic:true});}
       }else if(active===owner){
         if(content.rejected){pending.delete(keyOf(owner.form));delete content.id;}
-        if(content.structured)structured(content.action,content);
-        else preview(content);
+        structured(content.action,content);
       }
     }finally{send.disabled=false;}
   }
@@ -351,8 +477,8 @@
         if(active!==owner)return;
         if(!blob){menu();return;}
         const files=[new File([blob],'captura.jpg',{type:'image/jpeg'})];
-        if(withinLimits(files,'camera'))preview({files,comment:''},'camera');
-        else menu();
+        if(withinLimits(files,'camera'))stage(files);
+        close();
       },'image/jpeg',0.9);
     },'primary'));
   }
@@ -410,7 +536,9 @@
           close();return;
         }
         const type=mime.split(';')[0], ext=owner.caps.formats.audio[type];
-        preview({files:[new File(chunks,'grabacion.'+ext,{type})],comment:''},'record');
+        const file=new File(chunks,'grabacion.'+ext,{type});
+        stage([file],true);
+        close();
       };
       recording.onerror=()=>{stopInputs(owner);close();showNotify('error',labelFor('record'),t('No se pudo grabar el audio.','Audio could not be recorded.'));};
       const pause=button('fa-pause',t('Pausar','Pause'),()=>{
@@ -430,8 +558,28 @@
     }
   }
   document.addEventListener('click',event=>{
+    const format=event.target.closest('[data-compose-format]');
+    if(format){
+      const target=format.form;const opening=!target.classList.contains('compose-format-open');
+      target.classList.toggle('compose-format-open',opening);
+      format.setAttribute('aria-expanded',String(opening));
+      return;
+    }
+    if(event.target.closest('[data-compose-summary]')){document.getElementById('nivoSummaryBtn')?.click();return;}
+    if(event.target.closest('[data-compose-note]')){
+      requestAnimationFrame(()=>document.querySelector('#client360DetailsModal.open #noteForm textarea')?.focus({preventScroll:true}));
+    }
     if(active?.inline&&event.target.closest('[data-fold-editor]')){close();return;}
-    const trigger=event.target.closest('#attachBtn,[data-inbox-record]');
+    if(event.target.closest('[data-compose-remove-all]')){
+      if(form()?.dataset.sending!=='1')window.ZynkoComposeFiles.dropAll(form());
+      return;
+    }
+    const trigger=event.target.closest('#attachBtn,[data-inbox-record],[data-compose-add-files],[data-compose-image]');
+    if(trigger?.matches('[data-compose-add-files],[data-compose-image]')){
+      event.preventDefault();open(trigger);
+      if(trigger.matches('[data-compose-image]')&&active?.caps.formats.image)choose('image');
+      return;
+    }
     if(trigger){event.preventDefault();if(active?.trigger===trigger&&modal.dataset.presentation==='popover'){close();return;}open(trigger,trigger.hasAttribute('data-inbox-record'));}
   });
   document.addEventListener('pointerdown',event=>{
@@ -445,6 +593,7 @@
   window.addEventListener('resize',()=>{
     if(active&&modal.dataset.presentation==='popover')window.ZynkoPositionComposerPopover(modal,active.trigger);
   });
+  restoreDraft(form());
   const mic=form()?.querySelector('[data-inbox-record]');
   if(mic)mic.hidden=!recordType(capabilities(form()));
 })();

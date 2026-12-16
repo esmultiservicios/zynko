@@ -483,7 +483,7 @@
   const status=document.createElement('div');status.className='zynko-rte-status';status.innerHTML=`<span><i class="fa-solid fa-pen-nib"></i> ${uiText('Editor de texto enriquecido','Rich text editor')}</span><span class="zynko-rte-count"></span>`;
   ta.parentNode.insertBefore(shell,ta);shell.append(toolbar,editor,status,ta);ta.classList.add('zynko-rte-native');
   if(ta.id==='messageInput'){
-    const mic=ta.form?.querySelector('[data-inbox-record]');
+    const mic=ta.form?.querySelector(':scope:not(.inbox-premium-compose) [data-inbox-record]');
     if(mic)status.append(mic);
   }
   const smart=ta.matches('#messageInput,#quickReplyBody,[data-message-format]');

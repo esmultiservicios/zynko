@@ -469,7 +469,7 @@ function zynkoPlanAllowsModule(array $ctx,string $module): bool{
 }
 
 function zynkoPlanAllowsPage(array $ctx,string $page): bool{
-    return zynkoPlanAllowsModule($ctx,$page);
+    return zynkoPlanAllowsModule($ctx,$page==='clients'?'inbox':$page);
 }
 
 function zynkoPlanAllowsChannel(array $ctx,string $channel): bool{

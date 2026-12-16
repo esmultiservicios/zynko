@@ -34,6 +34,12 @@ try{
       ];
     ?>
     <div class="server-health-grid" data-connection-health="<?=(int)$r['id']?>" <?=$i?'hidden':''?>>
+      <?php if(!empty($r['native_managed'])):?>
+        <p style="grid-column:1/-1"><i class="fa-solid fa-robot" aria-hidden="true"></i>
+          <?=$r['status']==='enabled'&&!empty($r['catalog_enabled'])?$connectionText('Política de NIVO privado autorizada.','Private NIVO policy authorized.'):$connectionText('Política de NIVO privado deshabilitada.','Private NIVO policy disabled.')?>
+          <a href="?page=integrations&amp;connections=1#nivo-private"><?=$connectionText('Revisar módulos y herramientas','Review modules and tools')?></a>
+        </p>
+      <?php else:?>
       <p style="grid-column:1/-1">
         <?php if(!$r['catalog_enabled']):?><?=$connectionText('Producto deshabilitado en el catálogo.','Product disabled in the catalog.')?>
         <?php elseif($r['product_code']==='external'&&!$r['key_valid']):?><?=$connectionText('La clave expiró o fue revocada.','The key expired or was revoked.')?>
@@ -50,6 +56,7 @@ try{
           <?php if($http&&$stage===$step):?><small>HTTP <?=$http?></small><?php endif;?>
         </article>
       <?php endforeach;?>
+      <?php endif;?>
     </div>
     <?php endforeach;?>
   <?php else:?><p><?=$connectionText('Aún no hay conexiones para diagnosticar en esta empresa.','This company has no connections to diagnose yet.')?></p><?php endif;?>

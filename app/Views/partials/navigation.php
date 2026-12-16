@@ -21,10 +21,9 @@ $navigation=[
         ['inbox&assignment=unassigned','Sin asignar','user-clock'],
     ]],
     'clients'=>['address-book','Clientes','teal',[
-        ['inbox#contact-directory','Directorio de clientes','address-book'],
-        ['inbox#contactProfileForm','Cliente 360°','address-card'],
-        ['inbox&attention=followup','Seguimientos','bell'],
-        ['inbox#client-activities','Actividades del cliente','clock-rotate-left'],
+        ['clients','Directorio de clientes','address-book'],
+        ['clients&view=agenda','Seguimientos','bell'],
+        ['clients&view=catalog','Productos y servicios de interés','tags'],
     ]],
     'channels'=>['comments','Comunicaciones','teal',[
         ['channels','Canales conectados','link'],

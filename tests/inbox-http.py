@@ -15,6 +15,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from threading import Barrier
@@ -33,6 +34,15 @@ def main():
     parser.add_argument("--mail-center", action="store_true")
     parser.add_argument("--email-api", action="store_true")
     parser.add_argument("--phase-one-docs", action="store_true")
+    parser.add_argument("--nivo-native-turn", action="store_true")
+    parser.add_argument("--nivo-universal", action="store_true")
+    parser.add_argument("--webchat-universal", action="store_true")
+    parser.add_argument("--webchat-delta-only", action="store_true")
+    parser.add_argument("--clients-commercial", action="store_true")
+    parser.add_argument("--whatsapp-2fa", action="store_true")
+    parser.add_argument("--inline-composer", action="store_true")
+    parser.add_argument("--composer-close", action="store_true")
+    parser.add_argument("--pdftoppm")
     parser.add_argument("--phase-one-docs-only", action="store_true")
     parser.add_argument("--email-api-visual-only", action="store_true")
     parser.add_argument("--list-only",action="store_true")
@@ -63,9 +73,17 @@ def main():
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
+    if args.composer_close:
+        args.inline_composer = True
+    if args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
+        sys.stdout.reconfigure(encoding="utf-8")
     args.navigation_only |= args.mail_center
     args.phase_one_docs |= args.phase_one_docs_only
     args.email_api |= args.email_api_visual_only or args.phase_one_docs
+    args.nivo_native_turn |= args.nivo_universal
+    args.webchat_universal |= args.webchat_delta_only
+    if (args.nivo_native_turn or (args.webchat_universal and not args.webchat_delta_only)) and not args.api_rotation:
+        parser.error("Native NIVO QA requires --api-rotation OPENSSL")
     args.threads |= args.threads_catalog
     if (args.consumer_adapters or args.template_catalog or args.outgoing_events) and not args.api_rotation:
         parser.error("--consumer-adapters requires --api-rotation OPENSSL for the isolated TLS server")
@@ -151,7 +169,7 @@ def main():
                 consumer = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(consumer)
                 credentials = consumer.seed(sql, password_hash)
-            elif not (args.template_catalog or args.outgoing_events or args.email_api):
+            elif not (args.template_catalog or args.outgoing_events or args.email_api or args.nivo_native_turn or args.webchat_universal):
                 credentials = rotation.seed(sql)
         if args.baseline:
             delta = (ROOT / "database/upgrade-omnichannel.sql").read_text(encoding="utf-8")
@@ -168,7 +186,9 @@ def main():
             INSERT INTO inbox_message_delivery(tenant_id,message_id,status,observed_utc)
               VALUES(1,2,'delivered',UTC_TIMESTAMP());
         """)
-        with tempfile.TemporaryDirectory(prefix="zynko-inbox-") as temporary:
+        if args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
+            (ROOT/"storage/tmp").mkdir(parents=True,exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="zynko-inbox-",dir=ROOT/"storage/tmp" if (args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer) else None) as temporary:
             path = Path(temporary)
             app = path / "app-copy"
             if args.revision:
@@ -189,9 +209,19 @@ def main():
                 (app / "bin").mkdir()
                 shutil.copy(ROOT / "bin/inbox-recover-clock.php", app / "bin")
                 shutil.copy(ROOT / "bin/inbox-followups.php", app / "bin")
-            if args.api_rotation or args.navigation_only or args.email_api:
+            if args.api_rotation or args.navigation_only or args.email_api or args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
                 shutil.copy(ROOT/"bin/security-preflight.php",app/"bin")
                 shutil.copy(ROOT/"composer.lock",app)
+            if args.inline_composer:
+                gateway=app/"app/Services/ChannelProviderGateway.php"
+                source=gateway.read_text(encoding="utf-8")
+                graph="return 'https://graph.facebook.com/'.ChannelSecurity::version"
+                assert source.count(graph)==1
+                source=source.replace(graph, """$port=(int)(is_file($this->root.'/storage/qa-provider-port')
+                    ?file_get_contents($this->root.'/storage/qa-provider-port'):0);
+                    if($port<1)throw new ChannelDispatchException('QA transport is unavailable.');
+                    return 'http://127.0.0.1:'.$port.'/'.ChannelSecurity::version""")
+                gateway.write_text(source,encoding="utf-8")
             if (ROOT / "vendor").is_dir() and not (app / "vendor").exists():
                 shutil.copytree(ROOT / "vendor", app / "vendor")
             if args.plans:
@@ -238,9 +268,11 @@ def main():
                 f'WS_HOST="127.0.0.1"\nWS_PORT="{ws_port}"\nWS_PUBLIC_URL="ws://127.0.0.1:{ws_port}/"\n'
                 'ZYNKO_TRUSTED_HTTPS_PROXIES="127.0.0.1"\nZYNKO_PLATFORM_TENANT_ID="1"\nZYNKO_INSTITUTIONAL_TENANT_UUID="db3ff951-e88a-4631-a664-0321dfa24982"\n',
                 encoding="utf-8")
-            if args.api_rotation or args.navigation_only or args.email_api:
+            if args.api_rotation or args.navigation_only or args.email_api or args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
                 with env_file.open("a") as cfg:
                     cfg.write(f'ZYNKO_TOTP_KEY="{secrets.token_hex(32)}"\n')
+                    if args.composer_close and args.pdftoppm:
+                        cfg.write(f'ZYNKO_PDFTOPPM="{Path(args.pdftoppm).resolve().as_posix()}"\n')
             if args.threads:
                 with env_file.open("a") as cfg:
                     cfg.write(f'APP_URL="https://threads-qa.invalid"\nTHREADS_APP_ID="9001"\nTHREADS_APP_SECRET="{secret}"\nTHREADS_WEBHOOK_VERIFY_TOKEN="qa-threads-verify"\n')
@@ -388,7 +420,7 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                 else:
                     tls = None
                 try:
-                    if args.edge and not (args.outgoing_events or args.navigation_only or args.email_api):
+                    if args.edge and not (args.outgoing_events or args.navigation_only or args.email_api or args.nivo_universal or args.webchat_universal or args.whatsapp_2fa or args.inline_composer):
                         websocket = subprocess.Popen([args.php, "websocket/server.php"], cwd=app,
                             env=app_env, stdout=ws_log, stderr=subprocess.STDOUT)
                     def run_qa(*params, stdin=None):
@@ -410,13 +442,79 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                     else:
                         templates = None
 
-                    if args.navigation_only or args.email_api:
+                    if args.navigation_only or args.email_api or args.nivo_native_turn or args.webchat_universal or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
+                        if args.webchat_universal:
+                            sql("""ALTER TABLE webchat_installations DROP INDEX uq_widget_domain, DROP COLUMN application_code,
+                                DROP COLUMN profile_json, ADD UNIQUE INDEX uq_widget_domain(widget_id,domain);
+                                ALTER TABLE webchat_visitors DROP COLUMN installation_id;
+                                INSERT INTO webchat_widgets(id,tenant_id,public_key) VALUES(799,1,REPEAT('d',40));
+                                INSERT INTO webchat_installations(id,tenant_id,widget_id,installation_key,domain)
+                                    VALUES(799,1,799,REPEAT('e',40),'legacy.example.invalid');""")
+                            upgrade=(ROOT/"database/upgrade-omnichannel.sql").read_text(encoding="utf-8")
+                            sql(upgrade)
+                            sql(upgrade)
+                            assert sql("SELECT COUNT(*) FROM webchat_installations WHERE id=799 AND installation_key=REPEAT('e',40) AND application_code='web'")=="1"
+                            sql("DELETE FROM webchat_installations WHERE id=799; DELETE FROM webchat_widgets WHERE id=799;")
+                            print("OK Web Chat schema upgrade, reexecution and preservation of legacy embed key",flush=True)
                         assert run_qa("-r", "echo PHP_VERSION;")=="8.5.13"
                         result=subprocess.run([args.php,"bin/security-preflight.php"],cwd=app,env=app_env,
                             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8")
                         print(result.stdout,flush=True)
                         result.check_returncode()
-                        if args.email_api:
+                        if args.webchat_delta_only and not args.clients_commercial:
+                            pass
+                        elif args.inline_composer:
+                            import runpy
+                            runpy.run_path(str(ROOT/"tests/inbox-inline-composer-qa.py"))["check"](origin,sql,password,run_qa,app,args.edge,args.evidence,args.baseline,args.composer_close,args.pdftoppm)
+                            print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--inline-composer"),flush=True)
+                        elif args.whatsapp_2fa:
+                            import runpy
+                            suite=runpy.run_path(str(ROOT/"tests/whatsapp-2fa-qa.py"))
+                            suite["check"](origin,sql,password,run_qa,env_file,app,args.edge,args.evidence)
+                            try:
+                                print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--two-factor"),flush=True)
+                            except subprocess.CalledProcessError as error:
+                                print(error.output.decode("utf-8",errors="replace"),flush=True)
+                                raise
+                        elif args.clients_commercial:
+                            import runpy
+                            run_qa("-r", """
+                                require 'app/Support/DeploymentHealth.php';
+                                require 'app/Support/DeploymentMigrations.php';
+                                function releaseRead(string $name): string {return file_get_contents($name);}
+                                $env=parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW);
+                                $db=ZynkoDeploymentHealth::database($env);
+                                ZynkoDeploymentMigrations::plan($db,getcwd(),dirname(getcwd()).'/previous','2.31.198',false);
+                            """)
+                            print("OK release manifest after the official SQL",flush=True)
+                            print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--clients"),flush=True)
+                            contact=runpy.run_path(str(ROOT/"tests/clients-commercial-qa.py"))["check"]("http://"+address+"/",sql,password,run_qa,env_file)
+                            if args.edge:
+                                subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,"http://"+address+"/",str(args.evidence or "")],
+                                    input=json.dumps({"password":password,"clientsCommercial":contact}),text=True,check=True,timeout=150)
+                        elif args.webchat_universal:
+                            import runpy
+                            print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--webchat"),flush=True)
+                            runpy.run_path(str(ROOT/"tests/webchat-universal-qa.py"))["check"](origin,tls,sql,password,app)
+                            if args.edge:
+                                subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+                                    input=json.dumps({"webchatUniversal":True}),text=True,check=True,timeout=150)
+                        elif args.nivo_universal:
+                            import runpy
+                            print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--universal"),flush=True)
+                            runpy.run_path(str(ROOT/"tests/nivo-universal-qa.py"))["check"](origin,tls,sql,env_file,password,password_hash)
+                            if args.edge:
+                                subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,"http://"+address+"/",str(args.evidence or "")],
+                                    input=json.dumps({"password":password,"nivoUniversal":True}),text=True,check=True,timeout=180)
+                        elif args.nivo_native_turn:
+                            import runpy
+                            print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--continuity"),flush=True)
+                            runpy.run_path(str(ROOT/"tests/nivo-native-turn-qa.py"))["check"](origin,sql,env_file,tls)
+                            if args.edge:
+                                shutil.copy(ROOT/"tests/nivo-widget-presence-fixture.php",app/"public/_qa_nivo_presence.php")
+                                subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,"http://"+address+"/",str(args.evidence or "")],
+                                    input=json.dumps({"nivoPresence":True}),text=True,check=True,timeout=110)
+                        elif args.email_api:
                             import runpy
                             upgrade = (ROOT/"database/upgrade-omnichannel.sql").read_text(encoding="utf-8")
                             sql(upgrade)
@@ -521,7 +619,7 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                     if not args.expect_failure and not args.expect_echo_misroute:
                         expected = [line for line in diagnostics if re.search(
                             r"ZYNKO inbox render: PDOException .*SQLSTATE 42S02 driver 1146", line)]
-                        if (completed and not args.session_only and not args.locations_only and not args.seed_replies_only and not args.compose_media and not args.channel_premium and not args.nivo_social and not args.threads and not args.api_rotation and not args.navigation_only and not args.email_api and not args.notice_reply and not args.benchmark and not args.list_only and not args.media and len(expected) != 1) or len(diagnostics) != len(expected):
+                        if (completed and not args.session_only and not args.locations_only and not args.seed_replies_only and not args.compose_media and not args.channel_premium and not args.nivo_social and not args.threads and not args.api_rotation and not args.navigation_only and not args.email_api and not args.nivo_native_turn and not args.notice_reply and not args.benchmark and not args.list_only and not args.media and not args.webchat_delta_only and not args.clients_commercial and not args.whatsapp_2fa and not args.inline_composer and len(expected) != 1) or len(diagnostics) != len(expected):
                             raise AssertionError("Unexpected PHP diagnostics or missing injected failure")
     finally:
         sql(f"DROP DATABASE {db_name};", False)
@@ -1077,7 +1175,7 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path, tls, ro
         subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
             input=json.dumps({"password":password,"composeMedia":True}), text=True,check=True,timeout=220)
         rows=sql("SELECT body FROM messages WHERE conversation_id=2 AND direction='out' AND type='media' AND body LIKE 'QA multimedia%'").splitlines()
-        assert sorted(rows)==['QA multimedia camera','QA multimedia video'],rows
+        assert sorted(rows)==['QA multimedia audio','QA multimedia camera','QA multimedia video'],rows
         assert sql("SELECT COUNT(*) FROM messages WHERE conversation_id=2 AND direction='out' AND type='media' AND media_json LIKE '%grabacion.%'")!="0"
 
         import uuid

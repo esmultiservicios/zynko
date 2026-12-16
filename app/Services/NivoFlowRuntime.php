@@ -18,7 +18,7 @@ final class NivoFlowRuntime
     }
 
     /** Persist the turn, replies and delivery intent together. A missing route uses the existing NIVO behavior. */
-    public function receive(int $tenant,int $conversation,int $message,string $contact,string $company,int $visitor=0): ?array
+    public function receive(int $tenant,int $conversation,int $message,string $contact,string $company,int $visitor=0,?array $publicSite=null,?bool $siteEnglish=null): ?array
     {
         try{
             $route=$this->query('SELECT 1 FROM conversations c LEFT JOIN nivo_flow_channels x ON x.tenant_id=c.tenant_id AND x.channel_id=c.channel_id LEFT JOIN nivo_flow_runs r ON r.tenant_id=c.tenant_id AND r.conversation_id=c.id WHERE c.tenant_id=? AND c.id=? AND (x.flow_id IS NOT NULL OR r.flow_id IS NOT NULL)',[$tenant,$conversation])->fetchColumn();
@@ -39,6 +39,7 @@ final class NivoFlowRuntime
                 [$message,$tenant,$conversation])->fetch(PDO::FETCH_ASSOC);
             $plan=zynkoPlanContext($db,$tenant,false);
             $channel=(string)($record['type']??'');
+            if($channel==='webchat')$publicSite??=['solution'=>0,'ids'=>[],'guides'=>true];
             $settings=ChannelSecurity::settings($record?:[]);
             $policy=json_decode($record['channel_policy_json']??'{}',true)?:[];
             $attention=NivoAttention::state($db,$tenant,$conversation);
@@ -89,7 +90,7 @@ final class NivoFlowRuntime
             $start=$nodes['start'];
             $step=$nodes[$run['node_id']??$start['next']]??null;
             $waitingForSelection=($step['type']??'')==='menu'&&($step['menuMode']??'')==='required';
-            $english=preg_match('/\b(what|which|how|tell me|features|please)\b/i',(string)$record['input'])===1;
+            $english=$siteEnglish??(preg_match('/\b(what|which|how|tell me|features|please)\b/i',(string)$record['input'])===1);
             if($attention['configured'])$policy['business_hours_only']=false;
             $contact=OmniIdentity::personal($contact);
             $blocked=NivoEngine::flowRequiresHuman((string)$record['input'],$policy,$settings,$hours,$localNow,empty($start['handoff'])&&!$waitingForSelection);
@@ -104,8 +105,9 @@ final class NivoFlowRuntime
                  'human_requested'=>NivoEngine::flowHumanRequested((string)$record['input'],$settings),
                  'has_agent'=>fn()=>NivoFlowCatalog::hasAgent($db,$tenant,(int)$record['conversation_team'])],
                 fn($query,$instructions,$solution,$topic)=>NivoEngine::approvedKnowledge($db,$tenant,$query,(string)$record['tenant_name'],$settings,$solution,$topic,$instructions,
-                    !empty($record['knowledge_enabled'])&&($attention['policy']['knowledge']??true),true,$english),
-                fn($node,$variables,$resuming)=>$this->job($tenant,$conversation,(int)$record['id'],$message,$node,$variables,$resuming));
+                    !empty($record['knowledge_enabled'])&&($attention['policy']['knowledge']??true),true,$english,publicSite:$publicSite),
+                fn($node,$variables,$resuming)=>$channel==='webchat'?['state'=>'failed','value'=>'']:
+                    $this->job($tenant,$conversation,(int)$record['id'],$message,$node,$variables,$resuming));
             $this->query('INSERT INTO nivo_flow_runs(tenant_id,conversation_id,flow_id,version,node_id,variables_json,state) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE node_id=VALUES(node_id),variables_json=VALUES(variables_json),state=VALUES(state)',[$tenant,$conversation,$flow,$number,$turn['node'],NivoFlowGraph::encode($turn['variables']),$turn['state']]);
             $this->recordTurn($tenant,$flow,$number,$conversation,$message,$day,$turn['state'],$turn['trace']);
             $this->query('UPDATE nivo_flow_usage SET turns=turns+1,steps=steps+? WHERE tenant_id=? AND flow_id=? AND day=?',[count($turn['trace']),$tenant,$flow,$day]);

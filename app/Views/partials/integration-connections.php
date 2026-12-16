@@ -12,7 +12,8 @@ $tab=!$activity&&($_GET['connections']??'')==='1';
 try {
     $connectionsService=new IntegrationConnections(appDb(),(int)$_SESSION['user']['tenant_id'],(int)$_SESSION['user']['id'],$root,$env);
     $availability=$connectionsService->availability();
-    $connections=$canManage?$connectionsService->connections():[];
+    $connections=$canManage?array_values(array_filter($connectionsService->connections(),static fn(array $row)=>
+        !in_array(NivoNativeRegistry::POLICY,json_decode($row['operations_json'],true)?:[],true))):[];
     $history=$canManage&&!$tab?$connectionsService->activity():[];
     $canConfigure=[
         'izzy_enterprise'=>$canManage&&($availability['izzy_enterprise']??1)==1
@@ -35,11 +36,13 @@ if(count($editableConnections)>1)$configure=null;
   <nav class="ic-tabs" aria-label="<?=$it('Secciones de integraciones','Integration sections')?>">
     <a data-zynko-tone="primary" class="<?=$tab||$activity?'':'active'?>" href="?page=integrations#integration-connections"><i class="fa-solid fa-layer-group"></i> <?=$it('Catálogo','Catalog')?></a>
     <a data-zynko-tone="info" class="<?=$tab?'active':''?>" href="?page=integrations&amp;connections=1#integration-connections"><i class="fa-solid fa-link"></i> <?=$it('Conexiones','Connections')?></a>
+    <?php if($canManage):?><a data-zynko-tone="primary" href="?page=integrations&amp;connections=1#nivo-private"><i class="fa-solid fa-robot" aria-hidden="true"></i> <?=$it('NIVO privado','Private NIVO')?></a><?php endif;?>
     <?php if($canManage):?><a data-zynko-tone="advanced" class="<?=$activity?'active':''?>" href="?page=integrations&amp;connection_activity=1#integration-connections"><i class="fa-solid fa-clock-rotate-left"></i> <?=$it('Actividad','Activity')?></a><?php endif;?>
   </nav>
   <?php if($activity):?>
     <h3><?=$it('Últimas 50 operaciones de esta empresa','Last 50 operations for this company')?></h3>
-    <?php $labels=['catalog'=>['Disponibilidad del catálogo','Catalog availability'],'save'=>['Guardar conexión','Save connection'],'test'=>['Prueba funcional','Functional check'],'enable'=>['Habilitar','Enable'],'disable'=>['Deshabilitar','Disable'],'revoke'=>['Revocar','Revoke'],'delete'=>['Retirar','Remove']];
+    <?php $labels=['catalog'=>['Disponibilidad del catálogo','Catalog availability'],'save'=>['Guardar conexión','Save connection'],'test'=>['Prueba funcional','Functional check'],'enable'=>['Habilitar','Enable'],'disable'=>['Deshabilitar','Disable'],'revoke'=>['Revocar','Revoke'],'delete'=>['Retirar','Remove'],
+        'nivo_policy'=>['Guardar capacidades de NIVO privado','Save private NIVO capabilities'],'nivo_revoke'=>['Revocar NIVO privado','Revoke private NIVO']];
     require __DIR__.'/integration-diagnostic-labels.php';
     foreach($history as $entry):$event=json_decode($entry['context_json']??'',true)?:[]; $verb=$labels[$event['operation']??'']??['Operación','Operation']; ?>
       <div class="ic-row"><span class="kpi-icon"><i class="fa-solid fa-clock-rotate-left"></i></span><div class="ic-item">
@@ -51,6 +54,7 @@ if(count($editableConnections)>1)$configure=null;
   <?php elseif(!$tab):?>
     <?php require __DIR__.'/integration-catalog.php';?>
   <?php else:?>
+    <?php if($canManage)require __DIR__.'/nivo-private-integrations.php';?>
     <div data-ic-connection-results>
     <div class="premium-kpis ic-kpis"><article><span class="kpi-icon"><i class="fa-solid fa-link"></i></span><div><b><?=count($connections)?></b><small><?=$it('Conexiones','Connections')?></small></div></article><article><span class="kpi-icon"><i class="fa-solid fa-toggle-on"></i></span><div><b><?=count(array_filter($connections,static fn($r)=>$r['status']==='enabled'&&!empty($r['key_valid'])&&($availability[$r['product_code']]??1)==1))?></b><small><?=$it('Habilitadas','Enabled')?></small></div></article></div>
     <?php if($canManage):?><button class="primary ic-action" data-ic-edit="{}"><i class="fa-solid fa-circle-plus"></i> <?=$it('Nueva conexión','New connection')?></button><?php endif;?>

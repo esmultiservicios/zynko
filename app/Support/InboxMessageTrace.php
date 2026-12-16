@@ -109,6 +109,7 @@ final class InboxMessageTrace
             'instagram_echo'=>['Instagram',$text('Desde Instagram','From Instagram'),'fa-camera'],
             'messenger_echo'=>['Messenger',$text('Desde Messenger','From Messenger'),'fa-comments'],
             'whatsapp_business'=>['WhatsApp Business',$text('Desde WhatsApp Business','From WhatsApp Business'),'fa-mobile-screen'],
+            'agent_web'=>[$sender?:$text('Agente','Agent'),$text('Desde ZYNKO Web','From ZYNKO Web'),'fa-display'],
             'flow'=>['Flow'.($label!==''?' · '.$label:''),$text('Flujo automático','Automated flow'),'fa-diagram-project'],
             'nivo'=>[$text('NIVO IA','NIVO AI'),$text('Asistente automático','Automated assistant'),'fa-robot'],
             'automation'=>[$text('Automatización','Automation'),$text('Regla automática','Automated rule'),'fa-bolt'],

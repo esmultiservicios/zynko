@@ -18,6 +18,84 @@ $expected=count(require 'app/Views/partials/communication-doc-topics.php')*2;
 $check($first['inserted']===$expected&&$again['unchanged']===$expected,'fuentes bilingües reejecutables');
 $ask=static fn(string $question, int $tenant=1, bool $english=false,string $previous='',bool $allowed=true)=>NivoEngine::approvedKnowledge(
     $db,$tenant,$question,'ES MULTISERVICIOS',['min_confidence'=>'medium'],previousTopic:$previous,allowed:$allowed,english:$english);
+if(in_array('--inline-composer',$argv,true)){
+    foreach([
+        ['¿Cómo recupero adjuntos PDF y notas de voz al recargar el editor omnicanal?',false,'Editor omnicanal, archivos y notas de voz','¿Cómo funciona?'],
+        ['How can I recover PDF files and voice notes after reloading the omnichannel composer?',true,'Omnichannel composer, files and voice notes','Tell me more'],
+    ] as [$question,$english,$title,$followQuestion]){
+        $answer=$ask($question,english:$english);
+        $check(($answer['sources'][0]['name']??null)===$title,'guía del editor '.($english?'EN':'ES'));
+        $follow=$ask($followQuestion,english:$english,previous:$answer['topic']);
+        $check(($follow['sources'][0]['name']??null)===$title,'seguimiento de la guía del editor');
+        $check($ask($question,tenant:2,english:$english)['sources']===[],'guía del editor aislada por empresa');
+        $check($ask($question,english:$english,allowed:false)['status']==='forbidden','guía del editor exige autorización');
+    }
+    exit(0);
+}
+if(in_array('--two-factor',$argv,true)){
+    foreach([
+        ['¿Cómo configuro la verificación en dos pasos y el método preferido de mi cuenta?',false,'Verificación en dos pasos y WhatsApp','¿Cómo funciona?'],
+        ['How do I configure two-step verification and the preferred method for my account?',true,'Two-step verification and WhatsApp','How does it work?'],
+    ] as [$question,$english,$title,$followQuestion]){
+        $answer=$ask($question,english:$english);
+        $check(($answer['sources'][0]['name']??null)===$title,'guía de 2FA '.($english?'EN':'ES'));
+        $follow=$ask($followQuestion,english:$english,previous:$answer['topic']);
+        $check(($follow['sources'][0]['name']??null)===$title,'seguimiento de la guía de 2FA');
+        $check($ask($question,tenant:2,english:$english)['sources']===[],'guía de 2FA aislada por empresa');
+        $check($ask($question,english:$english,allowed:false)['status']==='forbidden','guía de 2FA exige autorización');
+    }
+    exit(0);
+}
+if(in_array('--clients',$argv,true)){
+    foreach([
+        ['¿Dónde registro clientes y oportunidades en Cliente 360°?',false,'Clientes, oportunidades y seguimientos','¿Cómo funciona?'],
+        ['Where do I create opportunities and schedule follow-ups in Client 360°?',true,'Clients, opportunities and follow-ups','How does it work?'],
+    ] as [$question,$english,$title,$followQuestion]){
+        $answer=$ask($question,english:$english);
+        $check(($answer['sources'][0]['name']??null)===$title,'guía de Clientes '.($english?'EN':'ES'));
+        $follow=$ask($followQuestion,english:$english,previous:$answer['topic']);
+        $check(($follow['sources'][0]['name']??null)===$title,'seguimiento de la guía de Clientes');
+        $check($ask($question,tenant:2,english:$english)['sources']===[],'guía de Clientes aislada por empresa');
+        $check($ask($question,english:$english,allowed:false)['status']==='forbidden','guía de Clientes exige autorización');
+    }
+    exit(0);
+}
+if(in_array('--webchat',$argv,true)){
+    foreach([
+        ['¿Dónde autorizo el dominio y las fuentes de conocimiento público de NIVO Web Chat?',false,'NIVO Web Chat: sitios y conocimiento público','¿Cómo funciona?'],
+        ['Where do I authorize domains and public knowledge for NIVO Web Chat?',true,'NIVO Web Chat: sites and public knowledge','How does it work?'],
+    ] as [$question,$english,$title,$followQuestion]){
+        $answer=$ask($question,english:$english);
+        $check(($answer['sources'][0]['name']??null)===$title,'guía de Web Chat '.($english?'EN':'ES'));
+        $follow=$ask($followQuestion,english:$english,previous:$answer['topic']);
+        $check(($follow['sources'][0]['name']??null)===$title,'seguimiento de la guía');
+        $check($ask($question,tenant:2,english:$english)['sources']===[],'guía aislada por empresa');
+        $check($ask($question,english:$english,allowed:false)['status']==='forbidden','guía protegida al quitar el permiso');
+    }
+    exit(0);
+}
+if(in_array('--universal',$argv,true)){
+    foreach([
+        ['¿Dónde autorizo las herramientas de lectura de NIVO privado por instalación?',false,'NIVO privado: aplicaciones y herramientas'],
+        ['Where do I authorize Private NIVO read tools per installation?',true,'Private NIVO: applications and tools'],
+    ] as [$question,$english,$title]){
+        $answer=$ask($question,english:$english);
+        $check($answer['status']==='answered'&&($answer['sources'][0]['name']??null)===$title,'guía de NIVO privado '.($english?'EN':'ES'));
+        $check($ask($question,tenant:2,english:$english)['sources']===[],'guía limitada a la empresa autorizada');
+    }
+    exit(0);
+}
+if(in_array('--continuity',$argv,true)){
+    foreach([
+        ['¿Qué hago si NIVO solicita un folio completo después de encontrar varias coincidencias?',false,'Continuidad de NIVO IA'],
+        ['What do I do if NIVO asks for a full reference after finding multiple matches?',true,'NIVO AI conversation continuity'],
+    ] as [$question,$english,$title]){
+        $answer=$ask($question,english:$english);
+        $check($answer['status']==='answered'&&($answer['sources'][0]['name']??null)===$title,'guía aprobada de continuidad '.($english?'EN':'ES'));
+        $check($ask($question,tenant:2,english:$english)['sources']===[],'continuidad limitada a la empresa autorizada');
+    }
+    exit(0);
+}
 $es=$ask('¿Dónde configuro las identidades para Email API?');
 $check($es['status']==='answered'&&str_contains($es['reply'],'Comunicaciones')&&$es['provider']==='not_called','guía española responde desde el motor local');
 $en=$ask('Where are the sender identities for Email API?',english:true);

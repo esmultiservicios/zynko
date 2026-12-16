@@ -36,7 +36,7 @@ INSERT INTO channel_connector_catalog(code,name,icon_class,icon_style,descriptio
 
 CREATE TABLE tenant_channel_entitlements (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, channel_type VARCHAR(50) NOT NULL, enabled TINYINT(1) NOT NULL DEFAULT 0, monthly_amount DECIMAL(12,2) NOT NULL DEFAULT 0, UNIQUE KEY uq_entitlement(tenant_id,channel_type));
 CREATE TABLE channels (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, uuid CHAR(36) NOT NULL UNIQUE, type VARCHAR(50) NOT NULL, name VARCHAR(120) NOT NULL, external_account_id VARCHAR(190), external_phone_id VARCHAR(190), display_address VARCHAR(190), token_ciphertext TEXT, token_expires_at DATETIME NULL, status ENUM('pending','connected','warning','disconnected') NOT NULL DEFAULT 'pending', settings_json JSON NULL, last_event_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX(tenant_id,type,status));
-CREATE TABLE contacts (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, uuid CHAR(36) NOT NULL UNIQUE, name VARCHAR(160), phone VARCHAR(40), email VARCHAR(190), avatar_url VARCHAR(500), custom_fields JSON NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX(tenant_id,phone), INDEX(tenant_id,email));
+CREATE TABLE contacts (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, uuid CHAR(36) NOT NULL UNIQUE, name VARCHAR(160), phone VARCHAR(40), email VARCHAR(190), avatar_url VARCHAR(500), custom_fields JSON NULL, commercial_archived_at DATETIME NULL, commercial_revision INT UNSIGNED NOT NULL DEFAULT 1, commercial_request_key CHAR(32) CHARACTER SET ascii NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, UNIQUE KEY uq_commercial_contact_request(tenant_id,commercial_request_key), INDEX idx_commercial_directory(tenant_id,commercial_archived_at,id), INDEX(tenant_id,phone), INDEX(tenant_id,email));
 CREATE TABLE contact_identities (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL, channel_id BIGINT UNSIGNED NOT NULL, external_id VARCHAR(190) NOT NULL, profile_json JSON NULL, UNIQUE KEY uq_identity(channel_id,external_id));
 CREATE TABLE contact_external_refs (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL, external_system VARCHAR(80) NOT NULL, external_id VARCHAR(190) NOT NULL, UNIQUE KEY uq_ext(tenant_id,external_system,external_id));
 CREATE TABLE conversations (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, uuid CHAR(36) NOT NULL UNIQUE, channel_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL, assigned_user_id BIGINT UNSIGNED NULL, team_id BIGINT UNSIGNED NULL, status ENUM('open','pending','resolved','closed') NOT NULL DEFAULT 'open', priority ENUM('low','normal','high','urgent') NOT NULL DEFAULT 'normal', unread_count INT NOT NULL DEFAULT 0, last_message_at DATETIME NULL, archived_at DATETIME NULL, deleted_at DATETIME NULL, deleted_by BIGINT UNSIGNED NULL, api_only TINYINT(1) NOT NULL DEFAULT 0, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_inbox_scope(tenant_id,api_only,deleted_at,archived_at,id,status,channel_id,contact_id,last_message_at,created_at), INDEX idx_conv_api_visibility(tenant_id,api_only), INDEX(tenant_id,status,last_message_at), INDEX idx_conv_archived(tenant_id,archived_at), INDEX idx_conv_deleted(tenant_id,deleted_at));
@@ -415,8 +415,21 @@ CREATE TABLE nivo_rules (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id
 CREATE TABLE IF NOT EXISTS contact_categories (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, name VARCHAR(80) NOT NULL, color VARCHAR(20) NULL, active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uq_contact_category(tenant_id,name));
 CREATE TABLE IF NOT EXISTS contact_category_map (contact_id BIGINT UNSIGNED NOT NULL, category_id BIGINT UNSIGNED NOT NULL, PRIMARY KEY(contact_id,category_id));
 CREATE TABLE IF NOT EXISTS conversation_category_map (conversation_id BIGINT UNSIGNED NOT NULL, category_id BIGINT UNSIGNED NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(conversation_id,category_id), INDEX idx_conversation_category(category_id,conversation_id));
-CREATE TABLE IF NOT EXISTS conversation_followups (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, conversation_id BIGINT UNSIGNED NOT NULL, follow_up_at DATETIME NOT NULL, status ENUM('pending','done','cancelled') NOT NULL DEFAULT 'pending', note VARCHAR(500) NULL, created_by BIGINT UNSIGNED NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, commercial_context JSON NULL, INDEX(tenant_id,status,follow_up_at));
+CREATE TABLE IF NOT EXISTS conversation_followups (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, conversation_id BIGINT UNSIGNED NULL, contact_id BIGINT UNSIGNED NULL, scheduled_zone VARCHAR(64) NULL, request_key CHAR(32) CHARACTER SET ascii NULL, replaces_id BIGINT UNSIGNED NULL, follow_up_at DATETIME NOT NULL, status ENUM('pending','done','cancelled') NOT NULL DEFAULT 'pending', note VARCHAR(500) NULL, created_by BIGINT UNSIGNED NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, commercial_context JSON NULL, UNIQUE KEY uq_followup_request(tenant_id,request_key), INDEX idx_followup_contact(tenant_id,contact_id,status,follow_up_at), INDEX(tenant_id,status,follow_up_at));
 CREATE TABLE IF NOT EXISTS contact_activity (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NULL, action VARCHAR(80) NOT NULL, detail VARCHAR(500) NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX(tenant_id,contact_id,created_at));
+
+CREATE TABLE IF NOT EXISTS commercial_interests (
+ tenant_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL, solution_id BIGINT UNSIGNED NOT NULL,
+ PRIMARY KEY(tenant_id,contact_id,solution_id), INDEX idx_interest_solution(tenant_id,solution_id,contact_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS commercial_opportunities (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL,
+ solution_id BIGINT UNSIGNED NOT NULL, responsible_id BIGINT UNSIGNED NOT NULL, title VARCHAR(160) NOT NULL,
+ state ENUM('open','proposal','won','lost','archived') NOT NULL DEFAULT 'open', tentative_date DATE NULL,
+ note VARCHAR(500) NULL, revision INT UNSIGNED NOT NULL DEFAULT 1, request_key CHAR(32) CHARACTER SET ascii NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ UNIQUE KEY uq_opportunity_request(tenant_id,request_key), INDEX idx_opportunity_contact(tenant_id,contact_id,state,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- Preferencias personales de interfaz sincronizadas por usuario (tema, ayuda y estado visual entre dispositivos). Runtime también la crea/actualiza para instalaciones existentes.
 CREATE TABLE IF NOT EXISTS user_preferences (
@@ -454,8 +467,8 @@ CREATE TABLE IF NOT EXISTS conversation_audit_logs(
 
 -- NIVO Web Chat
 CREATE TABLE IF NOT EXISTS webchat_widgets(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,channel_id BIGINT UNSIGNED NULL,name VARCHAR(120) NOT NULL DEFAULT 'NIVO Web Chat',public_key CHAR(40) NOT NULL UNIQUE,enabled TINYINT(1) NOT NULL DEFAULT 1,position VARCHAR(30) NOT NULL DEFAULT 'bottom-right',display_mode ENUM('launcher','open') NOT NULL DEFAULT 'launcher',offset_x INT NOT NULL DEFAULT 24,offset_y INT NOT NULL DEFAULT 24,accent_color VARCHAR(20) NOT NULL DEFAULT '#0F766E',launcher_icon VARCHAR(30) NOT NULL DEFAULT 'nivo',launcher_label VARCHAR(255) NULL,sound_enabled TINYINT(1) NOT NULL DEFAULT 1,privacy_enabled TINYINT(1) NOT NULL DEFAULT 0,privacy_text VARCHAR(240) NULL,privacy_url VARCHAR(500) NULL,welcome_title VARCHAR(160) NOT NULL DEFAULT '¡Hola! Soy NIVO',assistant_subtitle VARCHAR(190) NULL,welcome_message VARCHAR(500) NOT NULL DEFAULT '¿En qué puedo ayudarte hoy?',ask_name TINYINT(1) NOT NULL DEFAULT 1,ask_email TINYINT(1) NOT NULL DEFAULT 0,profile_required TINYINT(1) NOT NULL DEFAULT 0,allow_multiple_domains TINYINT(1) NOT NULL DEFAULT 1,experience_json JSON NULL,created_by BIGINT UNSIGNED NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX(tenant_id,enabled));
-CREATE TABLE IF NOT EXISTS webchat_installations(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,widget_id BIGINT UNSIGNED NOT NULL,installation_key CHAR(40) NOT NULL,domain VARCHAR(255) NOT NULL,label VARCHAR(120) NULL,survey_questions JSON NULL,enabled TINYINT(1) NOT NULL DEFAULT 1,created_by BIGINT UNSIGNED NULL,first_seen_at DATETIME NULL,last_seen_at DATETIME NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE KEY uq_installation_key(installation_key),UNIQUE KEY uq_widget_domain(widget_id,domain),INDEX(tenant_id,enabled));
-CREATE TABLE IF NOT EXISTS webchat_visitors(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,widget_id BIGINT UNSIGNED NOT NULL,visitor_token CHAR(64) NOT NULL UNIQUE,token_expires_at DATETIME NULL,
+CREATE TABLE IF NOT EXISTS webchat_installations(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,widget_id BIGINT UNSIGNED NOT NULL,installation_key CHAR(40) NOT NULL,domain VARCHAR(255) NOT NULL,application_code VARCHAR(32) NOT NULL DEFAULT 'web',label VARCHAR(120) NULL,survey_questions JSON NULL,profile_json JSON NULL,enabled TINYINT(1) NOT NULL DEFAULT 1,created_by BIGINT UNSIGNED NULL,first_seen_at DATETIME NULL,last_seen_at DATETIME NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE KEY uq_installation_key(installation_key),UNIQUE KEY uq_widget_domain(widget_id,domain,application_code),INDEX(tenant_id,enabled));
+CREATE TABLE IF NOT EXISTS webchat_visitors(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,widget_id BIGINT UNSIGNED NOT NULL,installation_id BIGINT UNSIGNED NULL,visitor_token CHAR(64) NOT NULL UNIQUE,token_expires_at DATETIME NULL,
  token_rotated_at DATETIME NULL,
  token_generation BIGINT UNSIGNED NOT NULL DEFAULT 0,
  previous_token_digest CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL,
@@ -822,6 +835,7 @@ CREATE TABLE IF NOT EXISTS channel_message_receipts (
             provider_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
             provider_id VARCHAR(512) NOT NULL, destination VARCHAR(190) NOT NULL DEFAULT '',
             message_id BIGINT UNSIGNED NOT NULL, delivery_status VARCHAR(20) NOT NULL DEFAULT 'sent',
+            attachment_index SMALLINT UNSIGNED NULL,
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
             PRIMARY KEY(channel_id,provider_key), INDEX(tenant_id,message_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -986,6 +1000,30 @@ CREATE TABLE account_security_policies (
     tenant_id BIGINT UNSIGNED PRIMARY KEY,
     required_roles JSON NOT NULL,
     CONSTRAINT fk_security_policy_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id)
+) ENGINE=InnoDB;
+
+-- Account authentication by WhatsApp.
+CREATE TABLE IF NOT EXISTS account_whatsapp_methods (
+    tenant_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
+    preferred ENUM('totp','google','microsoft','whatsapp') NOT NULL DEFAULT 'totp',
+    phone_envelope VARBINARY(255) NULL,
+    PRIMARY KEY(tenant_id,user_id),
+    FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS account_whatsapp_challenges (
+    tenant_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
+    purpose ENUM('setup','login') NOT NULL,
+    binding_hash CHAR(64) CHARACTER SET ascii NULL,
+    nonce CHAR(32) CHARACTER SET ascii NULL,
+    digest BINARY(32) NULL, target_envelope VARBINARY(255) NULL,
+    expires_at BIGINT UNSIGNED NOT NULL DEFAULT 0, resend_after BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    state ENUM('sending','accepted','failed','used') NOT NULL DEFAULT 'failed',
+    PRIMARY KEY(tenant_id,user_id,purpose), KEY idx_wa_challenge_expiry(expires_at),
+    FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE account_security_recoveries (

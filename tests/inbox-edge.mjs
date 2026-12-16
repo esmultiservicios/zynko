@@ -8,13 +8,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [edge, origin, evidence] = process.argv.slice(2);
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder, channelPremium, threads, threadsCatalog, outgoingEvents, navigationOnly, mailCenter, emailApiVisual } = JSON.parse(input);
+const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder, channelPremium, threads, threadsCatalog, outgoingEvents, navigationOnly, mailCenter, emailApiVisual, nivoPresence, nivoUniversal, webchatUniversal, clientsCommercial, whatsAppFactor, inlineComposer, composerClose, pdfThumbnail } = JSON.parse(input);
 const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
 const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
     '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
     '--disable-crash-reporter', '--remote-debugging-port=0',
-    ...(outgoingEvents?['--ignore-certificate-errors']:[]),
-    ...(composeMedia?['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']:[]),'--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+    ...(outgoingEvents||webchatUniversal?['--ignore-certificate-errors']:[]),
+    ...(webchatUniversal?['--host-resolver-rules=MAP zynko.test 127.0.0.1']:[]),
+    ...(composeMedia||inlineComposer?['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']:[]),'--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
 let ws;
 let command;
 let expectedMaintenance=false;
@@ -35,10 +36,16 @@ try {
     ws = new WebSocket(targets.find(target => target.type === 'page').webSocketDebuggerUrl);
     const tasks = new Map();
     const errors = [];
+    const widgetResponses=[];
     let receivedLiveMessage=false;
     let next = 0;
     ws.addEventListener('message', ({ data }) => {
         const event = JSON.parse(data);
+        if(webchatUniversal&&event.method==='Network.responseReceived'){
+            const url=new URL(event.params.response.url);
+            if(/^\/(?:_qa_webchat_site\.html|nivo-widget\.js|webchat-api\.php)$/.test(url.pathname))
+                widgetResponses.push(`${event.params.response.status} ${url.pathname}`);
+        }
         if (event.id && tasks.has(event.id)) {
             const { resolve, reject, timer } = tasks.get(event.id);
             clearTimeout(timer);
@@ -65,7 +72,7 @@ try {
         const timer = setTimeout(() => {
             tasks.delete(id);
             reject(Error('DevTools timeout: ' + method));
-        }, 15000);
+        }, nivoUniversal?30000:15000);
         tasks.set(id, { resolve, reject, timer });
         ws.send(JSON.stringify({ id, method, params }));
     });
@@ -78,8 +85,68 @@ try {
     const navigate = path => command('Page.navigate', { url: origin + path });
     await command('Runtime.enable');
     await command('Network.enable');
-    if(navigationOnly||mailCenter||emailApiVisual)await command('Network.setBlockedURLs',{urls:['https://*']});
+    if(navigationOnly||mailCenter||emailApiVisual||nivoUniversal)await command('Network.setBlockedURLs',{urls:['https://*']});
     await command('Page.enable');
+    if(webchatUniversal){
+        await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+        await navigate('_qa_webchat_site.html');
+        const shadow="document.getElementById('zynko-nivo-host')?.shadowRoot";
+        try{
+            await waitFor(`${shadow}?.querySelector('.box.open .head-copy b')?.textContent==='Mobile English QA'`,'public mobile widget rendered');
+        }catch(error){throw Error(`${error.message}. ${widgetResponses.join(', ')} ${errors.join(', ')}`);}
+        await waitFor(`${shadow}.querySelector('.send').getAttribute('aria-label')==='Send'`,'English accessible controls');
+        const fit=await evaluate(`(()=>{const s=${shadow},box=s.querySelector('.box');const r=box.getBoundingClientRect();
+            return r.left>=0 && r.right<=innerWidth+1 && s.querySelector('.wrap').dataset.theme==='dark';})()`);
+        if(!fit)throw Error('Public widget mobile width or dark theme failed');
+        await evaluate(`${shadow}.querySelector('.close').click()`);
+        await waitFor(`!${shadow}.querySelector('.box').classList.contains('open')`,'minimize');
+        await evaluate(`${shadow}.querySelector('.launch').click()`);
+        await waitFor(`${shadow}.querySelector('.box').classList.contains('open')`,'reopen');
+        await evaluate(`(()=>{const s=${shadow},input=s.querySelector('.text');input.value='Hello mobile QA';s.querySelector('.composer').requestSubmit();})()`);
+        await waitFor(`${shadow}.querySelector('.msgs').textContent.includes('Hello mobile QA')`,'mobile message rendered');
+        if(evidence){
+            await mkdir(evidence,{recursive:true});
+            await writeFile(join(evidence,'nivo-webchat-390.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        }
+        for(const width of [820,1440]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===820});
+            const layout=await evaluate(`(()=>{const r=${shadow}.querySelector('.box').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.width>0;})()`);
+            if(!layout)throw Error('Public widget overflows at '+width+' px');
+        }
+        if(errors.length)throw Error(errors.join('\n'));
+        console.log('OK Edge public Web Chat at 390, 820 and 1440 px, English, dark theme, minimize and reopen');
+        throw Error('QA_WEBCHAT_UNIVERSAL_COMPLETE');
+    }
+    if(nivoPresence){
+        await navigate('_qa_nivo_presence.php');
+        const find=selector=>"document.getElementById('zynko-nivo-host')?.shadowRoot?.querySelector("+JSON.stringify(selector)+")";
+        const presence=find('.presence-text');
+        const messages=find('.msgs');
+        const composer=find('.composer');
+        await waitFor("!!"+composer+" && "+messages+".innerText.includes('Respuesta anterior')",'native widget ready after bootstrap');
+        const send=async text=>evaluate(`(()=>{
+            const form=${composer};
+            const input=form.querySelector('.text');
+            if(input.isContentEditable)input.textContent=${JSON.stringify(text)};
+            else input.value=${JSON.stringify(text)};
+            input.dispatchEvent(new Event('input',{bubbles:true}));
+            form.requestSubmit();
+        })()`);
+        await send('inmediata');
+        await waitFor(messages+".innerText.includes('Respuesta nueva para inmediata') && "+presence+".textContent==='Esperando tu respuesta'",'immediate response settles state');
+        await send('diferida');
+        await waitFor(presence+".textContent==='Enviado · esperando respuesta'",'old reply does not settle new turn');
+        await waitFor(messages+".innerText.includes('Respuesta nueva para diferida') && "+presence+".textContent==='Esperando tu respuesta'",'reconciled response settles state');
+        await send('sin respuesta');
+        await waitFor(presence+".textContent==='Mensaje enviado'",'bounded reconciliation without a reply');
+        if(errors.length)throw Error(errors.join('\n'));
+        if(evidence){
+            await mkdir(evidence,{recursive:true});
+            await writeFile(join(evidence,'nivo-respuesta.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        }
+        console.log('OK Edge native widget immediate, reconciled and unanswered turn');
+        throw Error('QA_NIVO_PRESENCE_COMPLETE');
+    }
     await command('Browser.grantPermissions', { origin, permissions: ['notifications'] });
     await navigate('?page=login');
     await waitFor("Boolean(document.querySelector('input[name=password]'))", 'real login form');
@@ -90,7 +157,208 @@ try {
         form.requestSubmit();
         return true;
     })()`);
+    if(whatsAppFactor){
+        await command('Network.setBlockedURLs',{urls:['https://*']});
+        await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'light'}]});
+        await waitFor("!!document.querySelector('[value=security_whatsapp_send]')",'preferred WhatsApp challenge');
+        await evaluate("document.querySelector('[value=security_whatsapp_send]').click();true");
+        await waitFor("!!document.querySelector('.security-otp-slots') && document.readyState==='complete'",'OTP form after accepted request');
+        const capture=async name=>{
+            if(await evaluate("document.documentElement.scrollWidth>innerWidth+1"))throw Error(name+' overflows');
+            if(evidence){
+                await mkdir(evidence,{recursive:true});
+                await writeFile(join(evidence,name+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            }
+        };
+        const viewport=width=>command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+        for(const width of [1440,820,390]){
+            await viewport(width);
+            await capture('verificacion-whatsapp-'+width);
+        }
+        await evaluate("document.querySelector('.security-otp-alternatives').open=true;document.querySelector('[name=factor_method][value=totp]').click();true");
+        await waitFor("!!document.querySelector('#securityLoginCode') && document.readyState==='complete'",'authorized alternative TOTP');
+        await evaluate(`(()=>{const input=document.querySelector('#securityLoginCode');input.value=${JSON.stringify(whatsAppFactor.totp)};input.form.requestSubmit();})()`);
+        await waitFor("location.search.includes('dashboard') && document.readyState==='complete'",'authenticated with TOTP');
+        for(const width of [1440,820,390]){
+            await viewport(width);
+            await navigate('?page=security&security_panel=metodos');
+            await waitFor("document.readyState==='complete' && !!document.querySelector('.security-method-list')",'methods available');
+            await capture('administrar-metodos-'+width);
+        }
+        await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
+        await navigate('?page=security&security_panel=metodos');
+        await waitFor("document.documentElement.classList.contains('theme-dark') && !!document.querySelector('.security-method-list')",'dark theme methods');
+        await capture('administrar-metodos-390-oscuro');
+        if(errors.length)throw Error(errors.join('\n'));
+        console.log('OK Edge authenticated, WhatsApp challenge, fallback and methods at 1440, 820 and 390 px');
+        throw Error('QA_WHATSAPP_FACTOR_COMPLETE');
+    }
     await waitFor("location.search.includes('dashboard') && document.readyState === 'complete'", 'authenticated dashboard');
+    if(inlineComposer){
+        await command('Network.setBlockedURLs',{urls:['https://*']});
+        await navigate('?page=inbox&conversation=2');
+        await waitFor("!!document.querySelector('#messageForm .zynko-rte-editor') && !!window.ZynkoComposeFiles",'inline composer');
+        const addFiles = `(()=>{const target=document.querySelector('#messageForm .zynko-rte-editor');const transfer=new DataTransfer();
+            for(const asset of ${JSON.stringify(inlineComposer)}){
+                const bytes=Uint8Array.from(atob(asset.data),char=>char.charCodeAt(0));
+                transfer.items.add(new File([bytes],asset.name,{type:asset.mime}));
+            }
+            target.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));})()`;
+        const capture=async name=>{
+            await delay(200);
+            if(evidence){
+                await mkdir(evidence,{recursive:true});
+                await writeFile(join(evidence,name+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            }
+        };
+        if(composerClose){
+            await waitFor("document.querySelector('#chatFile')?.files.length===1",'recovered PDF');
+            if(pdfThumbnail)await waitFor("document.querySelector('.inbox-stage-visual[data-kind=pdf] img')?.naturalWidth>0",'PDF first-page thumbnail');
+            await evaluate("document.querySelector('#messageForm .zynko-rte-editor').focus()");
+            await command('Input.insertText',{text:'QA texto recuperado'});
+            await evaluate("document.querySelector('[data-inbox-record]').click()");
+            await waitFor("/00:0[2-9]/.test(document.querySelector('[data-compose-recording] output')?.textContent)",'recorded two seconds');
+            await command('Network.emulateNetworkConditions',{offline:false,latency:500,downloadThroughput:50000,uploadThroughput:100});
+            await evaluate("document.querySelector('[data-compose-recording] .fa-stop').closest('button').click()");
+            await waitFor("document.querySelector('#chatFile')?.files.length===2",'audio and PDF prepared');
+            await waitFor("!!document.querySelector('[data-compose-upload]:not([hidden]) button:not([hidden])')",'cancelable draft upload');
+            await evaluate("document.querySelector('[data-compose-upload] button').click()");
+            await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+            const saved=await command('Runtime.evaluate',{
+                expression:"window.ZynkoComposeFiles.saveDraft(document.querySelector('#messageForm'))",
+                awaitPromise:true,returnByValue:true
+            });
+            if(saved.exceptionDetails||!saved.result.value)throw Error('Draft retry failed');
+            await navigate('?page=inbox&conversation=2');
+            await waitFor("document.querySelector('#chatFile')?.files.length===2 && document.querySelector('#messageInput')?.value.includes('QA texto recuperado')",'recovered text, PDF and audio after reload');
+            if(pdfThumbnail)await waitFor("document.querySelector('.inbox-stage-visual[data-kind=pdf] img')?.naturalWidth>0",'recovered first-page thumbnail');
+            await evaluate("document.querySelector('.inbox-stage-card.is-voice .av-bar button').click()");
+            await waitFor("document.querySelector('.inbox-stage-card.is-voice audio').currentTime>0.1",'recovered audio playback');
+            for(const width of [1440,820,390]){
+                await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+                await waitFor("innerWidth==="+width,'draft viewport '+width);
+                await evaluate("document.querySelector('#messageForm').scrollIntoView({block:'center'});true");
+                const fits=await evaluate("(()=>{const r=document.querySelector('#messageForm').getBoundingClientRect();return r.width>0&&r.left>=0&&r.right<=innerWidth+1})()");
+                if(!fits)throw Error('Draft exceeds viewport '+width);
+                await capture('borrador-recuperado-'+width);
+            }
+            await evaluate("document.querySelector('.inbox-stage-card.is-voice').scrollIntoView({block:'nearest'});true");
+            await capture('audio-recuperado-390');
+            await evaluate("document.querySelector('[data-compose-remove-all]').click()");
+            await delay(1500);
+            await navigate('?page=inbox&conversation=2');
+            await waitFor("!!document.querySelector('#chatFile') && document.readyState==='complete'",'reopened composer');
+            await delay(1200);
+            if(await evaluate("document.querySelector('#chatFile').files.length!==0"))throw Error('Discarded files were recovered');
+            if(errors.length)throw Error(errors.join('\n'));
+            console.log('OK Edge restored PDF and voice bytes after authenticated reload');
+            throw Error('QA_INLINE_COMPOSER_COMPLETE');
+        }
+        await evaluate(addFiles);
+        await waitFor("document.querySelectorAll('.inbox-stage-card').length===3 && !document.querySelector('#inboxShareModal.open')",'files staged without modal');
+        await evaluate("document.querySelector('[data-compose-format]').click();document.querySelector('#messageForm .zynko-rte-editor').focus()");
+        await command('Input.insertText',{text:'QA texto con adjuntos'});
+        await waitFor("document.querySelector('#messageInput').value.includes('QA texto')",'text with attached batch');
+        await evaluate("document.querySelector('[data-compose-format]').click();document.querySelector('.inbox-compose-channel summary').click();document.querySelector('[data-compose-conversation]').click()");
+        await waitFor("document.querySelector('#messageForm [name=conversation_id]')?.value==='20'",'change authorized account');
+        await evaluate("document.querySelector('.inbox-compose-channel summary').click();document.querySelector('[data-compose-conversation]').click()");
+        await waitFor("document.querySelector('#messageForm [name=conversation_id]')?.value==='2' && document.querySelector('#messageInput').value.includes('QA texto') && document.querySelectorAll('.inbox-stage-card').length===3",'restored draft text and files');
+        await evaluate("document.querySelector('.inbox-stage-card [aria-label*=\"Factura.pdf\"]:not([data-remove-chat-file])').click()");
+        await waitFor("document.querySelector('#messageMediaModal.open #messageMediaModalPdf[src^=\"blob:\"]') || document.querySelector('#messageMediaModal.open #messageMediaModalFiles:not([hidden])')",'optional PDF native view or informative fallback');
+        if(await evaluate("document.querySelector('#messageMediaModalPdf').hasAttribute('sandbox')"))throw Error('PDF remains sandboxed');
+        await evaluate("document.querySelector('#messageMediaModal .modal-close').click()");
+        for(const width of [1440,820,390]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+            await waitFor("innerWidth==="+width,'viewport '+width);
+            for(const theme of ['light','dark']){
+                await evaluate(`applyZynkoTheme(${JSON.stringify(theme)});true`);
+                const fits=await evaluate("(()=>{const c=document.querySelector('#messageForm');const r=c.getBoundingClientRect();return r.width>0 && r.left>=0 && r.right<=innerWidth+1 && document.documentElement.scrollWidth<=innerWidth+1})()");
+                if(!fits)throw Error('Composer exceeds '+width+' '+theme);
+                await capture('editor-'+width+'-'+theme);
+            }
+        }
+        await evaluate("document.querySelector('#chatExpandBtn').click();true");
+        await waitFor("document.querySelectorAll('.inbox-stage-card').length===3",'expanded draft');
+        await evaluate("document.querySelector('#chatExpandBtn').click();document.querySelector('[data-remove-chat-file]').click();true");
+        await waitFor("document.querySelectorAll('.inbox-stage-card').length===2",'remove one file');
+        await evaluate("document.querySelector('#messageForm').requestSubmit()");
+        await waitFor("!document.querySelector('#messageForm').dataset.sending && !document.querySelector('#chatFile').files.length && [...document.querySelectorAll('.message-text')].some(m=>m.textContent.includes('QA texto con adjuntos'))",'text and files sent together');
+        await evaluate("document.querySelector('[data-inbox-record]').click()");
+        await waitFor("!!document.querySelector('[data-compose-recording] canvas')",'inline recording');
+        await capture('grabacion-390');
+        await waitFor("/00:0[2-9]/.test(document.querySelector('[data-compose-recording] output')?.textContent)",'two seconds of captured audio');
+        await evaluate("document.querySelector('[data-compose-recording] .fa-stop').closest('button').click()");
+        await waitFor("!!document.querySelector('.inbox-stage-card.is-voice audio') && !document.querySelector('#inboxShareModal.open')",'voice prepared with no modal');
+        await evaluate("document.querySelector('.inbox-stage-card.is-voice .av-bar button').click()");
+        await waitFor("document.querySelector('.inbox-stage-card.is-voice audio').currentTime>0.1",'voice playback');
+        await capture('nota-de-voz-390');
+        await evaluate("document.querySelector('[data-compose-remove-all]').click()");
+        await waitFor("!document.querySelector('#chatFile').files.length",'discard recorded audio');
+        if(errors.length)throw Error(errors.join('\n'));
+        console.log('OK Edge inline draft, optional PDF view, channel switching, both themes 1440/820/390, text with files, recording and playback');
+        throw Error('QA_INLINE_COMPOSER_COMPLETE');
+    }
+    if(clientsCommercial){
+        await command('Network.setBlockedURLs',{urls:['https://*']});
+        const pages = {
+            directorio: ['?page=clients', '.client-list-row'],
+            cliente360: ['?page=clients&contact='+clientsCommercial, '#client-activities'],
+            agenda: ['?page=clients&view=agenda&bucket=done', '.client-list-row'],
+        };
+        if(evidence)await mkdir(evidence,{recursive:true});
+        await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'light'}]});
+        for(const width of [1440,820,390]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+            for(const [name,[url,selector]] of Object.entries(pages)){
+                await navigate(url);
+                await waitFor(`document.readyState==='complete' && !!document.querySelector(${JSON.stringify(selector)})`,name);
+                const overflow=await evaluate("document.documentElement.scrollWidth>window.innerWidth+1");
+                if(overflow)throw Error(name+' overflow at '+width);
+                if(name==='directorio'){
+                    await evaluate("document.querySelector('.client-list-row .user-action-toggle').click();true");
+                    await waitFor("document.querySelector('.client-list-row .user-action-toggle').getAttribute('aria-expanded')==='true'",'directory actions');
+                    await evaluate("document.querySelector('.client-list-row .user-action-toggle').click();true");
+                }
+                if(evidence)await writeFile(join(evidence,name+'-'+width+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            }
+        }
+        await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
+        await navigate(pages.cliente360[0]);
+        await waitFor("document.readyState==='complete' && document.documentElement.classList.contains('theme-dark') && !!document.querySelector('#client-activities')",'mobile dark Client 360');
+        if(await evaluate("document.documentElement.scrollWidth>window.innerWidth+1"))throw Error('Client 360 overflows in dark mobile theme');
+        if(evidence)await writeFile(join(evidence,'cliente360-390-oscuro.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        if(errors.length)throw Error(errors.join('\n'));
+        console.log('OK authenticated Edge directory, Client 360 and agenda at 1440, 820 and 390 px');
+        throw Error('QA_CLIENTS_COMMERCIAL_COMPLETE');
+    }
+    if(nivoUniversal){
+        console.log('Edge authenticated for private NIVO');
+        const view='?page=integrations&connections=1#nivo-private';
+        await command('Emulation.setDeviceMetricsOverride',{width:1440,height:960,deviceScaleFactor:1,mobile:false});
+        await navigate(view);
+        const form="[...document.querySelectorAll('#nivo-private form')].find(f=>f.installation_ref.value==='qa-browser')";
+        await waitFor(`!!(${form})`,'private NIVO authorization form');
+        console.log('Edge opened private NIVO administration');
+        await evaluate(`(()=>{const f=${form}; f.closest('details').open=true;
+            f.querySelector('[value="nivo:facturas"]').checked=true;
+            f.querySelector('[value="nivo:facturas:invoice.balance"]').checked=true;
+            f.querySelector('[name=enabled]').checked=true;
+            f.querySelector('[value=nivo_policy]').click();})()`);
+        await waitFor(`(${form})?.revision.value==='1'`,'authorization saved via Premium form');
+        console.log('Edge saved private NIVO policy');
+        await navigate(view);
+        await waitFor(`(${form})?.querySelector('[value="nivo:facturas:invoice.balance"]').checked`,'authorization persisted');
+        await evaluate(`(${form}).closest('details').open=true`);
+        if(evidence){
+            await mkdir(evidence,{recursive:true});
+            await writeFile(join(evidence,'nivo-universal-1440.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        }
+        await command('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:true});
+        const fits=await evaluate(`(()=>{const panel=document.querySelector('#nivo-private');return panel.scrollWidth<=panel.clientWidth+2;})()`);
+        if(!fits||errors.length)throw Error(errors.join('\n')||'Private NIVO overflows in mobile');
+        console.log('OK Edge authenticated NIVO Universal, Premium form and mobile width');
+        throw Error('QA_NIVO_UNIVERSAL_COMPLETE');
+    }
     if(emailApiVisual){
         await command('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:true});
         for(const [page,anchor,target] of [['chatbot','#behavior','#behavior'],['webchat','','.webchat-toggle-grid'],['integrations','#api-email','#api-email']]){
@@ -553,7 +821,7 @@ try {
                 await waitFor("!document.querySelector('.inbox-more-menu[open]')",'Escape closes conversation menu');
             }
             await evaluate("window.qaPick=0;document.addEventListener('click',e=>{if(e.target.type==='file'){qaPick++;e.preventDefault()}});document.querySelector('#attachBtn').click()");
-            if(await evaluate("qaPick || !document.querySelector('.zynko-rte-status [data-inbox-record]')"))throw Error('Clip opened file picker or microphone outside editor');;
+            if(await evaluate("qaPick || !document.querySelector('.composer-tools [data-inbox-record]')"))throw Error('Clip opened file picker or microphone outside editor');;
             await waitFor("document.querySelectorAll('#inboxShareModal.open .inbox-share-tile').length>=5",'share menu');
             await delay(350);
             if(!await evaluate("document.querySelector('#inboxShareModal .modal-close').getBoundingClientRect().width>0 && document.querySelector('.inbox-share').offsetWidth<=425"))throw Error('Missing close control or oversized menu');
@@ -594,7 +862,7 @@ try {
             await capture('editor');
             if(width===390){
                 await navigate('?page=inbox&conversation=2');
-                await waitFor("document.querySelector('#messageForm [name=conversation_id]')?.value==='2' && document.querySelector('.zynko-rte-status [data-inbox-record]') && window.ZynkoSendInboxContent",'return to web chat');
+                await waitFor("document.querySelector('#messageForm [name=conversation_id]')?.value==='2' && document.querySelector('.composer-tools [data-inbox-record]') && window.ZynkoSendInboxContent",'return to web chat');
             }
         }
         await evaluate("(()=>{const get=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);navigator.mediaDevices.getUserMedia=async constraints=>window.lastQaStream=await get(constraints);document.querySelector('[data-inbox-record]').click();})()");
@@ -610,24 +878,23 @@ try {
         await evaluate("document.querySelector('#inboxShareModal .fa-play').parentElement.click()");
         await delay(600);
         await evaluate("document.querySelector('#inboxShareModal .fa-stop').parentElement.click()");
-        await waitFor("document.querySelector('#inboxShareModal audio')?.readyState>=1",'playable voice preview');
-        await evaluate("document.querySelector('#inboxShareModal .av-bar button').click()");
-        await waitFor("document.querySelector('#inboxShareModal audio').currentTime>0.1",'voice preview playback');
+        await waitFor("document.querySelector('.inbox-stage-card.is-voice audio')?.readyState>=1",'playable voice preview');
+        await evaluate("document.querySelector('.inbox-stage-card.is-voice .av-bar button').click()");
+        await waitFor("document.querySelector('.inbox-stage-card.is-voice audio').currentTime>0.1",'voice preview playback');
         const send = async comment=>{
-            await evaluate(`(()=>{const f=document.querySelector('#inboxShareModal textarea');if(f){f.value=${JSON.stringify(comment)};f.dispatchEvent(new Event('input'));}document.querySelector('#inboxShareModal .fa-paper-plane').parentElement.click()})()`);
-            await waitFor("!document.querySelector('#inboxShareModal.open')",'send complete');
-            if(await evaluate("document.querySelector('#messageInput').value")!=='QA draft preserved')throw Error('Composer draft lost');
+            await evaluate(`(()=>{const f=document.querySelector('#messageInput');f.value=${JSON.stringify(comment)};f.zynkoRender?.();f.form.requestSubmit()})()`);
+            await waitFor("!document.querySelector('#messageForm').dataset.sending && !document.querySelector('#chatFile').files.length",'send complete');
         };
         await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:2,mobile:false});
-        await waitFor("document.querySelector('#inboxShareModal .av-wave-track canvas').width>=document.querySelector('#inboxShareModal .av-wave-track canvas').clientWidth*2",'DPR-aware waveform');
-        const voiceHeight=await evaluate("document.querySelector('#inboxShareModal').getBoundingClientRect().height");
+        await waitFor("document.querySelector('.inbox-stage-card.is-voice .av-wave-track canvas').width>=document.querySelector('.inbox-stage-card.is-voice .av-wave-track canvas').clientWidth*2",'DPR-aware waveform');
+        const voiceHeight=await evaluate("document.querySelector('.inbox-stage-card.is-voice').getBoundingClientRect().height");
         if(evidence)await writeFile(join(evidence,'vista-audio.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
         if(voiceHeight>190)throw Error('Voice panel not compact: '+voiceHeight);
         await send('QA multimedia audio');
         await evaluate("document.querySelector('#attachBtn').click();document.querySelector('.inbox-share-tile.tone-camera').click()");
         await waitFor("document.querySelector('#inboxShareModal video')?.videoWidth>0",'live camera preview');
         await evaluate("document.querySelector('#inboxShareModal footer .fa-camera').parentElement.click()");
-        await waitFor("document.querySelector('#inboxShareModal img')?.naturalWidth>0",'captured image');
+        await waitFor("document.querySelector('.inbox-stage-card img')?.naturalWidth>0",'captured image');
         await send('QA multimedia camera');
         const recording = await command('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`new Promise((resolve,reject)=>{
             const canvas=document.createElement('canvas');canvas.width=160;canvas.height=120;
@@ -654,9 +921,9 @@ try {
             picker.files=selection.files;
             picker.dispatchEvent(new Event('change',{bubbles:true}));
         })()`);
-        await waitFor("document.querySelector('#inboxShareModal video')?.readyState>=1",'selected video preview');
-        await evaluate("document.querySelector('#inboxShareModal video').play()");
-        await waitFor("document.querySelector('#inboxShareModal video').currentTime>0.1",'video preview playback');
+        await waitFor("document.querySelector('.inbox-stage-card video')?.readyState>=1",'selected video preview');
+        await evaluate("document.querySelector('.inbox-stage-card video').play()");
+        await waitFor("document.querySelector('.inbox-stage-card video').currentTime>0.1",'video preview playback');
         if(evidence)await writeFile(join(evidence,'vista-video.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
         await send('QA multimedia video');
 
@@ -1104,7 +1371,7 @@ try {
     }
     if(errors.length)throw Error(errors.join('\n'));
 } catch (error) {
-    if(!['QA_MEDIA_COMPLETE','QA_EVENTS_COMPLETE','QA_NAVIGATION_COMPLETE','QA_THREADS_CATALOG_COMPLETE','QA_MAIL_CENTER_COMPLETE','QA_EMAIL_API_VISUAL_COMPLETE'].includes(error.message)){console.error(error);process.exitCode=1;}
+    if(!['QA_MEDIA_COMPLETE','QA_EVENTS_COMPLETE','QA_NAVIGATION_COMPLETE','QA_THREADS_CATALOG_COMPLETE','QA_MAIL_CENTER_COMPLETE','QA_EMAIL_API_VISUAL_COMPLETE','QA_NIVO_PRESENCE_COMPLETE','QA_NIVO_UNIVERSAL_COMPLETE','QA_WEBCHAT_UNIVERSAL_COMPLETE','QA_CLIENTS_COMMERCIAL_COMPLETE','QA_WHATSAPP_FACTOR_COMPLETE','QA_INLINE_COMPOSER_COMPLETE'].includes(error.message)){console.error(error);process.exitCode=1;}
 } finally {
     // Close the complete browser before deleting the profile, including Chromium's child processes.
     if (command && ws?.readyState === WebSocket.OPEN) {
@@ -1121,3 +1388,5 @@ try {
     }
     await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
+// Some Edge builds leave the DevTools socket referenced after closing the browser.
+if(nivoPresence||nivoUniversal||webchatUniversal||clientsCommercial||whatsAppFactor||inlineComposer)process.exit(process.exitCode??0);

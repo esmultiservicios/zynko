@@ -83,6 +83,14 @@ try {
     }catch(Throwable $e){error_log('ZYNKO Email API: '.get_class($e));}
     try {require_once $root.'/app/Services/IntegrationWebhooks.php';(new IntegrationWebhooks($pdo,$env,$root))->run();}
     catch(Throwable $e){error_log('ZYNKO outgoing webhooks: '.get_class($e));}
+    try {
+        require_once $root.'/app/Services/AccountWhatsAppFactor.php';
+        AccountWhatsAppFactor::clean($pdo);
+    }catch(Throwable $error){error_log('ZYNKO account challenge cleanup: '.get_class($error));}
+    try {
+        require_once $root.'/app/Support/InboxSendMedia.php';
+        InboxSendMedia::cleanUploads($pdo,$root);
+    }catch(Throwable $error){error_log('ZYNKO inbox upload cleanup: '.get_class($error));}
     try {require_once $root.'/app/Services/ChannelMetrics.php';require_once $root.'/app/Services/ChannelXOAuth.php';ChannelMetrics::markExpired($pdo);(new ChannelXOAuth($pdo,$root))->poll(3);} catch (Throwable $e) {error_log('ZYNKO channel authorization monitor: '.get_class($e));}
     if($infrastructureOk){
         try{$infrastructure->deliverPending();}

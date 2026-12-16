@@ -3,6 +3,25 @@ declare(strict_types=1);
 require_once __DIR__ . '/Environment.php';
 
 require_once __DIR__.'/../Services/AccountSecurity.php';
+require_once __DIR__.'/../Services/AccountWhatsAppFactor.php';
+
+function zynkoAccountWhatsApp(): AccountWhatsAppFactor
+{
+    static $factor;
+    $root=$GLOBALS['root'];
+    return $factor??=new AccountWhatsAppFactor(appDb(),zynkoAccountSecurity(),envConfig(zynkoEnvFile($root)),
+        static function(array $channel,string $template,string $name,string $phone,#[\SensitiveParameter] string $code)use($root):void{
+            require_once $root.'/app/Services/ChannelProviderGateway.php';
+            (new ChannelProviderGateway(appDb(),$root))->sendAccountAuthentication($channel,$template,$name,$phone,$code);
+        });
+}
+
+function zynkoHasRecoveryCodes(int $user): bool
+{
+    $query=appDb()->prepare('SELECT 1 FROM account_recovery_codes WHERE user_id=? AND consumed_at IS NULL LIMIT 1');
+    $query->execute([$user]);
+    return (bool)$query->fetchColumn();
+}
 
 function zynkoAccountSecurity(): AccountSecurity
 {
@@ -56,6 +75,13 @@ function zynkoSecurityPending(array $user, string $kind, bool $remember, string 
     if ($kind === 'enroll') {
         zynkoSecurityLibraries();
         $_SESSION['zynko_pending_login']['envelope'] = zynkoAccountSecurity()->encrypt(AccountSecurity::authenticator()->getSecret(), (int)$user['id']);
+    }else{
+        $factor=zynkoAccountWhatsApp();
+        $tenant=(int)$user['tenant_id'];$id=(int)$user['id'];
+        $profile=$factor->profile($tenant,$id);
+        $phone=$factor->phone($tenant,$id,$profile['phone_envelope']);
+        $_SESSION['zynko_pending_login']['factor_binding']=bin2hex(random_bytes(32));
+        $_SESSION['zynko_pending_login']['factor_mode']=$profile['preferred']==='whatsapp'&&$phone&&$factor->configuration($tenant,$user['role_code'])?'whatsapp':'totp';
     }
 }
 
@@ -158,11 +184,13 @@ function zynkoHandleAccountLogin(): void
 {
     global $root,$loginError;
     $action=$_POST['action']??'';
-    if (($_SERVER['REQUEST_METHOD']??'GET')==='POST' && in_array($action,['login','security_challenge','security_cancel_challenge'],true)) {
+    if (($_SERVER['REQUEST_METHOD']??'GET')==='POST' && in_array($action,['login','security_challenge','security_cancel_challenge','security_factor_select','security_whatsapp_send'],true)) {
         try {
             assertAuthCsrf();
             $security=zynkoAccountSecurity();
             if ($action==='security_cancel_challenge') {
+                $pending=$_SESSION['zynko_pending_login']??[];
+                if(isset($pending['factor_binding']))zynkoAccountWhatsApp()->invalidate($pending['tenant_id'],$pending['user_id'],'login',$pending['factor_binding']);
                 zynkoClearAuthentication(false);
                 header('Location: ?page=login');
                 exit;
@@ -173,7 +201,10 @@ function zynkoHandleAccountLogin(): void
                 $ip=(string)($_SERVER['REMOTE_ADDR']??'');
                 if (!$security->allowAttempt('login-account',$email,12) || !$security->allowAttempt('login-ip',$ip,50)) throw new RuntimeException('Demasiados intentos. Inténtalo más tarde.');
                 $user=zynkoLoginUser($email);
-                if (!$user || !password_verify($password,$user['password_hash']) || in_array($user['tenant_status'],['suspended','closed'],true)) {
+                // Perform password work even when no account matched. This checksum is a public timing placeholder.
+                $dummyHash='$argon2id$v=19$m=65536,t=4,p=1$bzVML0VYSUF0WUozRkxHSg$F82nRivBHdGqoughN68ZqR6gBe+hE3fNkHyHkpXlmd0';
+                $passwordAccepted=password_verify($password,$user['password_hash']??$dummyHash);
+                if (!$user || !$passwordAccepted || in_array($user['tenant_status'],['suspended','closed'],true)) {
                     zynkoSecurityEvent(isset($user['id'])?(int)$user['id']:null,isset($user['tenant_id'])?(int)$user['tenant_id']:null,'login','failed');
                     throw new RuntimeException('Correo o contraseña incorrectos.');
                 }
@@ -195,13 +226,52 @@ function zynkoHandleAccountLogin(): void
                 unset($_SESSION['zynko_pending_login']);
                 throw new RuntimeException('Vuelve a ingresar tu correo y contraseña.');
             }
-            $_SESSION['zynko_pending_login']['attempts']++;
-            if (!$security->allowAttempt('factor',(string)$pending['user_id'],8)) throw new RuntimeException('Demasiados intentos. Inténtalo más tarde.');
             $user=zynkoLoginUser($pending['email']);
             if (!$user || (int)$user['id']!==$pending['user_id'] || (int)$user['tenant_id']!==$pending['tenant_id'] || in_array($user['tenant_status'],['suspended','closed'],true) || ($pending['password_revision']!==null && !hash_equals($pending['password_revision'],hash('sha256',$user['password_hash'])))) {
                 unset($_SESSION['zynko_pending_login']);
                 throw new RuntimeException('No se puede completar el acceso.');
             }
+            $ip=(string)($_SERVER['REMOTE_ADDR']??'');
+            $mode=$pending['factor_mode']??'totp';
+            $binding=$pending['factor_binding']??'';
+            if($action==='security_factor_select'||$action==='security_whatsapp_send'){
+                if($pending['kind']!=='verify'||$binding==='')throw new RuntimeException('Método no disponible.');
+                $factor=zynkoAccountWhatsApp();
+                if($action==='security_factor_select'){
+                    $choice=(string)($_POST['factor_method']??'');
+                    if(!in_array($choice,['totp','recovery','whatsapp'],true))throw new RuntimeException('Método no disponible.');
+                    if($choice==='recovery'&&!zynkoHasRecoveryCodes($pending['user_id']))
+                        throw new RuntimeException('Método no disponible.');
+                    if($choice==='whatsapp'){
+                        $profile=$factor->profile($pending['tenant_id'],$pending['user_id']);
+                        if(!$factor->phone($pending['tenant_id'],$pending['user_id'],$profile['phone_envelope'])
+                            ||!$factor->configuration($pending['tenant_id'],$user['role_code']))
+                            throw new RuntimeException(AccountWhatsAppFactor::PROVIDER_UNAVAILABLE);
+                    }
+                    if($mode==='whatsapp'&&$choice!=='whatsapp'){
+                        $factor->invalidate($pending['tenant_id'],$pending['user_id'],'login',$binding);
+                        unset($_SESSION['zynko_pending_login']['whatsapp_mask']);
+                    }
+                    $_SESSION['zynko_pending_login']['factor_mode']=$choice;
+                }else{
+                    if($mode!=='whatsapp')throw new RuntimeException('Método no disponible.');
+                    try{
+                        $mask=$factor->issue($pending['tenant_id'],$pending['user_id'],$user['role_code'],'login',$binding,$ip);
+                        $_SESSION['zynko_pending_login']['whatsapp_mask']=$mask;
+                        zynkoSecurityEvent($pending['user_id'],$pending['tenant_id'],'whatsapp_otp_request','accepted');
+                    }catch(Throwable $error){
+                        if($error->getMessage()===AccountWhatsAppFactor::PROVIDER_UNAVAILABLE)
+                            unset($_SESSION['zynko_pending_login']['whatsapp_mask']);
+                        zynkoSecurityEvent($pending['user_id'],$pending['tenant_id'],'whatsapp_otp_request','failed');
+                        throw $error;
+                    }
+                }
+                header('Location: ?page=login');
+                exit;
+            }
+            $_SESSION['zynko_pending_login']['attempts']++;
+            if (!$security->allowAttempt('factor',(string)$pending['user_id'],8)||!$security->allowAttempt('factor-ip',$ip,50))
+                throw new RuntimeException('Demasiados intentos. Inténtalo más tarde.');
             zynkoSecurityLibraries();
             $code=(string)($_POST['verification_code']??'');
             if ($pending['kind']==='enroll') {
@@ -212,10 +282,14 @@ function zynkoHandleAccountLogin(): void
                     appDb()->prepare('UPDATE user_sessions SET revoked_at=NOW() WHERE user_id=? AND revoked_at IS NULL')->execute([$pending['user_id']]);
                     $_SESSION['zynko_new_recovery_codes']=$codes;
                 }
+            } elseif($mode==='whatsapp'){
+                $method=$binding!==''&&zynkoAccountWhatsApp()->consume($pending['tenant_id'],$pending['user_id'],$user['role_code'],'login',$binding,$ip,$code)?'whatsapp':null;
             } else {
+                if($mode==='recovery'&&!preg_match('/^[a-f0-9]{32}$/iD',str_replace('-','',trim($code))))
+                    throw new RuntimeException(AccountWhatsAppFactor::WRONG_CODE);
                 $method=$security->verify($pending['user_id'],$code,time());
             }
-            zynkoSecurityEvent($pending['user_id'],$pending['tenant_id'],$method==='recovery'?'recovery_used':'second_factor',$method===null?'failed':'success');
+            zynkoSecurityEvent($pending['user_id'],$pending['tenant_id'],$method==='recovery'?'recovery_used':($mode==='whatsapp'?'whatsapp_otp_verify':'second_factor'),$method===null?'failed':'success');
             if ($method===null) throw new RuntimeException('El código es incorrecto, venció o ya fue utilizado.');
             if($method==='enrolled'){
                 zynkoSecurityEvent($pending['user_id'],$pending['tenant_id'],'security_confirm_setup','success');
@@ -285,7 +359,7 @@ function zynkoEnforceAccountFactors(): void
 
 function zynkoHandleSecuritySettings(): void
 {
-    global $root,$page;
+    global $root,$page,$releaseVersion;
     $user=$_SESSION['user'];
     $id=(int)$user['id'];
     $tenant=(int)$user['tenant_id'];
@@ -298,6 +372,7 @@ function zynkoHandleSecuritySettings(): void
     $returnPanel=match($action){
         'security_revoke_session','security_revoke_others'=>'sesiones',
         'security_recognize_device','security_forget_devices'=>'reconocidos',
+        'security_whatsapp_begin','security_whatsapp_resend','security_whatsapp_confirm','security_whatsapp_remove','security_whatsapp_cancel','security_factor_preferred'=>'metodos',
         default=>'',
     };
     $json=($_SERVER['HTTP_ACCEPT']??'')==='application/json';
@@ -305,7 +380,36 @@ function zynkoHandleSecuritySettings(): void
         assertAuthCsrf();
         if (zynkoIsImpersonating()) throw new RuntimeException('La seguridad de la cuenta se administra en la sesión personal.');
         if (!$security->allowAttempt('settings',(string)$id,10)) throw new RuntimeException('Demasiados intentos. Inténtalo más tarde.');
-        if ($action==='security_cancel_setup') {
+        if(in_array($action,['security_whatsapp_resend','security_whatsapp_confirm','security_whatsapp_cancel'],true)){
+            $factor=zynkoAccountWhatsApp();
+            $setup=$_SESSION['zynko_whatsapp_setup']??[];
+            $query=$db->prepare('SELECT password_hash FROM users WHERE id=?');
+            $query->execute([$id]);
+            if(($setup['tenant']??null)!==$tenant||($setup['user']??null)!==$id
+                ||($setup['session']??null)!==$sid||($setup['until']??0)<time()
+                ||!hash_equals($setup['password_revision'],hash('sha256',(string)$query->fetchColumn()))){
+                unset($_SESSION['zynko_whatsapp_setup']);
+                throw new RuntimeException('La configuración venció. Iníciala nuevamente.');
+            }
+            $ip=(string)($_SERVER['REMOTE_ADDR']??'');
+            if($action==='security_whatsapp_cancel'){
+                $factor->invalidate($tenant,$id,'setup',$setup['binding']);
+                unset($_SESSION['zynko_whatsapp_setup']);
+                $notice='Configuración cancelada.';
+            }elseif($action==='security_whatsapp_resend'){
+                $phone=$factor->phone($tenant,$id,$setup['phone_envelope']);
+                if(!$phone)throw new RuntimeException(AccountWhatsAppFactor::PROVIDER_UNAVAILABLE);
+                $factor->issue($tenant,$id,$user['role'],'setup',$setup['binding'],$ip,$phone);
+                $notice='Solicitud de código aceptada por WhatsApp.';
+            }else{
+                if(!$factor->consume($tenant,$id,$user['role'],'setup',$setup['binding'],$ip,(string)($_POST['verification_code']??'')))
+                    throw new RuntimeException(AccountWhatsAppFactor::WRONG_CODE);
+                unset($_SESSION['zynko_whatsapp_setup'],$_SESSION['zynko_security_recent']);
+                zynkoRevokeOtherAccountSessions($db,$id,$sid);
+                session_regenerate_id(true);
+                $notice='Número de WhatsApp verificado.';
+            }
+        }elseif ($action==='security_cancel_setup') {
             unset($_SESSION['zynko_security_setup']);
             $notice='Configuración cancelada.';
         } elseif ($action==='security_confirm_setup') {
@@ -335,6 +439,41 @@ function zynkoHandleSecuritySettings(): void
             if (!password_verify((string)($_POST['current_password']??''),$hash)) throw new RuntimeException('La contraseña actual es incorrecta.');
             $code=(string)($_POST['verification_code']??'');
             switch ($action) {
+                case 'security_whatsapp_begin':
+                case 'security_whatsapp_remove':
+                case 'security_factor_preferred':
+                    zynkoSecurityLibraries();
+                    if(!$sid||!$security->hasAuthenticator($id)||!preg_match('/^[0-9]{6}$/D',$code)
+                        ||!$security->allowAttempt('factor',(string)$id,8)||$security->verify($id,$code,time())!=='totp')
+                        throw new RuntimeException('El segundo factor es incorrecto o venció.');
+                    $factor=zynkoAccountWhatsApp();
+                    if($action==='security_whatsapp_begin'){
+                        $phone=trim((string)($_POST['whatsapp_phone']??''));
+                        if(($_POST['whatsapp_consent']??'')!=='1')throw new RuntimeException('Autoriza el envío de códigos a tu número de WhatsApp.');
+                        $binding=bin2hex(random_bytes(32));
+                        $factor->issue($tenant,$id,$user['role'],'setup',$binding,(string)($_SERVER['REMOTE_ADDR']??''),$phone);
+                        $phone=ltrim($phone,'+');
+                        $_SESSION['zynko_whatsapp_setup']=['binding'=>$binding,'tenant'=>$tenant,'user'=>$id,'session'=>$sid,
+                            'password_revision'=>hash('sha256',$hash),'until'=>time()+600,'mask'=>AccountWhatsAppFactor::mask($phone),
+                            'phone_envelope'=>$security->encrypt("whatsapp-2fa:$tenant:$phone",$id)];
+                        $notice='Solicitud de código aceptada por WhatsApp.';
+                    }elseif($action==='security_whatsapp_remove'){
+                        $factor->manage($tenant,$id,'totp',true);
+                        if(isset($_SESSION['zynko_whatsapp_setup']['binding']))
+                            $factor->invalidate($tenant,$id,'setup',$_SESSION['zynko_whatsapp_setup']['binding']);
+                        unset($_SESSION['zynko_whatsapp_setup'],$_SESSION['zynko_security_recent']);
+                        zynkoRevokeOtherAccountSessions($db,$id,$sid);
+                        session_regenerate_id(true);
+                        $notice='Número de WhatsApp retirado.';
+                    }else{
+                        $preferred=(string)($_POST['factor_method']??'');
+                        if($preferred==='whatsapp'&&(!$factor->configuration($tenant,$user['role'])
+                            ||!$factor->phone($tenant,$id,$factor->profile($tenant,$id)['phone_envelope'])))
+                            throw new RuntimeException('Método no disponible.');
+                        $factor->manage($tenant,$id,$preferred);
+                        $notice='Método preferido guardado.';
+                    }
+                    break;
                 case 'security_recognize_device':
                 case 'security_forget_devices':
                     if($action==='security_recognize_device'&&!$security->hasAuthenticator($id)){
@@ -474,7 +613,7 @@ function zynkoHandleSecuritySettings(): void
         header('Location: '.$location);
         exit;
     } catch (Throwable $e) {
-        zynkoSecurityEvent($id,$tenant,in_array($action,['security_reauthenticate','security_cancel_setup','security_confirm_setup','security_begin_setup','security_begin_replace','security_admin_recovery','security_regenerate','security_disable','security_password','security_revoke_session','security_revoke_others','security_policy','security_recognize_device','security_forget_devices'],true)?$action:'security_invalid','failed');
+        zynkoSecurityEvent($id,$tenant,in_array($action,['security_reauthenticate','security_cancel_setup','security_confirm_setup','security_begin_setup','security_begin_replace','security_admin_recovery','security_regenerate','security_disable','security_password','security_revoke_session','security_revoke_others','security_policy','security_recognize_device','security_forget_devices','security_whatsapp_begin','security_whatsapp_resend','security_whatsapp_confirm','security_whatsapp_remove','security_whatsapp_cancel','security_factor_preferred'],true)?$action:'security_invalid','failed');
         $expected=$e instanceof RuntimeException && !$e instanceof PDOException;
         $message=$expected?$e->getMessage():'No se pudo completar la operación.';
         $badPassword=$message==='La contraseña actual es incorrecta.';
@@ -527,6 +666,15 @@ function zynkoSecuritySettingsText(string $message): string
         'El código es incorrecto o la configuración ya se completó.'=>'The code is incorrect or setup is already complete.',
         'El código es incorrecto, venció o ya fue utilizado.'=>'The code is incorrect, expired, or already used.',
         'El segundo factor es incorrecto o venció.'=>'The second factor is incorrect or expired.',
+        'Método no disponible.'=>'Method unavailable.',
+        AccountWhatsAppFactor::PROVIDER_UNAVAILABLE=>'WhatsApp is unavailable. Use an authorized method.',
+        'Espera 60 segundos entre solicitudes.'=>'Wait 60 seconds between requests.',
+        'Introduce un número internacional válido.'=>'Enter a valid international number.',
+        'Autoriza el envío de códigos a tu número de WhatsApp.'=>'Authorize delivery of codes to your WhatsApp number.',
+        'Solicitud de código aceptada por WhatsApp.'=>'WhatsApp accepted the code request.',
+        'Número de WhatsApp verificado.'=>'WhatsApp number verified.',
+        'Número de WhatsApp retirado.'=>'WhatsApp number removed.',
+        'Método preferido guardado.'=>'Preferred method saved.',
         'La verificación en dos pasos ya está activa.'=>'Two-step verification is already enabled.',
         'Configuración cancelada.'=>'Setup canceled.',
         'Verificación en dos pasos activada.'=>'Two-step verification enabled.',

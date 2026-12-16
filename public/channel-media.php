@@ -40,9 +40,10 @@ try{
  $f=(json_decode((string)$ch['media_json'],true)?:[])[$index]??null;if(!is_array($f))throw new RuntimeException();
  [$stream,$size,$mime]=InboxMedia::source($pdo,$root,$ch,$f);
  $play=InboxMedia::mime($mime)!=='';
+ $pdf=$mime==='application/pdf';
  if(!$play&&!preg_match('#^(image/(jpeg|png|gif|webp)|application/pdf)$#iD',$mime))$mime='application/octet-stream';
  $download=isset($_GET['download']);
- if(isset($_GET['inline'])&&($download||!$play)){
+ if(isset($_GET['inline'])&&($download||(!$play&&!$pdf))){
     http_response_code(415);
     exit;
  }
@@ -52,5 +53,5 @@ try{
         VALUES(?,?,?,?,?)')->execute([$tid,$ch['media_conversation_id'],$uid,'message_attachment_download',
         json_encode(['message_id'=>$mid,'index'=>$index],JSON_THROW_ON_ERROR)]);
  }
- header('Content-Type: '.$mime);header('Content-Disposition: '.(($play||str_starts_with($mime,'image/')||$mime==='application/pdf')&&!$download?'inline':'attachment').'; filename="'.$name.'"');InboxMedia::send($stream,$size,$play);
+ header('Content-Type: '.$mime);header('Content-Disposition: '.(($play||str_starts_with($mime,'image/')||$pdf)&&!$download?'inline':'attachment').'; filename="'.$name.'"');InboxMedia::send($stream,$size,$play||$pdf);
 }catch(Throwable $e){http_response_code(404);}

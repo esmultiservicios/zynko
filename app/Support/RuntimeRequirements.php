@@ -116,6 +116,9 @@ final class ZynkoRuntimeRequirements
             $add('clock','Desfase PHP/MySQL ≤ 2 s',$lag.' s',$lag<=2,'Comprueba reloj y estado NTP del host. Esta medición no certifica sincronía con una fuente externa.');
             if($schema){
                 $expected=['account_authenticators'=>['secret_envelope','last_step'],'account_recovery_codes'=>['consumed_at'],
+                    'account_whatsapp_methods'=>['preferred','phone_envelope'],
+                    'channel_message_receipts'=>['attachment_index'],
+                    'account_whatsapp_challenges'=>['binding_hash','nonce','digest','target_envelope','expires_at','resend_after','attempts','state'],
                     'account_recognized_devices'=>['token_hash','expires_at'],'channel_webhook_health'=>['last_received_at','last_reason'],'channel_webhook_batches'=>['received_at','details_json'],
                     'password_reset_tokens'=>['token_hash','expires_at','used_at'],
                     'api_keys'=>['key_prefix','key_hash','expires_at','revoked_at','channel_id','delivery_mode','integration_id'],
@@ -125,7 +128,12 @@ final class ZynkoRuntimeRequirements
                     'api_idempotency'=>['tenant_id','idempotency_key','response_json','http_status'],
                     'plans'=>['distinct_external_types'],
                     'conversations'=>['api_only'],
-                    'webchat_visitors'=>['token_expires_at','token_rotated_at','token_generation','previous_token_digest','previous_token_until'],
+                    'contacts'=>['commercial_archived_at','commercial_revision','commercial_request_key'],
+                    'conversation_followups'=>['contact_id','scheduled_zone','request_key','replaces_id'],
+                    'commercial_interests'=>['tenant_id','contact_id','solution_id'],
+                    'commercial_opportunities'=>['tenant_id','contact_id','state','revision','request_key'],
+                    'webchat_installations'=>['application_code','profile_json'],
+                    'webchat_visitors'=>['token_expires_at','token_rotated_at','token_generation','previous_token_digest','previous_token_until','installation_id'],
                     'whatsapp_ai_call_profiles'=>['tenant_id','channel_id','voice_name','handoff_enabled'],
                     'whatsapp_ai_calls'=>['tenant_id','channel_id','external_call_id','status'],
                     'service_incidents'=>['started_at','tenant_id'],'user_sessions'=>['last_active_epoch'],
@@ -144,12 +152,20 @@ final class ZynkoRuntimeRequirements
                 $q=$db->prepare('SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
                     AND TABLE_NAME=? AND INDEX_NAME=? AND SUB_PART IS NULL ORDER BY SEQ_IN_INDEX');
                 $indexes=[
+                    ['account_whatsapp_methods','PRIMARY',['tenant_id','user_id']],
+                    ['account_whatsapp_challenges','PRIMARY',['tenant_id','user_id','purpose']],
+                    ['account_whatsapp_challenges','idx_wa_challenge_expiry',['expires_at']],
+                    ['account_auth_attempts','idx_account_attempts_window',['window_number']],
                     ['agent_presence','idx_agent_presence_status',['tenant_id','status','updated_at']],
                     ['conversations','idx_conv_archived',['tenant_id','archived_at']],
                     ['conversations','idx_conv_deleted',['tenant_id','deleted_at']],
                     ['quick_replies','idx_qr_tenant',['tenant_id','active']],
                     ['webchat_security_events','idx_wc_security_ip_created',['tenant_id','ip_hash','created_at']],
                     ['webchat_security_events','idx_wc_security_body_created',['tenant_id','body_hash','created_at']],
+                    ['contacts','uq_commercial_contact_request',['tenant_id','commercial_request_key']],
+                    ['conversation_followups','uq_followup_request',['tenant_id','request_key']],
+                    ['commercial_opportunities','uq_opportunity_request',['tenant_id','request_key']],
+                    ['webchat_installations','uq_widget_domain',['widget_id','domain','application_code']],
                 ];
                 foreach($indexes as [$table,$index,$columns]){
                     $q->execute([$table,$index]);

@@ -139,3 +139,10 @@ Configuración recomendada:
 Para validar por separado el checkout candidato, la separación del DocumentRoot, los cambios locales y las dependencias, está disponible `bin/cpanel-preflight.sh`. Este preflight rechaza configuraciones `skip-worktree` en las reglas de acceso y no publica archivos.
 
 El orquestador llama al publicador existente desde **Deploy HEAD Commit**. La tarea espera el resultado y devuelve su código de salida. Si la cola sigue mostrando el intento en curso después de que termine la tarea, correlaciona el registro del despliegue con el de la cola. La Terminal queda para el alta inicial y los diagnósticos o recuperaciones excepcionales.
+### Clientes y NIVO Web Chat Universal
+
+Con el candidato separado y las escrituras pausadas, aplique el SQL oficial `database/upgrade-omnichannel.sql`. Incluye los dos bloques finales **NIVO Web Chat Universal** y **Cliente 360 y agenda comercial**. Son cambios manuales verificados por el manifiesto. Conserve el Cron existente de `bin/inbox-followups.php` cada minuto. Tras el preflight del candidato, compruebe directorio, ficha, agenda y un aviso interno. La prueba de correo o WhatsApp requiere destinos autorizados separados del prospecto. [Operación de Clientes ES/EN](CLIENTES_COMERCIAL.md).
+
+### Verificación en dos pasos por WhatsApp
+
+Aplique el bloque **Account authentication by WhatsApp** del mismo SQL y confirme el preflight. Conserve el Cron vigente de Service Monitor. El 2FA por WhatsApp se habilita por empresa y roles desde la configuración externa. Verifique TOTP y los códigos de recuperación al activar el candidato. La aceptación de WhatsApp requiere una línea Cloud API autorizada y comprobar una entrega con su plantilla Authentication aprobada. [Configuración y operación ES/EN](SEGURIDAD_2FA.md).

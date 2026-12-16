@@ -147,7 +147,8 @@ final class ZynkoDeploymentMigrations
         }
         if(isset($manifest['manual_email_api_sha256'])){
             $start=strpos($newSql,"\n\n-- Email API queue and immutable templates.");
-            $manual=$start===false?'':substr($newSql,$start+1);
+            $webchatStart=strpos($newSql,"\n-- NIVO Web Chat Universal.");
+            $manual=$start===false?'':substr($newSql,$start+1,$webchatStart===false?null:$webchatStart-$start-1);
             if(!$manual||hash('sha256',$manual)!==$manifest['manual_email_api_sha256'])
                 throw new DomainException('Cambió el delta de Email API.');
             $db->query('SELECT request_id,state,expires_at FROM email_api_requests WHERE 1=0');
@@ -155,6 +156,38 @@ final class ZynkoDeploymentMigrations
             $db->query('SELECT request_row_id,state FROM email_api_events WHERE 1=0');
             $expectedTail.=$manual;
             if(str_contains($oldSql,$manual))$historicalTail.=$manual;
+            else ++$newSteps;
+        }
+        $commercialStart=strpos($newSql,"\n-- Cliente 360 y agenda comercial");
+        $otpStart=strpos($newSql,"\n-- Account authentication by WhatsApp.");
+        $composerStart=strpos($newSql,"\n-- Inbox composer attachment receipts.");
+        $recentSections=[
+            ['manual_webchat_universal_sha256',$webchatStart??false,$commercialStart,[
+                'SELECT application_code,profile_json FROM webchat_installations WHERE 1=0',
+                'SELECT installation_id FROM webchat_visitors WHERE 1=0',
+            ]],
+            ['manual_client_directory_sha256',$commercialStart,$otpStart,[
+                'SELECT commercial_revision,commercial_request_key,commercial_archived_at FROM contacts WHERE 1=0',
+                'SELECT contact_id,scheduled_zone,request_key,replaces_id FROM conversation_followups WHERE 1=0',
+                'SELECT contact_id,solution_id FROM commercial_interests WHERE 1=0',
+                'SELECT contact_id,responsible_id,state,revision FROM commercial_opportunities WHERE 1=0',
+            ]],
+            ['manual_whatsapp_2fa_sha256',$otpStart,$composerStart,[
+                'SELECT tenant_id,user_id,preferred,phone_envelope FROM account_whatsapp_methods WHERE 1=0',
+                'SELECT binding_hash,nonce,digest,target_envelope,expires_at,resend_after,attempts,state FROM account_whatsapp_challenges WHERE 1=0',
+            ]],
+            ['manual_inbox_composer_sha256',$composerStart,false,[
+                'SELECT attachment_index FROM channel_message_receipts WHERE 1=0',
+            ]],
+        ];
+        foreach($recentSections as [$key,$start,$end,$checks]){
+            if(!isset($manifest[$key]))continue;
+            $section=$start===false?'':substr($newSql,$start,$end===false?null:$end-$start);
+            if(!$section||!hash_equals($manifest[$key],hash('sha256',$section)))
+                throw new DomainException('Cambió el delta manual de Web Chat, Clientes o autenticación.');
+            foreach($checks as $check)$db->query($check);
+            $expectedTail.=$section;
+            if(str_contains($oldSql,$section))$historicalTail.=$section;
             else ++$newSteps;
         }
         $baseLength=strlen($newSql)-strlen($expectedTail);

@@ -1400,3 +1400,98 @@ CREATE TABLE IF NOT EXISTS email_api_events (
  KEY idx_email_event_request (request_row_id,id),
  CONSTRAINT fk_email_event_request FOREIGN KEY (request_row_id) REFERENCES email_api_requests(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- NIVO Web Chat Universal. Existing profiles inherit defaults and keep their embed keys.
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_installations' AND COLUMN_NAME='application_code'),
+ 'SELECT 1','ALTER TABLE webchat_installations ADD COLUMN application_code VARCHAR(32) NOT NULL DEFAULT ''web''');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_installations' AND COLUMN_NAME='profile_json'),
+ 'SELECT 1','ALTER TABLE webchat_installations ADD COLUMN profile_json JSON NULL');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = CASE
+ WHEN EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_installations' AND INDEX_NAME='uq_widget_domain' AND COLUMN_NAME='application_code') THEN 'SELECT 1'
+ WHEN EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_installations' AND INDEX_NAME='uq_widget_domain') THEN 'ALTER TABLE webchat_installations DROP INDEX uq_widget_domain, ADD UNIQUE INDEX uq_widget_domain(widget_id,domain,application_code)'
+ ELSE 'ALTER TABLE webchat_installations ADD UNIQUE INDEX uq_widget_domain(widget_id,domain,application_code)' END;
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='webchat_visitors' AND COLUMN_NAME='installation_id'),
+ 'SELECT 1','ALTER TABLE webchat_visitors ADD COLUMN installation_id BIGINT UNSIGNED NULL');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+
+-- Cliente 360 y agenda comercial
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='contacts' AND COLUMN_NAME='commercial_archived_at'),
+ 'SELECT 1','ALTER TABLE contacts ADD COLUMN commercial_archived_at DATETIME NULL');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='contacts' AND COLUMN_NAME='commercial_revision'),
+ 'SELECT 1','ALTER TABLE contacts ADD COLUMN commercial_revision INT UNSIGNED NOT NULL DEFAULT 1');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='contacts' AND COLUMN_NAME='commercial_request_key'),
+ 'SELECT 1','ALTER TABLE contacts ADD COLUMN commercial_request_key CHAR(32) CHARACTER SET ascii NULL');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_followups' AND COLUMN_NAME='contact_id'),
+ 'SELECT 1','ALTER TABLE conversation_followups ADD COLUMN contact_id BIGINT UNSIGNED NULL');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_followups' AND COLUMN_NAME='scheduled_zone'),
+ 'SELECT 1','ALTER TABLE conversation_followups ADD COLUMN scheduled_zone VARCHAR(64) NULL');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_followups' AND COLUMN_NAME='request_key'),
+ 'SELECT 1','ALTER TABLE conversation_followups ADD COLUMN request_key CHAR(32) CHARACTER SET ascii NULL');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_followups' AND COLUMN_NAME='replaces_id'),
+ 'SELECT 1','ALTER TABLE conversation_followups ADD COLUMN replaces_id BIGINT UNSIGNED NULL');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='contacts' AND INDEX_NAME='uq_commercial_contact_request'),
+ 'SELECT 1','ALTER TABLE contacts ADD UNIQUE INDEX uq_commercial_contact_request(tenant_id,commercial_request_key)');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='contacts' AND INDEX_NAME='idx_commercial_directory'),
+ 'SELECT 1','ALTER TABLE contacts ADD INDEX idx_commercial_directory(tenant_id,commercial_archived_at,id)');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_followups' AND INDEX_NAME='uq_followup_request'),
+ 'SELECT 1','ALTER TABLE conversation_followups ADD UNIQUE INDEX uq_followup_request(tenant_id,request_key)');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_followups' AND INDEX_NAME='idx_followup_contact'),
+ 'SELECT 1','ALTER TABLE conversation_followups ADD INDEX idx_followup_contact(tenant_id,contact_id,status,follow_up_at)');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='conversation_followups' AND COLUMN_NAME='conversation_id' AND IS_NULLABLE='NO'),
+ 'ALTER TABLE conversation_followups MODIFY conversation_id BIGINT UNSIGNED NULL','SELECT 1');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+CREATE TABLE IF NOT EXISTS commercial_interests (
+ tenant_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL, solution_id BIGINT UNSIGNED NOT NULL,
+ PRIMARY KEY(tenant_id,contact_id,solution_id), INDEX idx_interest_solution(tenant_id,solution_id,contact_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+CREATE TABLE IF NOT EXISTS commercial_opportunities (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, contact_id BIGINT UNSIGNED NOT NULL,
+ solution_id BIGINT UNSIGNED NOT NULL, responsible_id BIGINT UNSIGNED NOT NULL, title VARCHAR(160) NOT NULL,
+ state ENUM('open','proposal','won','lost','archived') NOT NULL DEFAULT 'open', tentative_date DATE NULL,
+ note VARCHAR(500) NULL, revision INT UNSIGNED NOT NULL DEFAULT 1, request_key CHAR(32) CHARACTER SET ascii NOT NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ UNIQUE KEY uq_opportunity_request(tenant_id,request_key), INDEX idx_opportunity_contact(tenant_id,contact_id,state,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Account authentication by WhatsApp.
+CREATE TABLE IF NOT EXISTS account_whatsapp_methods (
+    tenant_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
+    preferred ENUM('totp','google','microsoft','whatsapp') NOT NULL DEFAULT 'totp',
+    phone_envelope VARBINARY(255) NULL,
+    PRIMARY KEY(tenant_id,user_id),
+    FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS account_whatsapp_challenges (
+    tenant_id BIGINT UNSIGNED NOT NULL, user_id BIGINT UNSIGNED NOT NULL,
+    purpose ENUM('setup','login') NOT NULL,
+    binding_hash CHAR(64) CHARACTER SET ascii NULL,
+    nonce CHAR(32) CHARACTER SET ascii NULL,
+    digest BINARY(32) NULL, target_envelope VARBINARY(255) NULL,
+    expires_at BIGINT UNSIGNED NOT NULL DEFAULT 0, resend_after BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    state ENUM('sending','accepted','failed','used') NOT NULL DEFAULT 'failed',
+    PRIMARY KEY(tenant_id,user_id,purpose), KEY idx_wa_challenge_expiry(expires_at),
+    FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Inbox composer attachment receipts.
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='channel_message_receipts' AND COLUMN_NAME='attachment_index'),
+ 'SELECT 1','ALTER TABLE channel_message_receipts ADD COLUMN attachment_index SMALLINT UNSIGNED NULL');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;

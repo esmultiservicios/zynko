@@ -205,8 +205,10 @@ final class NotificationService
                 'logo_url' => !empty($branding['logo_path'])
                     ? $base . '/' . ltrim((string)$branding['logo_path'], '/')
                     : '',
-                'app_url' => $base . '/?page=' . ($event === 'message' || $event === 'handoff' ? 'inbox' : 'dashboard')
-                    . (isset($meta['followup_conversation'])?'&conversation='.(int)$meta['followup_conversation']:''),
+                'app_url' => $base . (!empty($meta['followup_contact']) && empty($meta['followup_conversation'])
+                    ? '/?page=clients&contact='.(int)$meta['followup_contact'].'#client-activities'
+                    : '/?page=' . ($event === 'message' || $event === 'handoff' ? 'inbox' : 'dashboard')
+                        . (!empty($meta['followup_conversation'])?'&conversation='.(int)$meta['followup_conversation']:'')),
             ],
             $event === 'login' ? 'SEGURIDAD' : strtoupper($event)
         );

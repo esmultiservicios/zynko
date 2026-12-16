@@ -1,0 +1,28 @@
+.security-otp-check {margin-block:16px;text-align:center;min-width:0}
+.security-otp-check>form {margin-block:12px}
+.security-otp-heading {display:grid;gap:8px;justify-items:center;margin-block:12px}
+.security-otp-heading h1,.security-otp-heading p {margin:0}
+.auth .security-otp-heading h1 {font-size:1.2rem;line-height:1.35}
+.security-otp-icon {display:grid;place-items:center;width:48px;height:48px;border-radius:50%;color:var(--accent,#008e82);background:color-mix(in srgb,var(--accent,#008e82) 14%,transparent);font-size:22px}
+.security-otp-field {display:grid;min-width:0;gap:6px;text-align:start}
+.security-otp-input {position:relative;display:block;min-width:0}
+.security-otp-input input {width:100%;min-height:42px}
+.security-otp-input .security-otp-slots {display:none}
+.security-otp-input.is-enhanced input {position:absolute;inset:0;height:100%;opacity:0;cursor:text}
+.security-otp-input.is-enhanced .security-otp-slots {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;pointer-events:none}
+.security-otp-slots span {display:grid;place-items:center;min-height:42px;border:1px solid var(--line);border-radius:7px;color:var(--text);font-weight:700}
+.security-otp-input:focus-within .security-otp-slots {outline:2px solid var(--accent,#008e82);outline-offset:3px;border-radius:7px}
+.security-otp-alternatives {border-block-start:1px solid var(--line);padding-block-start:12px;text-align:start}
+.security-otp-alternatives summary {cursor:pointer;color:var(--accent,#008e82);font-weight:650}
+.security-otp-alternatives form {display:flex;gap:8px;flex-wrap:wrap;margin-block-start:10px}
+.security-otp-check .security-otp-alternatives button,.security-otp-check .security-otp-cancel {width:auto}
+.security-method-list .security-center-label small {display:block}
+.security-method-list .security-center-row {cursor:default}
+.security-method-list .security-center-row+.security-center-row {border-top:1px solid var(--line)}
+.security-method-list {margin-block:12px}
+#metodos .security-method-actions {display:grid;gap:8px}
+#metodos .security-method-actions>details>summary {display:flex;align-items:center;gap:8px;padding:8px 12px;min-height:40px;border:1px solid var(--line);border-radius:10px;cursor:pointer}
+#metodos .security-method-actions>details>summary::after {content:'▾';margin-inline-start:auto;color:var(--muted)}
+#metodos .security-method-actions>details[open]>summary::after {transform:rotate(180deg)}
+#metodos .security-method-actions .security-actions>a {color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+.modal-shell.security-modal#metodos {--security-modal-width:525px;--security-modal-height:580px}

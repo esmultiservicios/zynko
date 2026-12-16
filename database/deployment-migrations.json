@@ -1,7 +1,7 @@
 {
     "baseline_sha256": "3e5d99300da19eab5e21c3d2971a0760ca6b0fb16cf5277a629fa346d1827e5a",
-    "upgrade_sha256": "060534553f20a2e8efbd698a8e25764a4714f4224c3eb4ec86465152fe805903",
-    "schema_sha256": "f364383c6c748b57d556798357621c4d9b4e401c84cbfe0824e9309945fd5a4d",
+    "upgrade_sha256": "fc2b467cf24d8e9786168b89f030f6eaccbbf0c9082d4866d400c7b5116bef23",
+    "schema_sha256": "6c5222f4cc4d52b660c9fda93287c28af274d3f699ce45d63d01df3c382063ef",
     "steps": [],
     "manual_coexistence_sha256": "285911ced32e51c7dbc46ca0da2059b64871c7835c7c6ca957e44359c7e0be34",
     "manual_inbox_trace_sha256": "ecfb0ac1d7e4283348ec08c778a15bef5f121b87af86279c983ece236381a1e0",
@@ -12,5 +12,9 @@
     "manual_threads_sha256": "ec8220c38e6d34c6f8d49c64c4555872c29e512340ee5a00af2adc8e46ca64e9",
     "manual_api_integration_sha256": "19744dc97b4dc26cca113541543e7f19576f895bd928fe2935a80a74ea8c7e78",
     "manual_integration_events_sha256": "12775d630c55d42c02263d4a52273b75012274a1a7a849d7e52cdcbb05819b2f",
-    "manual_email_api_sha256": "7ba2b773db1d68bdaf065bef8a08c6653ecad1369a8f0b03b79c0f69b00b72f1"
+    "manual_email_api_sha256": "7ba2b773db1d68bdaf065bef8a08c6653ecad1369a8f0b03b79c0f69b00b72f1",
+    "manual_webchat_universal_sha256": "eb71f53400ad86977d9fcd065e3ab49cf4f32d0ed71025d0b5cb875e56505fd3",
+    "manual_client_directory_sha256": "6e60bac2baecd57962c0a1c0c81e8ca2a1ad67102c9ea3f9bca12a8e045b8740",
+    "manual_whatsapp_2fa_sha256": "7795726d532055e651afe3e4818874961e272c0410eedea7fb405e50b67486bf",
+    "manual_inbox_composer_sha256": "6ac0df5db70e6062abee8e35fba7ee63622a089863b0eb1c3262265ac3867030"
 }

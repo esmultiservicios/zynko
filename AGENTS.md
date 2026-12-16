@@ -93,7 +93,7 @@
 - Compartir la recuperación local de NIVO entre el asistente, los flujos publicados y la simulación. Identificar fuentes aprobadas, identidad y fichas activas de la empresa por separado. Mostrar el estado de recuperación en Seguimiento sin referencias privadas ni credenciales. Validar con el catálogo real en solo lectura y declarar el alcance de los proveedores externos.
 
 ## Referencias temporales
-- Mantener .codex-attachments/ fuera de Git y del producto. Retirar las copias temporales identificadas al terminar de consultarlas. Guardar las evidencias de QA bajo Laragon, en un directorio fuera del repositorio y de publicación. Comprobar los archivos rastreados y el estado de Git antes de entregar. No incorporar capturas temporales, audios de clientes, respaldos ni datos privados.
+- Mantener .codex-attachments/ fuera de Git y del producto. Retirar las copias temporales identificadas al terminar de consultarlas. Guardar las evidencias de QA relevantes en `C:/laragon/www/zynko/storage/qa-evidence`, excluido de Git y de publicación. Comprobar los archivos rastreados y el estado de Git antes de entregar. No incorporar capturas temporales, audios de clientes, respaldos ni datos privados.
 
 
 ## Configuración de canales y teclado
@@ -115,3 +115,9 @@
 
 - En cada mejora que cambie una función, ruta, permiso, integración, estado o diagnóstico, actualiza en la misma entrega el centro público de documentación, la guía administrativa, las ayudas contextuales y los contratos afectados, en español e inglés. Documenta las rutas reales, requisitos, pasos, estados observables, recuperación y límites. Conserva el historial y diferencia disponibilidad técnica de aceptación productiva.
 - Actualiza las fuentes aprobadas de NIVO que expliquen la mejora y verifica el recorrido con el motor local, incluyendo una pregunta de seguimiento, idioma, permisos, plan y aislamiento empresarial. Usa el catálogo compartido para las guías públicas. Mantén las instrucciones privadas, credenciales y datos de clientes fuera de las fuentes. Conserva las decisiones editoriales y registra cualquier aprobación o actualización pendiente.
+
+## Retención y limpieza automática
+
+- Definir la vigencia y retención de cada desafío, solicitud temporal, caché y registro operativo antes de incorporarlo. Borrar secretos y cargas prescindibles tras uso, invalidación o vencimiento y conservar los contadores hasta cerrar sus ventanas de protección. Preservar la auditoría necesaria, respaldos autorizados y migraciones oficiales.
+- Reutilizar los procesos programados existentes. Hacer limpiezas acotadas e indexadas en lotes, con comprobaciones de ruta y permisos. Verificar que un fallo de limpieza no altere la autenticación ni provoque reenvíos.
+- Retirar de forma segura las bases aisladas y los temporales propios de QA al finalizar. Conservar únicamente evidencias relevantes y sanitizadas en `storage/qa-evidence`, excluidas de Git y de publicación. Generar ZIP solo por solicitud expresa.

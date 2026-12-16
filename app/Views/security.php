@@ -47,6 +47,8 @@ $sectionByAction=[
     'security_revoke_others'=>'sesiones','security_policy'=>'politica',
     'security_recognize_device'=>'reconocidos','security_forget_devices'=>'reconocidos',
     'security_admin_recovery'=>'recuperacion-administrativa',
+    'security_whatsapp_begin'=>'metodos','security_whatsapp_resend'=>'metodos','security_whatsapp_confirm'=>'metodos',
+    'security_whatsapp_remove'=>'metodos','security_whatsapp_cancel'=>'metodos','security_factor_preferred'=>'metodos',
 ];
 $requestedPanel=is_string($_GET['security_panel']??null)?$_GET['security_panel']:'';
 $openSection=$codes?'recuperacion':($setup&&$requestedPanel===''?'autenticador':'');
@@ -108,6 +110,8 @@ $factorField=static function() use ($inputGroup,$tr):void {
     <div><i class="fa-solid fa-laptop" aria-hidden="true"></i><span><?=$tr('Sesiones activas','Active sessions')?></span><strong data-security-summary-sessions><?=$sessionCount?></strong></div>
     <div><i class="fa-solid fa-key" aria-hidden="true"></i><span><?=$tr('Códigos disponibles','Available codes')?></span><strong><?=$remaining?></strong></div>
 </section>
+<link rel="stylesheet" href="assets/css/security-otp.css?v=<?=filemtime(__DIR__.'/../../public/assets/css/security-otp.css')?>">
+<script defer src="assets/js/security-otp.js?v=<?=filemtime(__DIR__.'/../../public/assets/js/security-otp.js')?>"></script>
 <?php if(!$enabled&&$canManage):?><p class="notice"><i class="fa-solid fa-circle-info" aria-hidden="true"></i> <?=$tr('Activa la verificación en dos pasos para proteger tu cuenta con un autenticador.','Turn on two-step verification to protect your account with an authenticator.')?></p><?php endif?>
 <section class="panel spaced security-center-sections" aria-label="<?=$tr('Opciones del Centro de seguridad','Security center options')?>">
 <?php $sectionStart('autenticador','fa-shield-halved',$tr('Verificación en dos pasos','Two-step verification'),$tr('Google Authenticator, Microsoft Authenticator u otro autenticador compatible.','Google Authenticator, Microsoft Authenticator or another compatible app.'),$enabled?$tr('Activada','Enabled'):$tr('Desactivada','Disabled'),$enabled?'connected':'warning');?>
@@ -183,6 +187,11 @@ $factorField=static function() use ($inputGroup,$tr):void {
         <?php endif?>
     <?php endif?>
 <?php $sectionEnd();?>
+<?php if($canManage):?>
+<?php $sectionStart('metodos','fa-mobile-screen-button',$tr('Administrar métodos','Manage methods'),$tr('Autenticador, WhatsApp y método preferido.','Authenticator, WhatsApp and preferred method.'));?>
+<?php require __DIR__.'/partials/security-whatsapp-methods.php';?>
+<?php $sectionEnd();?>
+<?php endif?>
 <?php if($canManage):?>
 <?php $sectionStart('recuperacion','fa-key',$tr('Códigos de recuperación','Recovery codes'),$tr('Administra tus códigos de acceso de emergencia.','Manage your emergency access codes.'));?>
     <div class="security-recovery-status">

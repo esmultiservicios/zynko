@@ -1,5 +1,11 @@
 # ZYNKO v2.31.198 · Bandeja omnicanal
 
+**Editor de Bandeja.** Recupera archivos, notas de voz y texto asociado de un borrador guardado al reabrir el mismo hilo. Las miniaturas PDF usan un conversor local opcional. Instagram con Facebook Login transmite adjuntos privados por Graph API. Información del mensaje muestra los acuses por adjunto. [Editor y publicación ES/EN](docs/EDITOR_OMNICANAL.md).
+
+**Verificación en dos pasos.** Mi cuenta → Seguridad permite registrar un número de WhatsApp verificado y elegir el método preferido cuando la empresa autoriza Cloud API y una plantilla Authentication. El autenticador y los códigos de recuperación siguen disponibles. [Guía ES/EN y publicación](docs/SEGURIDAD_2FA.md).
+
+**Gestión comercial.** Clientes reúne directorio, productos de interés y agenda. El expediente de Cliente 360° es compartido con Bandeja. Aplique el SQL consolidado y conserve el Cron de seguimientos existente. [Guía ES/EN y publicación](docs/CLIENTES_COMERCIAL.md).
+
 **Actualización desde v2.31.197.** Aplicar los bloques de contexto comercial, Threads e identidad de integración API del SQL consolidado durante mantenimiento. Ejecutar el preflight antes de activar el candidato. Mantener el consumidor de seguimientos por minuto. [Publicación y validación de canales](docs/CPANEL_GIT_DEPLOYMENT.md).
 
 Los webhooks salientes autenticados vinculan empresa, integración y canal y usan el Service Monitor existente. Aplicar el bloque SQL `Authenticated integration events` antes de activar el código. [Contrato y operación](docs/CONTRATO_INTEGRACION_APLICACIONES.md#eventos-salientes-autenticados).
@@ -706,3 +712,9 @@ The installer records the platform tenant identifier in the private deployment c
 ### Email API
 
 [Contrato de Email API](docs/CONTRATO_EMAIL_API.md) con identidades verificadas, plantillas versionadas, adjuntos privados, cola y eventos autenticados. Aplicar el delta consolidado y verificar el preflight del candidato. El Service Monitor procesa la cola.
+
+### Continuidad de NIVO IA
+
+El [contrato de NIVO Universal](docs/CONTRATO_NIVO_CONTINUIDAD.md) describe la vinculación privada, el descubrimiento de capacidades, la consulta mediante APIs del consumidor y la continuidad entre módulos para IZZY Empresarial, Restaurante POS, CAMI, MoniSys y otras aplicaciones. Administre el acceso en **APIs e Integraciones → Conexiones → NIVO privado**.
+
+Para sitios públicos, use **NIVO Web Chat → Instalación en sitios web**. Cada instalación utiliza un código, un perfil y una selección de conocimiento público propios. El [contrato de instalación de NIVO Web Chat](docs/CONTRATO_NIVO_WEB_CHAT.md) cubre dominios, diagnóstico, Bandeja y publicación.

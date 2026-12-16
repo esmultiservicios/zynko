@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../Support/ZynkoSecrets.php';
 require_once __DIR__.'/../Support/AccessPolicy.php';
 require_once __DIR__.'/ServiceMonitor.php';
+require_once __DIR__.'/NivoNativeRegistry.php';
 
 final class IntegrationConnections
 {
@@ -41,6 +42,7 @@ final class IntegrationConnections
     public function diagnostics(): array
     {
         return $this->query("SELECT c.id,c.label,c.status,c.test_result,c.verified_at,c.product_code,
+            JSON_CONTAINS(c.operations_json,JSON_QUOTE('nivo:private')) AS native_managed,
             (k.id IS NOT NULL AND k.revoked_at IS NULL AND k.expires_at>NOW()) AS key_valid,
             COALESCE(a.enabled,1) AS catalog_enabled,
             (SELECT JSON_SET(l.context_json,'$.created_at',l.created_at) FROM system_event_logs l WHERE l.tenant_id=c.tenant_id
@@ -92,15 +94,15 @@ final class IntegrationConnections
 
     private function requireNativeInstallation(string $ref): array
     {
-        $registry=json_decode((string)($this->env['ZYNKO_NATIVE_HELP_INSTALLATIONS']??''),true);
+        $registry=NivoNativeRegistry::entries($this->env);
         $entry=$registry[$ref]??null;
-        if(!is_array($entry)||strtolower((string)($entry['product']??''))!=='izzy'
+        if(!is_array($entry)||($entry['managed']??false)===true||strtolower((string)($entry['product']??''))!=='izzy'
             ||!in_array($this->tenant,array_map('intval',(array)($entry['companies']??[])),true)
             ||!isset($entry['modules']['facturas'])){
             throw new DomainException('This company has no authorized IZZY installation with that identifier.');
         }
         $count=$this->query('SELECT COUNT(*) FROM webchat_installations i JOIN webchat_widgets w ON w.id=i.widget_id
-            AND w.tenant_id=i.tenant_id WHERE i.tenant_id=? AND i.domain=? AND i.enabled=1 AND w.enabled=1',
+            AND w.tenant_id=i.tenant_id WHERE i.tenant_id=? AND i.domain=? AND i.enabled=1 AND w.enabled=1 AND i.application_code=\'web\'',
             [$this->tenant,(string)($entry['domain']??'')])->fetchColumn();
         if((int)$count!==1)throw new DomainException('The native installation needs one authorized site.');
         $companies=array_keys(array_filter((array)$entry['companies'],fn($value)=>(int)$value===$this->tenant));
@@ -110,8 +112,8 @@ final class IntegrationConnections
 
     public function hasAuthorizedNativeInstallation(): bool
     {
-        $registry=json_decode((string)($this->env['ZYNKO_NATIVE_HELP_INSTALLATIONS']??''),true);
-        foreach(array_keys(is_array($registry)?$registry:[]) as $ref){
+        $registry=NivoNativeRegistry::entries($this->env);
+        foreach(array_keys($registry) as $ref){
             try {
                 $this->requireNativeInstallation((string)$ref);
                 return true;
@@ -149,6 +151,8 @@ final class IntegrationConnections
         $id=(int)($input['connection_id']??0);
         $row=$id?$this->connection($id):null;
         $product=$row['product_code']??(string)($input['product_code']??'external');
+        if($row&&in_array(NivoNativeRegistry::POLICY,json_decode($row['operations_json'],true)?:[],true))
+            throw new DomainException('Manage this installation under Private NIVO.');
         if($product==='external'&&in_array($op,['save','test','enable'],true)&&!$this->apiAllowed)
             throw new DomainException('This company does not have an API plan.');
         if($row&&$row['status']==='revoked'&&$op!=='delete')throw new DomainException('Connection revoked.');

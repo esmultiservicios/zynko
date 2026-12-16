@@ -3,24 +3,37 @@ declare(strict_types=1);
 
 final class ZynkoVisitorTokens
 {
-    public static function find(PDO $db,string $token,int $tenant,int $widget): ?array
+    public static function find(PDO $db,string $token,int $tenant,int $widget,int $installation,string $origin,bool $legacy): ?array
     {
         if(!preg_match('/^[0-9a-f]{64}$/D',$token))return null;
         $digest=hash('sha256',$token);
         $q=$db->prepare('SELECT * FROM webchat_visitors WHERE tenant_id=? AND widget_id=? AND token_expires_at>UTC_TIMESTAMP()
+            AND (installation_id=? OR (?=1 AND installation_id IS NULL AND origin_domain=?))
             AND (visitor_token=? OR (previous_token_digest=? AND previous_token_until>UTC_TIMESTAMP())) LIMIT 1');
-        $q->execute([$tenant,$widget,$digest,$digest]);
+        $q->execute([$tenant,$widget,$installation,(int)$legacy,$origin,$digest,$digest]);
         $row=$q->fetch(PDO::FETCH_ASSOC);
         if(!$row)return null;
         $row['current_token']=hash_equals((string)$row['visitor_token'],$digest);
+        if($row['installation_id']===null){
+            if(!$row['current_token'])return null;
+            $bind=$db->prepare('UPDATE webchat_visitors SET installation_id=? WHERE id=? AND tenant_id=? AND widget_id=?
+                AND installation_id IS NULL AND visitor_token=? AND origin_domain=?');
+            $bind->execute([$installation,$row['id'],$tenant,$widget,$digest,$origin]);
+            if($bind->rowCount()!==1){
+                $q->execute([$tenant,$widget,$installation,0,$origin,$digest,$digest]);
+                $row=$q->fetch(PDO::FETCH_ASSOC);
+                if(!$row)return null;
+                $row['current_token']=hash_equals((string)$row['visitor_token'],$digest);
+            }else $row['installation_id']=$installation;
+        }
         return $row;
     }
 
-    public static function create(PDO $db,int $tenant,int $widget,string $origin): string
+    public static function create(PDO $db,int $tenant,int $widget,int $installation,string $origin): string
     {
         $token=bin2hex(random_bytes(32));
-        $db->prepare('INSERT INTO webchat_visitors(tenant_id,widget_id,visitor_token,origin_domain,token_expires_at,token_rotated_at,token_generation)
-            VALUES(?,?,?,?,UTC_TIMESTAMP()+INTERVAL 30 DAY,UTC_TIMESTAMP(),1)')->execute([$tenant,$widget,hash('sha256',$token),$origin]);
+        $db->prepare('INSERT INTO webchat_visitors(tenant_id,widget_id,installation_id,visitor_token,origin_domain,token_expires_at,token_rotated_at,token_generation)
+            VALUES(?,?,?,?,?,UTC_TIMESTAMP()+INTERVAL 30 DAY,UTC_TIMESTAMP(),1)')->execute([$tenant,$widget,$installation,hash('sha256',$token),$origin]);
         return $token;
     }
 

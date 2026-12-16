@@ -1,5 +1,35 @@
 # Plan Maestro de ZYNKO
 
+## Fase 6A · Editor y adjuntos de Bandeja
+
+El editor recupera archivos, notas de voz y texto asociado por empresa, usuario, conversación y cuenta durante 24 horas. El envío reutiliza los archivos preparados y registra la posición de cada acuse del proveedor. La ficha PDF incorpora la primera página si el conversor opcional está configurado. Instagram con Facebook Login usa la carga binaria oficial. Queda pendiente la aceptación con proveedores reales y la habilitación operativa del conversor donde se desee. [Guía ES/EN](EDITOR_OMNICANAL.md).
+
+## Fase 5 · Segundo factor por WhatsApp
+
+Seguridad comparte el motor TOTP de Google y Microsoft y los códigos de recuperación. Una empresa puede autorizar WhatsApp Cloud API para roles específicos mediante una plantilla Authentication aprobada. Cada usuario comprueba el número y elige el método preferido. Service Monitor depura los desafíos y contadores vencidos. La aceptación con Meta queda pendiente de una línea institucional y una prueba autorizada. [Operación ES/EN](SEGURIDAD_2FA.md).
+
+## Fase 4 · Clientes y gestión comercial
+
+El directorio independiente reúne filtros, indicadores y paginación. Cliente 360° comparte su expediente comercial con Bandeja. El catálogo de interés reutiliza los productos de NIVO, y las oportunidades y actividades quedan en el historial del cliente. La agenda y los avisos privados comparten el consumidor existente. La aceptación de los transportes externos depende de una prueba autorizada de cada identidad y canal. [Guía de operación ES/EN](CLIENTES_COMERCIAL.md).
+
+## Fase 3 · NIVO Web Chat Universal
+
+Una empresa administra instalaciones por aplicación y dominio en el widget existente. Cada instalación tiene código, perfil, encuesta, fuentes publicadas y sesiones independientes. El motor local, los flujos publicados, la Bandeja y el monitor institucional conservan su función. Los visitantes pueden consultar material publicado y pedir atención humana. La ejecución de herramientas privadas sigue en NIVO autenticado. [Contrato y verificación de instalación](CONTRATO_NIVO_WEB_CHAT.md).
+
+La aceptación productiva de IZZY, Restaurante POS, CAMI, MoniSys y terceros requiere autorizar sus dominios, comprobar sus códigos desde las páginas reales y revisar la publicación de las fuentes de cada empresa y producto.
+
+## Fase 2.2 · NIVO IA Universal
+
+NIVO privado registra aplicaciones e instalaciones confiables en la configuración externa y reutiliza las conexiones empresariales para autorizar módulos y herramientas de lectura. El descubrimiento firmado y la navegación de `v1/native/turn` vuelven a validar empresa, usuario, módulo y permisos. Las consultas se ejecutan con las APIs propietarias desde el adaptador autenticado y las guías provienen del conocimiento aprobado. [Contrato y adopción por aplicación](CONTRATO_NIVO_CONTINUIDAD.md).
+
+La aceptación de IZZY, Restaurante POS, CAMI y MoniSys depende de que sus adaptadores conecten las operaciones y permisos propios. El piloto de Facturación conserva su recorrido.
+
+## Fase 2.1 · Continuidad conversacional de NIVO IA
+
+El diálogo nativo puede conservar referencias, aclaraciones y preguntas de procedimiento por sesión y ámbito autorizado. El widget compartido actualiza la espera según las respuestas recibidas. Las aplicaciones conservan la ejecución de las consultas de datos y la autorización de sus usuarios. [Contrato y adopción](CONTRATO_NIVO_CONTINUIDAD.md).
+
+El QA local cubre el protocolo HTTPS con datos sintéticos y las guías aprobadas en ES/EN. La aceptación del folio en IZZY Empresarial queda pendiente del cambio en su adaptador. Restaurante POS, CAMI y MoniSys requieren habilitación explícita y validación de sus propias herramientas antes de aceptar el recorrido.
+
 ## Estado de cierre de Fase 1
 
 | Estado | Alcance |

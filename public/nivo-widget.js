@@ -31,6 +31,7 @@
     },
     shadow: null,
     lastCount: 0,
+    awaitingReplyAfter: null,
     widget: null,
     poll: null,
     messageCache: [],
@@ -219,6 +220,10 @@
     }
   };
 
+  const presenceLabels={'Esperando tu respuesta':'Waiting for your reply','Listo para ayudarte':'Ready to help',
+    'Enviado · esperando respuesta':'Sent · waiting for a reply','Mensaje enviado':'Message sent',
+    'Completa las 3 preguntas de la encuesta':'Answer the 3 survey questions','Opinión registrada':'Feedback saved'};
+  const presenceText=label=>state.widget?.language==='en'?(presenceLabels[label]||label):label;
   const setPresence = (label, temporary = false) => {
     if (!state.shadow) {
       return;
@@ -229,7 +234,7 @@
       return;
     }
 
-    status.textContent = label;
+    status.textContent = presenceText(label);
 
     if (state.statusTimer) {
       clearTimeout(state.statusTimer);
@@ -238,9 +243,19 @@
 
     if (temporary) {
       state.statusTimer = setTimeout(() => {
-        status.textContent = state.conversation_id ? 'Esperando tu respuesta' : 'Listo para ayudarte';
+        status.textContent = presenceText(state.conversation_id ? 'Esperando tu respuesta' : 'Listo para ayudarte');
       }, 2400);
     }
+  };
+
+  const replyAfter = (messages, after) => Array.isArray(messages) && messages.some(message =>
+    message.direction === 'out' && Number(message.id || 0) > after && !isInactivityMessage(message));
+
+  const settleReplyPresence = () => {
+    if (state.conversationClosed) setPresence('Chat finalizado');
+    else if (state.humanAssigned && state.handoffAgent) setPresence(`Conectado con ${state.handoffAgent}`);
+    else if (state.handoffActive && !state.humanAssigned) setPresence('En cola para atención humana');
+    else setPresence('Esperando tu respuesta');
   };
 
   const scheduleInactivity = () => {
@@ -347,7 +362,7 @@
       state.surveyConversationId = data.survey?.conversation_id || 0;
       state.widget = data.widget;
       state.initialMessages = data.messages || [];
-      if (state.conversationClosed && data.survey?.answered) {
+      if (privateEndpoint && state.conversationClosed && data.survey?.answered) {
         try {
           await call({ action: 'new_chat' });
           state.profile = { name: '', email: '' };
@@ -423,6 +438,7 @@
     state.inactivityNudged = false;
     state.inactivityClosing = false;
     state.lastCount = 0;
+    state.awaitingReplyAfter = null;
     state.initialGreetingShown = false;
     state.initialMessages = [];
     state.syncFlowMenu?.(null);
@@ -447,6 +463,11 @@
 
   function mount(data) {
     const widget = data.widget;
+    const tr=(es,en)=>widget.language==='en'?en:es;
+    const accent=/^#[0-9a-f]{6}$/i.test(widget.accent_color||'')?widget.accent_color:'#0F766E';
+    const rgb=accent.slice(1).match(/../g).map(hex=>parseInt(hex,16)/255).map(value=>value<=.04045?value/12.92:((value+.055)/1.055)**2.4);
+    const accentText=rgb[0]*.2126+rgb[1]*.7152+rgb[2]*.0722>.179?'#111827':'#fff';
+    const avatarUrl=typeof widget.logo_url==='string'&&widget.logo_url.startsWith('https://')?widget.logo_url:mascotUrl;
     const position = widget.position || 'bottom-right';
     const vertical = position.startsWith('top') ? 'top' : 'bottom';
     const horizontal = position.endsWith('left') ? 'left' : 'right';
@@ -494,7 +515,7 @@
           .invoice-preview-action:hover{background:#173d64}
           .invoice-preview-action:disabled{opacity:.65;cursor:wait}
           .composer .text{width:100%;min-width:0;min-height:58px;resize:none;line-height:20px;font-size:16px;border:1px solid #d5dee5;border-radius:11px;padding:8px 10px;background:#fff;color:#172033}
-          .composer .text:focus{outline:2px solid ${widget.accent_color};outline-offset:1px}
+          .composer .text:focus{outline:2px solid ${accent};outline-offset:1px}
           .composer .send{height:auto;min-height:58px}
           .send-error{grid-column:1/-1;color:#a02632;font-size:12px;margin:0;overflow-wrap:anywhere}
           .send-error:empty{display:none}
@@ -512,7 +533,7 @@
         .launch-label strong{font-weight:900;color:#0b2d44}
         .launch-label em{font-style:italic}
         .launcher-wrap:hover .launch-label,.launch-label:hover{transform:translateY(-5px) scale(1.02);box-shadow:0 14px 32px #0f172a2b;border-color:#a7d9ce;background:#f5fcfa}
-        .launch{position:relative;width:62px;height:62px;border:0;border-radius:50%;background:${widget.accent_color};color:#fff;box-shadow:0 14px 32px #0f172a35;cursor:pointer;display:grid;place-items:center;padding:0;line-height:1;transition:transform .18s ease,box-shadow .18s ease}
+        .launch{position:relative;width:62px;height:62px;border:0;border-radius:50%;background:${accent};color:${accentText};box-shadow:0 14px 32px #0f172a35;cursor:pointer;display:grid;place-items:center;padding:0;line-height:1;transition:transform .18s ease,box-shadow .18s ease}
         .launch:hover{transform:translateY(-3px) scale(1.03);box-shadow:0 18px 38px #0f172a3d}
         .launch-logo{width:46px;height:46px;border-radius:50%;background:#fff;display:grid;place-items:center;overflow:hidden;box-shadow:inset 0 0 0 1px #ffffff99}
         .launch-logo img{width:43px;height:43px;object-fit:contain;object-position:center center;display:block;margin:auto}
@@ -539,7 +560,7 @@
         .msgs{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;padding:15px;background:#f8fafc;display:flex;flex-direction:column;gap:9px;overscroll-behavior:contain}
         .m{max-width:84%;padding:10px 12px;border-radius:14px;white-space:pre-wrap;font-size:14px;line-height:1.4}
         .in{align-self:flex-start;background:#fff;border:1px solid #dce5eb;border-bottom-left-radius:4px}
-        .out{align-self:flex-end;background:${widget.accent_color};color:#fff;border-bottom-right-radius:4px}
+        .out{align-self:flex-end;background:${accent};color:${accentText};border-bottom-right-radius:4px}
         .who{font-size:10px;font-weight:700;opacity:.7;margin-bottom:3px}
         .profile{padding:12px 14px 9px;border-top:1px solid #e5e7eb;display:grid;gap:8px;background:#fff}
         .profile[hidden]{display:none!important}
@@ -556,10 +577,10 @@
         .attachment-chip button{border:0;background:transparent;color:#7a8a99;cursor:pointer;font-size:15px;padding:0}
         .message-media{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.message-media a,.message-media button{border:0;background:transparent;padding:0;cursor:pointer;text-decoration:none}.message-media img{width:92px;height:72px;object-fit:cover;border-radius:10px;border:1px solid #d8e3e7}.message-file{display:inline-flex!important;align-items:center;gap:6px;padding:7px 9px!important;border:1px solid #d8e3e7!important;border-radius:10px!important;background:#f8fbfc!important;color:#244156!important;font-size:9px!important;font-weight:800}
         .media-lightbox{position:fixed;inset:0;z-index:2147483647;background:#0f172acc;display:grid;place-items:center;padding:20px}.media-lightbox[hidden]{display:none!important}.media-lightbox img{max-width:min(92vw,980px);max-height:86vh;border-radius:14px;box-shadow:0 30px 80px #0008}.media-lightbox button{position:absolute;right:20px;top:20px;width:42px;height:42px;border:0;border-radius:12px;background:#0b2b40;color:#fff;font-size:22px;cursor:pointer}
-        .profile input:focus,.composer input:focus{border-color:${widget.accent_color};box-shadow:0 0 0 3px #0f766e16}
+        .profile input:focus,.composer input:focus{border-color:${accent};box-shadow:0 0 0 3px #0f766e16}
         .profile-actions{display:flex;justify-content:flex-end;gap:8px}
         .profile-save,.profile-cancel{border:0;border-radius:10px;padding:8px 10px;font-size:11px;font-weight:800;cursor:pointer}
-        .profile-save{background:${widget.accent_color};color:#fff}
+        .profile-save{background:${accent};color:${accentText}}
         .profile-cancel{background:#edf2f7;color:#334155}
         .profile-chip{display:flex;align-items:center;gap:9px;padding:9px 13px;border-top:1px solid #eef2f7;background:#fff}
         .profile-chip[hidden]{display:none!important}
@@ -567,7 +588,7 @@
         .profile-chip button{margin-left:auto!important;border:0;background:#eef9f6;color:#0f766e;border-radius:9px;padding:6px 9px;font-size:10px;font-weight:800;cursor:pointer}
         .privacy{display:flex;align-items:flex-start;gap:7px;padding:4px 14px 8px;font-size:10px;line-height:1.35;color:#64748b}
         .privacy input{margin-top:2px}
-        .privacy a{color:${widget.accent_color};font-weight:700}
+        .privacy a{color:${accent};font-weight:700}
         .quick-replies{display:flex;gap:7px;flex-wrap:wrap;padding:8px 12px 2px;border-top:1px solid #eef2f7}
         .quick{border:1px solid #cfe7e1;background:#f2fbf8;color:#176b60;border-radius:999px;padding:7px 10px;font-size:11px;font-weight:800;cursor:pointer}
         .quick:hover{transform:translateY(-1px)}
@@ -575,7 +596,7 @@
         .typing span:last-child{display:inline-flex;gap:4px;align-items:center}
         .typing span:last-child:after{content:'•••';letter-spacing:2px;animation:nivoPulse 1s infinite}
         .composer{padding:11px;border-top:1px solid #e5e7eb;display:flex;gap:8px;background:#fff}
-        .send{width:52px;min-width:52px;height:42px;min-height:42px;border:0;border-radius:12px;background:${widget.accent_color};color:#fff;cursor:pointer;display:grid;place-items:center;font-size:18px;line-height:1;box-shadow:0 7px 18px #0f766e24;transition:transform .16s ease,box-shadow .16s ease,filter .16s ease}
+        .send{width:52px;min-width:52px;height:42px;min-height:42px;border:0;border-radius:12px;background:${accent};color:${accentText};cursor:pointer;display:grid;place-items:center;font-size:18px;line-height:1;box-shadow:0 7px 18px #0f766e24;transition:transform .16s ease,box-shadow .16s ease,filter .16s ease}
         .send:hover{transform:translateY(-1px);box-shadow:0 10px 22px #0f766e30;filter:brightness(.97)}
         .send:active{transform:translateY(0)}
         .send:disabled{opacity:.55;cursor:not-allowed;transform:none;box-shadow:none}
@@ -609,7 +630,7 @@
         .finish-copy,.new-chat-copy{display:grid;gap:1px;flex:1;min-width:0}
         .finish-copy b,.new-chat-copy b{font-size:10px;line-height:1.15}.finish-copy small,.new-chat-copy small{font-size:8.5px;line-height:1.25;font-weight:650;opacity:.72}
         .finish-arrow,.new-chat-arrow{font-size:18px;line-height:1;opacity:.7}
-        .new-chat{background:${widget.accent_color};color:#fff;border:1px solid ${widget.accent_color};box-shadow:0 6px 16px #0f766e22}
+        .new-chat{background:${accent};color:${accentText};border:1px solid ${accent};box-shadow:0 6px 16px #0f766e22}
         .new-chat:hover{filter:brightness(.97);transform:translateY(-1px)}
         .finish-confirm{margin:8px 12px;padding:10px;border:1px solid #f0d1ca;border-radius:12px;background:#fff8f6;display:grid;gap:8px;font-size:11px;color:#5f2d28}
         .finish-confirm[hidden]{display:none!important}.finish-confirm-actions{display:flex;justify-content:flex-end;gap:7px}.finish-confirm button{border:0;border-radius:9px;padding:7px 9px;font-size:10px;font-weight:800;cursor:pointer}.finish-confirm .cancel-finish{background:#edf2f7;color:#334155}.finish-confirm .confirm-finish{background:#b94a3c;color:#fff}
@@ -623,7 +644,7 @@
         .box .finish-chat .finish-copy small,.box .finish-chat .finish-arrow{color:#d8e8f3}
         .box .finish-chat .finish-icon{background:transparent;color:#a5dedc}
         .box .attach:disabled{opacity:.55;cursor:not-allowed}
-        .survey-comment{width:100%;min-height:58px;resize:vertical;border:1px solid #d5dee5;border-radius:10px;padding:9px 10px;font-size:11px;color:#172033;outline:none}.survey-actions{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap}.survey-actions button{border:0;border-radius:9px;padding:7px 9px;font-size:10px;font-weight:800;cursor:pointer}.survey-submit{background:${widget.accent_color};color:#fff}.survey-skip{background:#183a52;color:#fff}
+        .survey-comment{width:100%;min-height:58px;resize:vertical;border:1px solid #d5dee5;border-radius:10px;padding:9px 10px;font-size:11px;color:#172033;outline:none}.survey-actions{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap}.survey-actions button{border:0;border-radius:9px;padding:7px 9px;font-size:10px;font-weight:800;cursor:pointer}.survey-submit{background:${accent};color:${accentText}}.survey-skip{background:#183a52;color:#fff}
         .survey-choice button,.survey-stars button{background:#183a52;color:#fff}
         .survey-choice button:hover,.survey-stars button:hover,.survey-skip:hover{background:#102a3b;color:#fff}
         .survey-choice button.active,.survey-stars button.active{background:#08756a;color:#fff}
@@ -651,37 +672,49 @@
           .bot{width:44px;height:44px}
           .bot img{width:43px;height:43px}
         }
+        .wrap[data-theme="dark"] :is(.box,.msgs,.composer,.profile,.history-nav,.session-actions,.profile-chip,.survey-card,.finish-confirm,.privacy,.brand),
+        .wrap[data-theme="dark"] :is(.text,.in,.profile input,.survey-comment){
+          background:#172638;color:#f1f5f9;border-color:#42566d;color-scheme:dark
+        }
+        .wrap[data-theme="dark"] :is(.history-nav-label,.brand,.profile-chip,.in .meta){color:#d1dce9}
+        @media(prefers-color-scheme:dark){
+          .wrap[data-theme="auto"] :is(.box,.msgs,.composer,.profile,.history-nav,.session-actions,.profile-chip,.survey-card,.finish-confirm,.privacy,.brand),
+          .wrap[data-theme="auto"] :is(.text,.in,.profile input,.survey-comment){
+            background:#172638;color:#f1f5f9;border-color:#42566d;color-scheme:dark
+          }
+          .wrap[data-theme="auto"] :is(.history-nav-label,.brand,.profile-chip,.in .meta){color:#d1dce9}
+        }
         @media(prefers-reduced-motion:reduce){
           .launch,.launch-label{transition:none!important;transform:none!important;animation:none!important}
         }
       </style>
-      <div class="wrap">
-        <div class="box">
+      <div class="wrap" lang="${tr('es','en')}" data-theme="${['dark','light','auto'].includes(widget.theme)?widget.theme:'light'}">
+        <div class="box" id="nivo-webchat-panel" role="region" aria-label="NIVO Web Chat">
           <div class="head">
-            <span class="bot"><img src="${esc(mascotUrl)}" alt="NIVO"></span>
+            <span class="bot"><img src="${esc(avatarUrl)}" alt="" referrerpolicy="no-referrer"></span>
             <div class="head-copy">
               <b>${esc(widget.header_title || widget.welcome_title || 'NIVO')}</b>
               <small>${esc(widget.header_subtitle || widget.assistant_subtitle || `Asistente virtual de ${widget.company}`)}</small>
               <div class="head-meta">
-                ${experience.show_online_status === false ? '' : '<span class="online">En línea</span>'}
+                ${experience.show_online_status === false ? '' : `<span class="online">${widget.business_open===false?tr('Fuera de horario','Outside business hours'):tr('En línea','Online')}</span>`}
                 ${ia}
-                <span class="presence-text">${state.conversation_id ? 'Esperando tu respuesta' : 'Listo para ayudarte'}</span>
+                <span class="presence-text">${presenceText(state.conversation_id ? 'Esperando tu respuesta' : 'Listo para ayudarte')}</span>
               </div>
             </div>
-            <div class="head-window-actions"><button class="expand" type="button" aria-label="Expandir chat" title="Expandir chat">⛶</button><button class="close" aria-label="Minimizar" title="Minimizar">×</button></div>
+            <div class="head-window-actions"><button class="expand" type="button" aria-label="${tr('Expandir chat','Expand chat')}" title="${tr('Expandir chat','Expand chat')}">⛶</button><button class="close" aria-label="${tr('Minimizar','Minimize')}" title="${tr('Minimizar','Minimize')}">×</button></div>
           </div>
           <div class="msgs-wrap">
-            <div class="history-nav" aria-label="Navegar historial"><span class="history-nav-label">↕ Historial</span><button type="button" class="history-start"><span>↑</span><span>Inicio</span></button><button type="button" class="history-end"><span>↓</span><span>Último</span></button></div>
+            <div class="history-nav" aria-label="${tr('Navegar historial','Browse history')}"><span class="history-nav-label">↕ ${tr('Historial','History')}</span><button type="button" class="history-start"><span aria-hidden="true">↑</span><span>${tr('Inicio','First')}</span></button><button type="button" class="history-end"><span aria-hidden="true">↓</span><span>${tr('Último','Latest')}</span></button></div>
             <div class="msgs" aria-live="polite" aria-relevant="additions text"></div>
           </div>
-          <div class="handoff-banner" ${experience.human_handoff_notice !== false && state.handoffActive && !state.conversationClosed ? '' : 'hidden'}><span class="handoff-banner-icon">☏</span><span class="handoff-banner-copy"><b>Atención humana solicitada</b><small>NIVO ya avisó al equipo. Puedes seguir escribiendo; tus mensajes quedarán en esta conversación para que un agente continúe contigo.</small></span></div>
-          <div class="session-actions" ${!state.conversationClosed ? '' : 'hidden'}><button type="button" class="finish-chat"><span class="finish-icon" aria-hidden="true">✓</span><span class="finish-copy"><b>Finalizar chat</b>${privateEndpoint ? '' : '<small>Cierra la conversación y permite calificar la atención</small>'}</span>${privateEndpoint ? '' : '<span class="finish-arrow">›</span>'}</button></div>
+          <div class="handoff-banner" ${experience.human_handoff_notice !== false && state.handoffActive && !state.conversationClosed ? '' : 'hidden'}><span class="handoff-banner-icon">☏</span><span class="handoff-banner-copy"><b>${tr('Atención humana solicitada','Human assistance requested')}</b><small>${tr('Puedes seguir escribiendo. El equipo verá tus mensajes en esta conversación.','You can keep writing. The team will see your messages in this conversation.')}</small></span></div>
+          <div class="session-actions" ${!state.conversationClosed ? '' : 'hidden'}><button type="button" class="finish-chat"><span class="finish-icon" aria-hidden="true">✓</span><span class="finish-copy"><b>${tr('Finalizar chat','End chat')}</b>${privateEndpoint ? '' : `<small>${tr('Cierra la conversación y permite calificar la atención','Close the conversation and rate your experience')}</small>`}</span>${privateEndpoint ? '' : '<span class="finish-arrow">›</span>'}</button></div>
           <div class="profile" ${(widget.ask_name || widget.ask_email) && !state.conversation_id ? '' : 'hidden'}>
-            ${widget.ask_name ? `<input class="name" placeholder="Tu nombre" value="${esc(state.profile.name)}">` : ''}
-            ${widget.ask_email ? `<input class="email" type="email" placeholder="Tu correo" value="${esc(state.profile.email)}">` : ''}
+            ${widget.ask_name ? `<input class="name" aria-label="${tr('Tu nombre','Your name')}" placeholder="${tr('Tu nombre','Your name')}" value="${esc(state.profile.name)}">` : ''}
+            ${widget.ask_email ? `<input class="email" type="email" aria-label="${tr('Tu correo','Your email')}" placeholder="${tr('Tu correo','Your email')}" value="${esc(state.profile.email)}">` : ''}
             <div class="profile-actions">
-              <button type="button" class="profile-cancel">Cancelar</button>
-              <button type="button" class="profile-save">Guardar</button>
+              <button type="button" class="profile-cancel">${tr('Cancelar','Cancel')}</button>
+              <button type="button" class="profile-save">${tr('Guardar','Save')}</button>
             </div>
           </div>
           <div class="profile-chip" ${experience.show_profile_chip === false || (!state.profile.name && !state.profile.email) ? 'hidden' : ''}>
@@ -692,16 +725,16 @@
           ${experience.quick_replies_enabled && Array.isArray(experience.quick_replies) && experience.quick_replies.length
             ? `<div class="quick-replies">${experience.quick_replies.map(value => `<button type="button" class="quick" data-q="${esc(value)}">${esc(value)}</button>`).join('')}</div>`
             : ''}
-          <div class="finish-confirm" hidden><b>¿Finalizar esta conversación?</b><span>El historial se conserva y podrás calificar la atención.</span><div class="finish-confirm-actions"><button type="button" class="cancel-finish">Cancelar</button><button type="button" class="confirm-finish">Finalizar</button></div></div>
-          <div class="survey-card" hidden><b>Cuéntanos cómo fue tu atención</b><small>Son 3 preguntas rápidas. Tu respuesta ayuda a mejorar NIVO y la atención humana.</small><div class="survey-question"><b data-survey-question="rating">${privateEndpoint ? '' : '1. Calificación general'}</b><div class="survey-stars">${[1,2,3,4,5].map(v=>`<button type="button" data-rating="${v}" aria-label="${v} estrellas">★</button>`).join('')}</div></div><div class="survey-question"><b data-survey-question="resolved">${privateEndpoint ? '' : '2. ¿Resolvimos tu consulta?'}</b><div class="survey-choice" data-survey-choice="resolved"><button type="button" data-value="1">Sí</button><button type="button" data-value="0">No</button></div></div><div class="survey-question"><b data-survey-question="nivo_helpful">${privateEndpoint ? '' : '3. ¿La respuesta de NIVO fue útil?'}</b><div class="survey-choice" data-survey-choice="nivo_helpful"><button type="button" data-value="1">Sí</button><button type="button" data-value="0">No</button></div></div><textarea class="survey-comment" maxlength="1000" placeholder="Comentario opcional"></textarea><div class="survey-actions"><button type="button" class="survey-skip">Ahora no</button><button type="button" class="survey-submit">Enviar opinión</button></div></div>
-          <div class="session-actions new-chat-wrap" ${state.conversationClosed ? '' : 'hidden'}><button type="button" class="new-chat"><span class="new-chat-icon">＋</span><span class="new-chat-copy"><b>Iniciar nuevo chat</b><small>Comienza una conversación nueva desde cero</small></span><span class="new-chat-arrow">›</span></button></div>
+          <div class="finish-confirm" hidden><b>${tr('¿Finalizar esta conversación?','End this conversation?')}</b><span>${tr('El historial se conserva y podrás calificar la atención.','Your history stays available, and you can rate your experience.')}</span><div class="finish-confirm-actions"><button type="button" class="cancel-finish">${tr('Cancelar','Cancel')}</button><button type="button" class="confirm-finish">${tr('Finalizar','End chat')}</button></div></div>
+          <div class="survey-card" hidden><b>${tr('Cuéntanos cómo fue tu atención','Tell us about your experience')}</b><small>${tr('Son 3 preguntas rápidas.','There are 3 quick questions.')}</small><div class="survey-question"><b data-survey-question="rating">${privateEndpoint ? '' : '1. Calificación general'}</b><div class="survey-stars">${[1,2,3,4,5].map(v=>`<button type="button" data-rating="${v}" aria-label="${v} ${tr('estrellas','stars')}">★</button>`).join('')}</div></div><div class="survey-question"><b data-survey-question="resolved">${privateEndpoint ? '' : '2. ¿Resolvimos tu consulta?'}</b><div class="survey-choice" data-survey-choice="resolved"><button type="button" data-value="1">${tr('Sí','Yes')}</button><button type="button" data-value="0">No</button></div></div><div class="survey-question"><b data-survey-question="nivo_helpful">${privateEndpoint ? '' : '3. ¿La respuesta de NIVO fue útil?'}</b><div class="survey-choice" data-survey-choice="nivo_helpful"><button type="button" data-value="1">${tr('Sí','Yes')}</button><button type="button" data-value="0">No</button></div></div><textarea class="survey-comment" maxlength="1000" aria-label="${tr('Comentario opcional','Optional comment')}" placeholder="${tr('Comentario opcional','Optional comment')}"></textarea><div class="survey-actions"><button type="button" class="survey-skip">${tr('Ahora no','Not now')}</button><button type="button" class="survey-submit">${tr('Enviar opinión','Submit feedback')}</button></div></div>
+          <div class="session-actions new-chat-wrap" ${state.conversationClosed ? '' : 'hidden'}><button type="button" class="new-chat"><span class="new-chat-icon">＋</span><span class="new-chat-copy"><b>${tr('Iniciar nuevo chat','Start a new chat')}</b><small>${tr('Comienza una conversación nueva','Start a separate conversation')}</small></span><span class="new-chat-arrow">›</span></button></div>
           <form class="composer${privateEndpoint ? ' composer-native' : ''}${state.conversationClosed ? ' is-closed' : ''}">
             <input class="website-hp" name="website" type="text" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute!important;left:-9999px!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important">
             <input class="file-input" type="file" multiple hidden accept="${privateEndpoint ? 'image/jpeg,image/png,image/gif,image/webp,application/pdf' : 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,audio/*,video/mp4'}">
             <div class="attachment-tray" hidden></div>
-            <button class="attach" type="button" aria-label="Adjuntar archivos" title="Adjuntar archivos">＋</button>
-            ${privateEndpoint ? '<textarea class="text" rows="2" maxlength="500" aria-label="Escribe un mensaje" aria-describedby="nivo-composer-hint" placeholder="Escribe un mensaje…"></textarea>' : '<input class="text" autocomplete="off" placeholder="Escribe un mensaje…">'}
-            <button class="send" aria-label="Enviar">➤</button>
+            <button class="attach" type="button" aria-label="${tr('Adjuntar archivos','Attach files')}" title="${tr('Adjuntar archivos','Attach files')}">＋</button>
+            ${privateEndpoint ? '<textarea class="text" rows="2" maxlength="500" aria-label="Escribe un mensaje" aria-describedby="nivo-composer-hint" placeholder="Escribe un mensaje…"></textarea>' : `<input class="text" autocomplete="off" aria-label="${tr('Escribe un mensaje','Enter a message')}" placeholder="${tr('Escribe un mensaje…','Enter a message…')}">`}
+            <button class="send" aria-label="${tr('Enviar','Send')}">➤</button>
             ${privateEndpoint ? '<p class="composer-hint" id="nivo-composer-hint">Enter envía · Shift + Enter agrega una línea</p>' : ''}
             ${privateEndpoint ? '<p class="send-error" role="status"></p>' : ''}
           </form>
@@ -712,8 +745,8 @@
         </div>
         <div class="launcher-wrap">
           <button class="launch-label" title="${esc(launcherPlain(launcherText))}">${launcherHtml}</button>
-          <button class="launch${experience.launcher_animation === false ? '' : ' nivo-pulse'}" aria-label="Abrir NIVO Web Chat">
-            <span class="launch-logo"><img src="${esc(mascotUrl)}" alt="NIVO"></span>
+          <button class="launch${experience.launcher_animation === false ? '' : ' nivo-pulse'}" aria-label="${tr('Abrir NIVO Web Chat','Open NIVO Web Chat')}" aria-controls="nivo-webchat-panel" aria-expanded="false">
+            <span class="launch-logo"><img src="${esc(avatarUrl)}" alt="" referrerpolicy="no-referrer"></span>
             ${experience.unread_counter === false ? '' : '<span class="badge">0</span>'}
           </button>
         </div>
@@ -773,6 +806,7 @@
     const expandButton=shadow.querySelector('.expand');if(expandButton){expandButton.textContent=state.expanded?'↙':'⛶';expandButton.title=state.expanded?'Restaurar tamaño':'Expandir a pantalla completa';expandButton.setAttribute('aria-label',expandButton.title)}
 
     const persistOpen = () => {
+      shadow.querySelector('.launch')?.setAttribute('aria-expanded',String(state.opened));
       if (experience.remember_open_state) {
         localStorage.setItem(`${storagePrefix}.open`, state.opened ? '1' : '0');
       }
@@ -974,9 +1008,14 @@
       if (button) button.disabled = true;
       try {
         const surveyResult = await call({ action: 'survey', conversation_id: state.surveyConversationId || state.conversation_id, rating: state.selectedRating, resolved: state.surveyResolved, nivo_helpful: state.surveyNivoHelpful, comment: shadow.querySelector('.survey-comment')?.value || '' });
-        if (surveyResult?.profile_reset) clearVisitorProfileForNewChat();
-        setPresence('Opinión registrada · preparando chat nuevo…', true);
-        setTimeout(()=>resetAfterSurvey().catch(error=>window.ZYNKO_DEBUG===true&&console.warn('NIVO Web Chat:',error.message)),500);
+        if(privateEndpoint){
+          if (surveyResult?.profile_reset) clearVisitorProfileForNewChat();
+          setPresence('Opinión registrada · preparando chat nuevo…', true);
+          setTimeout(()=>resetAfterSurvey().catch(error=>window.ZYNKO_DEBUG===true&&console.warn('NIVO Web Chat:',error.message)),500);
+        }else{
+          syncConversationStateUi({answered:true});
+          setPresence('Opinión registrada');
+        }
       } catch (error) {
         add(shadow, error.message, 'in', 'Sistema');
       } finally {
@@ -985,7 +1024,11 @@
     });
     shadow.querySelector('.survey-skip')?.addEventListener('click', async () => {
       const button=shadow.querySelector('.survey-skip');if(button)button.disabled=true;
-      try{const skipResult=await call({action:'survey_skip',conversation_id:state.surveyConversationId||state.conversation_id});if(skipResult?.profile_reset)clearVisitorProfileForNewChat();await resetAfterSurvey();}
+      try{
+        const skipResult=await call({action:'survey_skip',conversation_id:state.surveyConversationId||state.conversation_id});
+        if(privateEndpoint){if(skipResult?.profile_reset)clearVisitorProfileForNewChat();await resetAfterSurvey();}
+        else syncConversationStateUi({answered:true});
+      }
       catch(error){add(shadow,error.message,'in','Sistema');}
       finally{if(button)button.disabled=false;}
     });
@@ -1005,6 +1048,7 @@
         state.inactivityNudged = false;
         state.inactivityClosing = false;
         state.lastCount = 0;
+        state.awaitingReplyAfter = null;
         state.initialGreetingShown = false;
         state.initialMessages = [];
         state.historyMode = 'end';
@@ -1101,7 +1145,9 @@
       }
 
       if(experience.offline_send_guard!==false && state.wsConnected===false){setPresence('Tiempo real reconectando · enviaremos por canal seguro HTTP',true);}
-      const previousServerCount = state.lastCount;
+      const previousConversationId = state.conversation_id;
+      const previousMessageId = (state.messageCache || []).reduce((latest, message) => Math.max(latest, Number(message.id || 0)), 0);
+      state.awaitingReplyAfter = null;
       const sendError = shadow.querySelector('.send-error');
       if (sendError) sendError.textContent = '';
       state.sending = true;
@@ -1153,18 +1199,20 @@
         }
 
         typing?.remove();
+        const realtimeReplied = replyAfter(state.messageCache, previousMessageId);
 
         if (Array.isArray(result.messages) && result.messages.length) {
-          renderMessages(result.messages, false);
-        } else if (result.bot_reply) {
+          const latestAck = result.messages.reduce((latest, message) => Math.max(latest, Number(message.id || 0)), 0);
+          const newer = String(previousConversationId) === String(result.conversation_id)
+            ? state.messageCache.filter(message => Number(message.id || 0) > latestAck)
+            : [];
+          renderMessages([...result.messages, ...newer], false);
+        } else if (result.bot_reply && !realtimeReplied) {
           add(shadow, result.bot_reply, 'in', 'NIVO');
         }
 
-        const hasServerReply = Array.isArray(result.messages)
-          && result.messages.some(message => message.direction === 'out' && Number(message.id || 0) > 0);
-        if (!hasServerReply && !result.bot_reply && !result.human_assigned) {
-          reconcileAfterSend(previousServerCount).catch(() => {});
-        }
+        const hasServerReply = realtimeReplied || Boolean(result.bot_reply) || replyAfter(result.messages, previousMessageId)
+          || replyAfter(state.messageCache, previousMessageId);
 
         syncProfileUi();
         setFlowMenu(result.flow_menu||null,Boolean(option));
@@ -1173,7 +1221,13 @@
           shadow.querySelector('.confirm-finish')?.click();
           return;
         }
-        setPresence(result.human_assigned && state.handoffAgent ? `Conectado con ${state.handoffAgent}` : (result.conversation_pending ? 'En cola para atención humana' : (result.handoff ? 'Transferencia a atención humana' : (experience.delivery_status===false?'Esperando tu respuesta':'Enviado · esperando respuesta'))));
+        if (hasServerReply || state.handoffActive || state.humanAssigned) {
+          settleReplyPresence();
+        } else {
+          state.awaitingReplyAfter = {id: previousMessageId};
+          setPresence(experience.delivery_status === false ? 'Esperando tu respuesta' : 'Enviado · esperando respuesta');
+          reconcileAfterSend().catch(() => {});
+        }
         touchSession();
 
         // La conexión WebSocket permanece abierta durante toda la conversación.
@@ -1543,6 +1597,10 @@
 
     messages = normalizeConversationMessages(messages);
     state.messageCache = messages;
+    if (state.awaitingReplyAfter !== null && replyAfter(messages, state.awaitingReplyAfter.id)) {
+      state.awaitingReplyAfter = null;
+      settleReplyPresence();
+    }
     const oldCount = state.lastCount;
     state.lastCount = messages.length;
     const box = state.shadow.querySelector('.msgs');
@@ -1710,15 +1768,17 @@
     }, delay);
   }
 
-  async function reconcileAfterSend(previousCount) {
-    // El ACK HTTP debe traer el historial canónico; si por latencia de proveedor, proxy o
-    // WebSocket todavía no llegó una respuesta, hacemos una reconciliación corta y acotada.
-    // No crea mensajes duplicados: renderMessages usa el historial persistido del servidor.
-    const checkpoints = [250, 900, 1800];
-    for (const wait of checkpoints) {
-      if (state.lastCount > previousCount + 1 || state.humanAssigned || state.conversationClosed) return;
+  async function reconcileAfterSend() {
+    const expected = state.awaitingReplyAfter;
+    for (const wait of [250, 900, 1800]) {
       await sleep(wait);
+      if (expected !== state.awaitingReplyAfter || state.humanAssigned || state.conversationClosed) return;
       await refresh();
+    }
+    if (expected === state.awaitingReplyAfter && expected !== null) {
+      state.awaitingReplyAfter = null;
+      if (state.handoffActive || state.humanAssigned || state.conversationClosed) settleReplyPresence();
+      else if (state.widget?.experience?.delivery_status !== false) setPresence('Mensaje enviado');
     }
   }
 
@@ -1814,7 +1874,7 @@
 
           if (packet.event === 'message.created' && packet.data?.message) {
             mergeRealtimeMessage(packet.data.message);
-            setPresence(packet.data.message.sender_type === 'bot' ? 'Esperando tu respuesta' : 'Nuevo mensaje', true);
+            if (packet.data.message.direction === 'out' && !isInactivityMessage(packet.data.message)) settleReplyPresence();
             return;
           }
 

@@ -90,14 +90,14 @@ function zynkoNotifyPasswordChanged(int $userId): void {
   }catch(Throwable $e){error_log('ZYNKO: error al procesar aviso de contraseña actualizada.');}
 }
 function jsonOut(bool $ok,string $message,array $data=[]): never {
-  if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user'])){try{
+  if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && ($_POST['action']??'')!=='inbox_composer_draft'){try{
     $action=(string)($_POST['action']??'');
     $auditData=$action==='message_send'?array_intersect_key($data,['message_id'=>true]):$data;
     $auditMessage=$action==='message_send'?($ok?'Envío registrado.':'El envío requiere revisión.'):$message;
     if($ok&&$action!=='inbox_media_ai')zynkoNotifyAdministrativeAction($action,$auditMessage,$auditData);
     if($action==='integration_connection_change'){
       $operation=(string)($_POST['operation']??'');
-      $allowed=['catalog','save','test','enable','disable','revoke','delete'];
+      $allowed=['catalog','save','test','enable','disable','revoke','delete','nivo_policy','nivo_revoke'];
       $product=(string)($_POST['product_code']??'');
       zynkoSystemLog($ok&&in_array($data['status']??'up',['up','pending'],true)?'info':'warning','integration_connection','Integration connection operation',[
         'operation'=>in_array($operation,$allowed,true)?$operation:'unknown',
@@ -177,7 +177,7 @@ function zynkoEnsureOfficialWebchatInstallation(PDO $pdo,int $tenantId,int $widg
     $canonicalHost=zynkoCanonicalWebchatHost();
     if($canonicalHost==='')return ['id'=>0,'domain'=>'','installation_key'=>''];
 
-    $q=$pdo->prepare('SELECT * FROM webchat_installations WHERE tenant_id=? AND widget_id=? ORDER BY id ASC');
+    $q=$pdo->prepare("SELECT * FROM webchat_installations WHERE tenant_id=? AND widget_id=? AND application_code='web' ORDER BY id ASC");
     $q->execute([$tenantId,$widgetId]);
     $rows=$q->fetchAll();
 
@@ -207,11 +207,11 @@ function zynkoEnsureOfficialWebchatInstallation(PDO $pdo,int $tenantId,int $widg
 
     // Limpia instalaciones automáticas heredadas creadas por hosts/alias anteriores.
     // Los sitios autorizados manualmente (IZZY, ES MULTISERVICIOS, clientes, etc.) conservan created_by y nunca se tocan aquí.
-    $cleanup=$pdo->prepare('DELETE FROM webchat_installations WHERE tenant_id=? AND widget_id=? AND id<>? AND created_by IS NULL');
+    $cleanup=$pdo->prepare("DELETE FROM webchat_installations WHERE tenant_id=? AND widget_id=? AND application_code='web' AND id<>? AND created_by IS NULL");
     $cleanup->execute([$tenantId,$widgetId,$keeperId]);
 
     // Evita también duplicados manuales accidentales del mismo dominio oficial.
-    $dupes=$pdo->prepare('SELECT id,domain FROM webchat_installations WHERE tenant_id=? AND widget_id=? AND id<>?');
+    $dupes=$pdo->prepare("SELECT id,domain FROM webchat_installations WHERE tenant_id=? AND widget_id=? AND application_code='web' AND id<>?");
     $dupes->execute([$tenantId,$widgetId,$keeperId]);
     foreach($dupes->fetchAll() as $row){
         if(zynkoNormalizeWebchatDomain((string)$row['domain'])===$canonicalHost){
@@ -249,7 +249,7 @@ function zynkoProvisionPlatformWebchat(PDO $pdo,int $platformTid): void {
             $publicNivoWidget=['id'=>(int)$pdo->lastInsertId(),'enabled'=>1];
         }
         if (!empty($publicNivoWidget['enabled'])) {
-            $site=$pdo->prepare('SELECT 1 FROM webchat_installations WHERE tenant_id=? AND widget_id=? AND domain=? LIMIT 1');
+            $site=$pdo->prepare("SELECT 1 FROM webchat_installations WHERE tenant_id=? AND widget_id=? AND domain=? AND application_code='web' LIMIT 1");
             $site->execute([$platformTid,$publicNivoWidget['id'],zynkoCanonicalWebchatHost()]);
             if (!$site->fetchColumn()) zynkoEnsureOfficialWebchatInstallation($pdo,$platformTid,(int)$publicNivoWidget['id']);
         }
@@ -820,9 +820,9 @@ if(($_SERVER['REQUEST_METHOD']??'')==='GET'&&$page==='inbox'&&(isset($_GET['brow
         }else{
             $feed=zynkoInboxNotificationFeed($db,$tenant,$cursor===null?null:(int)$cursor);
             $feed['scope']=$scope;
-            $q=$db->prepare("SELECT d.followup_id,f.conversation_id FROM conversation_followup_delivery d JOIN conversation_followups f ON f.id=d.followup_id AND f.tenant_id=d.tenant_id JOIN conversations c ON c.id=f.conversation_id AND c.tenant_id=f.tenant_id WHERE d.tenant_id=? AND d.user_id=? AND d.medium='internal' AND d.state='ready' AND f.status='pending' AND c.api_only=0 AND c.deleted_at IS NULL ORDER BY d.due_utc LIMIT 5");
+            $q=$db->prepare("SELECT d.followup_id,f.conversation_id,ct.id contact_id FROM conversation_followup_delivery d JOIN conversation_followups f ON f.id=d.followup_id AND f.tenant_id=d.tenant_id LEFT JOIN conversations c ON c.id=f.conversation_id AND c.tenant_id=f.tenant_id JOIN contacts ct ON ct.id=COALESCE(f.contact_id,c.contact_id) AND ct.tenant_id=f.tenant_id WHERE d.tenant_id=? AND d.user_id=? AND d.medium='internal' AND d.state='ready' AND f.status='pending' AND ct.commercial_archived_at IS NULL AND (f.conversation_id IS NULL OR (c.api_only=0 AND c.deleted_at IS NULL)) ORDER BY d.due_utc LIMIT 5");
             $q->execute([$tenant,$notificationUser]);
-            foreach($q->fetchAll(PDO::FETCH_ASSOC) as $item)if(zynkoInboxConversation($db,$tenant,(int)$item['conversation_id']))$feed['followups'][]=$item;
+            foreach($q->fetchAll(PDO::FETCH_ASSOC) as $item)if(!$item['conversation_id']||zynkoInboxConversation($db,$tenant,(int)$item['conversation_id']))$feed['followups'][]=$item;
             echo json_encode($feed,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE);
         }
     }
@@ -1240,6 +1240,16 @@ if($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='integration_
     if($op==='catalog'){
       $service->catalogChange((string)($_POST['product_code']??''),($_POST['enabled']??'')==='1');
       $data=[];
+    }elseif(in_array($op,['nivo_policy','nivo_revoke'],true)){
+      if($op==='nivo_policy'&&(!zynkoPlanAllowsModule($plan,'api')||!zynkoPlanAllowsModule($plan,'chatbot'))){
+        http_response_code(403);jsonOut(false,'El plan no permite configurar NIVO privado.');
+      }
+      $choices=$_POST['nivo_grants']??[];
+      if(!is_array($choices)||count($choices)>300||array_filter($choices,static fn($value)=>!is_string($value)))
+        throw new DomainException('Capacidades seleccionadas inválidas.');
+      $registry=new NivoNativeRegistry($pdo,envConfig(zynkoEnvFile($root)));
+      $data=['id'=>$registry->change($tenant,(int)$user['id'],(string)($_POST['installation_ref']??''),$op,
+        (int)($_POST['revision']??0),$choices,$op==='nivo_policy'&&($_POST['enabled']??'')==='1')];
     }else{
       $data=$service->change($op,$_POST);
     }
@@ -1257,6 +1267,28 @@ if($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='integration_
 
 if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts_with($_POST['action']??'','ajax_')===false && isset($_SERVER['HTTP_X_ZYNKO_AJAX'])){
  try{$pdo=appDb();$tid=(int)$_SESSION['user']['tenant_id'];$action=$_POST['action']??'';$planCtx=zynkoPlanContext($pdo,$tid,isPlatformOwner());
+ if(in_array($action,['client_save','client_interests','client_archive','client_restore','client_opportunity','client_product','client_followup_save','client_followup_done'],true)){
+    require_once $root.'/app/Support/InboxFollowup.php';
+    $role=$_SESSION['user']['role']??'';
+    $actor=(int)$_SESSION['user']['id'];
+    $manageAll=in_array($role,['owner','admin','supervisor'],true);
+    if(zynkoIsImpersonating()||!in_array($role,ClientDirectory::ROLES,true)||!zynkoPlanAllowsModule($planCtx,'inbox')||
+        (in_array($action,['client_archive','client_restore','client_product'],true)&&!in_array($role,['owner','admin'],true))){
+        http_response_code(403);jsonOut(false,'Acceso no autorizado.');
+    }
+    assertAuthCsrf();
+    $clients=new ClientDirectory($pdo,$tid);
+    $client=(int)($_POST['contact_id']??0);$data=[];
+    try{
+        if($action==='client_save')$client=$clients->saveContact($actor,$_POST);
+        elseif($action==='client_product')$clients->saveProduct($_POST);
+        elseif($action==='client_opportunity')$data['opportunity_id']=$clients->saveOpportunity($client,$actor,$_POST);
+        elseif($action==='client_followup_save')$data['followup_id']=InboxFollowup::save($pdo,$tid,$actor,$_POST,$manageAll);
+        elseif($action==='client_followup_done')InboxFollowup::complete($pdo,$tid,$client,(int)($_POST['followup_id']??0),$actor,$manageAll);
+        else $clients->changeContact($client,$actor,$action,$_POST);
+    }catch(DomainException $error){http_response_code(422);jsonOut(false,zynkoUiText($error->getMessage()));}
+    jsonOut(true,zynkoUiText('Cambio guardado.'),$data+['contact_id'=>$client]);
+ }
  if(in_array($action,['channel_save','channel_validate','channel_qr_start','channel_templates_list','channel_template_create','channel_template_update','channel_template_delete','channel_qr_pair','channel_qr_unlink','channel_x_start','channel_metrics','channel_cloud_register','channel_disconnect','meta_signup_exchange','meta_signup_verify','message_send','inbox_message_retry','inbox_message_info','inbox_forward_targets'],true))ChannelSchema::ensure($pdo);
   if($action==='nivo_flow'){
    require_once $root.'/app/Support/NivoFlowRoutes.php';
@@ -1492,18 +1524,19 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
   }
   $operationalActions=[
    'channels'=>['threads_oauth_start','threads_sync','threads_insights','threads_publish','channel_save','channel_validate','channel_qr_start','channel_templates_list','channel_template_create','channel_template_update','channel_template_delete','channel_qr_pair','channel_qr_unlink','channel_x_start','channel_metrics','channel_cloud_register','channel_disconnect'],
-   'webchat'=>['webchat_widget_save','webchat_installation_add','webchat_installation_update','webchat_installation_toggle','webchat_installation_delete'],
-   'inbox'=>['inbox_media_ai','attention_hold','identity_refresh','conversation_create','conversation_assign','conversation_auto_assign','conversation_bulk_action','conversation_mark_state','conversation_note_add','conversation_secure_delete','conversation_snapshot','message_send','inbox_message_retry','inbox_message_info','inbox_message_star','inbox_approved_templates','inbox_forward_targets','contact_update','contact_categories_save','contact_categories_list','category_add','followup_seen','followup_save','quick_reply_save','quick_reply_delete'],
+   'webchat'=>['webchat_widget_save','webchat_preview_save','webchat_preview_reset','webchat_installation_add','webchat_installation_update','webchat_installation_toggle','webchat_installation_delete'],
+   'inbox'=>['inbox_composer_draft','inbox_media_ai','attention_hold','identity_refresh','conversation_create','conversation_assign','conversation_auto_assign','conversation_bulk_action','conversation_mark_state','conversation_note_add','conversation_secure_delete','conversation_snapshot','message_send','inbox_message_retry','inbox_message_info','inbox_message_star','inbox_approved_templates','inbox_forward_targets','contact_update','contact_categories_save','contact_categories_list','category_add','followup_seen','followup_save','quick_reply_save','quick_reply_delete'],
   ];foreach($operationalActions as $module=>$actions){if(in_array($action,$actions,true))zynkoPlanRequireModule($planCtx,$module);}
   if (($action === 'settings_save' || in_array($action,$moduleActions['automations'],true)
       || in_array($action,$operationalActions['webchat'],true))
       && (!in_array($_SESSION['user']['role']??'',['owner','admin'],true) || zynkoIsImpersonating())) {
       http_response_code(403);jsonOut(false,'No autorizado.');
   }
+  if(in_array($action,$operationalActions['webchat'],true))assertAuthCsrf();
   // La bandeja nunca accede por ID a una conversación técnica del API.
   if(in_array($action,$operationalActions['inbox'],true)){
     $requestedCid=(int)($_POST['conversation_id']??$_POST['cid']??0);
-    $requiresConversation=in_array($action,['conversation_assign','conversation_auto_assign','followup_seen','followup_save','conversation_note_add'],true);
+    $requiresConversation=in_array($action,['conversation_assign','conversation_auto_assign','followup_save','conversation_note_add'],true);
     if(($requestedCid>0 || $requiresConversation) && !zynkoInboxConversation($pdo,$tid,$requestedCid))throw new RuntimeException('Conversación no disponible en la bandeja.');
     $requestedMid=(int)($_POST['message_id']??0);
     if($requestedMid>0){$visibility=$pdo->prepare('SELECT c.api_only FROM messages m JOIN conversations c ON c.id=m.conversation_id AND c.tenant_id=m.tenant_id WHERE m.id=? AND m.tenant_id=?');$visibility->execute([$requestedMid,$tid]);$flag=$visibility->fetchColumn();if($flag===false||(int)$flag!==0)throw new RuntimeException('Mensaje disponible únicamente en el historial API.');}
@@ -2262,7 +2295,8 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
   }
   if($action==='settings_save'){$name=trim($_POST['company_name']??'');$theme=(string)($_POST['theme']??'system');if(!in_array($theme,['system','light','dark'],true))$theme='system';$contextHelp=isset($_POST['context_help'])?1:0;if($name==='')throw new RuntimeException('El nombre de empresa es obligatorio.');$locale=($_POST['locale']??'es')==='en'?'en':'es';$tz=trim($_POST['timezone']??'America/Tegucigalpa');$title=trim($_POST['tab_title']??'ZYNKO')?:'ZYNKO';$pdo->prepare('UPDATE tenants SET name=?,locale=?,timezone=? WHERE id=?')->execute([$name,$locale,$tz,$tid]);$q=$pdo->prepare('SELECT logo_path,logo_dark_path,favicon_path,login_image_path FROM branding_settings WHERE tenant_id=?');$q->execute([$tid]);$brand=$q->fetch()?:[];$map=['logo'=>'logo_path','logo_dark'=>'logo_dark_path','favicon'=>'favicon_path','login_image'=>'login_image_path'];$dir=__DIR__.'/uploads/branding/'.$tid;if(!is_dir($dir))mkdir($dir,0775,true);foreach($map as $field=>$col){if(empty($_FILES[$field]['tmp_name']))continue;$f=$_FILES[$field];if($f['size']>5*1024*1024)throw new RuntimeException('Cada imagen debe pesar máximo 5 MB.');$mime=(new finfo(FILEINFO_MIME_TYPE))->file($f['tmp_name']);$ext=['image/jpeg'=>'jpg','image/png'=>'png','image/webp'=>'webp','image/svg+xml'=>'svg','image/x-icon'=>'ico','image/vnd.microsoft.icon'=>'ico'][$mime]??null;if(!$ext)throw new RuntimeException('Formato de imagen no permitido.');$fn=$field.'_'.bin2hex(random_bytes(5)).'.'.$ext;if(!move_uploaded_file($f['tmp_name'],$dir.'/'.$fn))throw new RuntimeException('No se pudo guardar un archivo de marca.');$brand[$col]='uploads/branding/'.$tid.'/'.$fn;}$pdo->prepare('INSERT INTO branding_settings(tenant_id,app_title,logo_path,logo_dark_path,favicon_path,login_image_path) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE app_title=VALUES(app_title),logo_path=VALUES(logo_path),logo_dark_path=VALUES(logo_dark_path),favicon_path=VALUES(favicon_path),login_image_path=VALUES(login_image_path)')->execute([$tid,$title,$brand['logo_path']??null,$brand['logo_dark_path']??null,$brand['favicon_path']??null,$brand['login_image_path']??null]);$pdo->prepare("INSERT INTO user_preferences(user_id,theme,context_help) VALUES(?,?,?) ON DUPLICATE KEY UPDATE theme=VALUES(theme),context_help=VALUES(context_help)")->execute([(int)$_SESSION['user']['id'],$theme,$contextHelp]);$_SESSION['user']['company']=$name;$pdo->prepare('UPDATE users SET locale=? WHERE id=?')->execute([$locale,(int)$_SESSION['user']['id']]);$_SESSION['user']['locale']=$locale;$_SESSION['lang']=$locale;zynkoSaveVisitorLanguage($locale);jsonOut(true,'Configuración, marca y preferencias guardadas correctamente.',['theme'=>$theme,'context_help'=>$contextHelp]);}
   $normalizeWebchatDomain=static function(string $domain):string{$domain=strtolower(trim($domain));$domain=preg_replace('#^https?://#','',$domain);$domain=preg_replace('#/.*$#','',$domain);return $domain;};
-  $webchatDomainKey=static function(string $domain) use ($normalizeWebchatDomain):string{$domain=$normalizeWebchatDomain($domain);return preg_replace('/^www\./','',$domain);};
+  require_once $root.'/app/Support/WebchatSite.php';
+  $webchatDomainKey=WebchatSite::domainKey(...);
   $officialWebchatHost=zynkoCanonicalWebchatHost();$isOfficialWebchatInstallation=static function(array $row,int $tenantId) use ($webchatDomainKey,$officialWebchatHost):bool{return $tenantId===mainTenantId()&&empty($row['created_by'])&&$officialWebchatHost!==''&&$webchatDomainKey((string)($row['domain']??''))===$officialWebchatHost;};
 
   if($action==='webchat_preview_save'){
@@ -2357,18 +2391,29 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    jsonOut(true,$detail,['widget_id'=>$id,'configuration_verified'=>(bool)$state,'authorized_site'=>$ready,'messaging_verified'=>false]);
   }
   if($action==='webchat_installation_add'){
+   $application=WebchatSite::application($_POST['application_code']??'web');
    $wid=(int)($_POST['widget_id']??0);$domain=$normalizeWebchatDomain((string)($_POST['domain']??''));if($domain===''||!preg_match('/^[a-z0-9.-]+(?::\d+)?$/',$domain))throw new RuntimeException('Ingresa un dominio válido.');
+   $domain=$webchatDomainKey($domain);
+   $pdo->beginTransaction();
+   $pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE')->execute([$tid]);
    $q=$pdo->prepare('SELECT allow_multiple_domains FROM webchat_widgets WHERE id=? AND tenant_id=?');$q->execute([$wid,$tid]);$multi=$q->fetchColumn();if($multi===false)throw new RuntimeException('Widget no encontrado.');
-   $all=$pdo->prepare('SELECT * FROM webchat_installations WHERE tenant_id=? AND widget_id=? ORDER BY id');$all->execute([$tid,$wid]);$existing=null;$activeForPlan=0;
-   foreach($all->fetchAll() as $site){$official=$isOfficialWebchatInstallation($site,$tid);if(!empty($site['enabled'])&&!$official)$activeForPlan++;if($webchatDomainKey((string)$site['domain'])===$webchatDomainKey($domain))$existing=$site;}
-   if($existing){
-    if($isOfficialWebchatInstallation($existing,$tid))jsonOut(true,'El sitio principal de ZYNKO ya está registrado y se administra automáticamente.',['installation_id'=>(int)$existing['id']]);
-    $key=trim((string)($existing['installation_key']??''));if($key==='')$key=bin2hex(random_bytes(20));$pdo->prepare('UPDATE webchat_installations SET installation_key=?,label=?,enabled=1 WHERE id=? AND tenant_id=?')->execute([$key,trim($_POST['label']??''),(int)$existing['id'],$tid]);jsonOut(true,'Ese sitio ya estaba registrado. Se reactivó conservando su código único.',['installation_id'=>(int)$existing['id']]);
+   $all=$pdo->prepare('SELECT * FROM webchat_installations WHERE tenant_id=? ORDER BY id');$all->execute([$tid]);$existing=null;$activeForPlan=$activeForWidget=0;
+   foreach($all->fetchAll() as $site){
+    $belongs=(int)$site['widget_id']===$wid;
+    if(!empty($site['enabled'])&&!$isOfficialWebchatInstallation($site,$tid)){$activeForPlan++;if($belongs)$activeForWidget++;}
+    if($belongs&&$site['application_code']===$application&&$webchatDomainKey((string)$site['domain'])===$domain)$existing=$site;
    }
-   $ownerUnlimited=isPlatformOwner();
-   $siteLimit=zynkoPlanLimit($planCtx,'max_webchat_sites');if(!$ownerUnlimited&&$siteLimit!==null&&$activeForPlan>=$siteLimit)throw new RuntimeException('Tu plan permite '.($siteLimit===1?'1 sitio web':$siteLimit.' sitios web').' para NIVO Web Chat.');
-   if(!$ownerUnlimited&&!(int)$multi&&$activeForPlan>0)throw new RuntimeException('Este widget está configurado para un solo sitio. Desactiva la instalación actual o permite múltiples sitios.');
-   $siteKey=bin2hex(random_bytes(20));$pdo->prepare('INSERT INTO webchat_installations(tenant_id,widget_id,installation_key,domain,label,enabled,created_by) VALUES(?,?,?,?,?,1,?)')->execute([$tid,$wid,$siteKey,$domain,trim($_POST['label']??''),(int)$_SESSION['user']['id']]);jsonOut(true,'Sitio autorizado. Su código único ya está disponible en la tarjeta.',['installation_id'=>(int)$pdo->lastInsertId()]);
+   $siteLimit=zynkoPlanLimit($planCtx,'max_webchat_sites');
+   if(empty($existing['enabled'])&&!isPlatformOwner()&&$siteLimit!==null&&$activeForPlan>=$siteLimit)throw new RuntimeException('Tu plan alcanzó el máximo de sitios web autorizados.');
+   if(empty($existing['enabled'])&&!isPlatformOwner()&&!(int)$multi&&$activeForWidget>0)throw new RuntimeException('Este widget está configurado para un solo sitio.');
+   if($existing){
+    if($isOfficialWebchatInstallation($existing,$tid)){$pdo->commit();jsonOut(true,'El sitio principal de ZYNKO ya está registrado y se administra automáticamente.',['installation_id'=>(int)$existing['id']]);}
+    $pdo->prepare('UPDATE webchat_installations SET label=?,enabled=1 WHERE id=? AND tenant_id=?')->execute([mb_substr(trim((string)($_POST['label']??'')),0,120),(int)$existing['id'],$tid]);
+    $pdo->commit();jsonOut(true,'Ese sitio ya estaba registrado. Se conserva su código único.',['installation_id'=>(int)$existing['id']]);
+   }
+   $siteKey=bin2hex(random_bytes(20));$pdo->prepare('INSERT INTO webchat_installations(tenant_id,widget_id,installation_key,domain,application_code,label,enabled,created_by) VALUES(?,?,?,?,?,?,1,?)')->execute([$tid,$wid,$siteKey,$domain,$application,mb_substr(trim((string)($_POST['label']??'')),0,120),(int)$_SESSION['user']['id']]);
+   $registered=(int)$pdo->lastInsertId();$pdo->commit();
+   jsonOut(true,'Sitio autorizado. Su código único ya está disponible en la tarjeta.',['installation_id'=>$registered]);
   }
   if($action==='webchat_installation_update'){
    require_once __DIR__.'/../app/Support/WebchatSurvey.php';
@@ -2382,14 +2427,34 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    $encoded=$questions===null?null:json_encode($questions,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
    $iid=(int)($_POST['installation_id']??0);$label=mb_substr(trim((string)($_POST['label']??'')),0,120);$domain=$normalizeWebchatDomain((string)($_POST['domain']??''));if($domain===''||!preg_match('/^[a-z0-9.-]+(?::\d+)?$/',$domain))throw new RuntimeException('Ingresa un dominio válido.');
    $q=$pdo->prepare('SELECT * FROM webchat_installations WHERE id=? AND tenant_id=?');$q->execute([$iid,$tid]);$row=$q->fetch();if(!$row)throw new RuntimeException('Sitio autorizado no encontrado.');$official=$isOfficialWebchatInstallation($row,$tid);
-   if($official){$label=$label!==''?$label:'Sitio principal ZYNKO';$pdo->prepare('UPDATE webchat_installations SET label=?,survey_questions=IF(?,?,survey_questions) WHERE id=? AND tenant_id=?')->execute([$label,(int)($submitted!==null),$encoded,$iid,$tid]);jsonOut(true,'Sitio principal actualizado.');}
-   $all=$pdo->prepare('SELECT id,domain FROM webchat_installations WHERE widget_id=? AND id<>?');$all->execute([(int)$row['widget_id'],$iid]);foreach($all->fetchAll() as $candidate){if($webchatDomainKey((string)$candidate['domain'])===$webchatDomainKey($domain))throw new RuntimeException('Ese dominio ya está registrado para este widget.');}
-   $pdo->prepare('UPDATE webchat_installations SET domain=?,label=?,survey_questions=IF(?,?,survey_questions) WHERE id=? AND tenant_id=?')->execute([$domain,$label,(int)($submitted!==null),$encoded,$iid,$tid]);jsonOut(true,'Sitio autorizado actualizado.');
+   if($official){$label=$label!==''?$label:'Sitio principal ZYNKO';$domain=(string)$row['domain'];}
+   $profile=$_POST['site_profile']??null;
+   if($profile!==null&&!is_array($profile))throw new DomainException('El perfil del sitio no es válido.');
+   $config=$row['profile_json'];
+   if($profile!==null){
+    $publish=zynkoPlanAllowsModule($planCtx,'chatbot');
+    if(!$publish&&(isset($profile['solution_id'])||isset($profile['source_ids'])))throw new DomainException('El plan actual no permite publicar conocimiento de NIVO.');
+    $settings=WebchatSite::validate($pdo,$tid,$domain,$profile);
+    if(!$publish)$settings=array_replace($settings,array_intersect_key(WebchatSite::decode($config),['solution_id'=>true,'source_ids'=>true]));
+    $config=json_encode($settings,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE);
+   }
+   $changed=$webchatDomainKey((string)$row['domain'])!==$webchatDomainKey($domain);
+   if($changed&&$profile===null&&!empty(WebchatSite::decode($config)['logo_url']))throw new DomainException('Revise el logotipo antes de cambiar el dominio.');
+   $all=$pdo->prepare('SELECT id,domain FROM webchat_installations WHERE tenant_id=? AND widget_id=? AND application_code=? AND id<>?');
+   $all->execute([$tid,(int)$row['widget_id'],$row['application_code'],$iid]);
+   foreach($all->fetchAll() as $candidate){if($webchatDomainKey((string)$candidate['domain'])===$webchatDomainKey($domain))throw new RuntimeException('Ese dominio ya está registrado para esta aplicación.');}
+   $pdo->prepare('UPDATE webchat_installations SET domain=?,label=?,survey_questions=IF(?,?,survey_questions),profile_json=?,
+       installation_key=?,first_seen_at=IF(?,NULL,first_seen_at),last_seen_at=IF(?,NULL,last_seen_at)
+       WHERE id=? AND tenant_id=?')->execute([$domain,$label,(int)($submitted!==null),$encoded,$config,
+       $changed?bin2hex(random_bytes(20)):$row['installation_key'],(int)$changed,(int)$changed,$iid,$tid]);
+   jsonOut(true,$changed?'Dominio actualizado. Copie el código nuevo.':'Sitio autorizado actualizado.');
   }
   if($action==='webchat_installation_toggle'){
+   $pdo->beginTransaction();
+   $pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE')->execute([$tid]);
    $iid=(int)($_POST['installation_id']??0);$q=$pdo->prepare('SELECT * FROM webchat_installations WHERE id=? AND tenant_id=?');$q->execute([$iid,$tid]);$row=$q->fetch();if(!$row)throw new RuntimeException('Instalación no encontrada.');if($isOfficialWebchatInstallation($row,$tid))throw new RuntimeException('El sitio principal de ZYNKO permanece activo automáticamente.');
    if(!(int)$row['enabled']){$siteLimit=zynkoPlanLimit($planCtx,'max_webchat_sites');if($siteLimit!==null){$countSql='SELECT COUNT(*) FROM webchat_installations WHERE tenant_id=? AND enabled=1'.($tid===mainTenantId()?' AND created_by IS NOT NULL':'');$qc=$pdo->prepare($countSql);$qc->execute([$tid]);if((int)$qc->fetchColumn()>=$siteLimit)throw new RuntimeException('Tu plan alcanzó el máximo de sitios web autorizados.');}}
-   $pdo->prepare('UPDATE webchat_installations SET enabled=IF(enabled=1,0,1) WHERE id=? AND tenant_id=?')->execute([$iid,$tid]);jsonOut(true,'Estado de instalación actualizado.');
+   $pdo->prepare('UPDATE webchat_installations SET enabled=IF(enabled=1,0,1) WHERE id=? AND tenant_id=?')->execute([$iid,$tid]);$pdo->commit();jsonOut(true,'Estado de instalación actualizado.');
   }
   if($action==='webchat_installation_delete'){
    $iid=(int)($_POST['installation_id']??0);$q=$pdo->prepare('SELECT * FROM webchat_installations WHERE id=? AND tenant_id=?');$q->execute([$iid,$tid]);$row=$q->fetch();if(!$row)throw new RuntimeException('Instalación no encontrada.');if($isOfficialWebchatInstallation($row,$tid))throw new RuntimeException('El sitio principal de ZYNKO es una instalación automática y no puede eliminarse.');
@@ -2602,12 +2667,22 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    $q=$pdo->prepare('SELECT status,observed_utc FROM inbox_message_delivery WHERE tenant_id=? AND message_id=? ORDER BY observed_utc,status');
    $q->execute([$tid,$mid]);$events=$q->fetchAll(PDO::FETCH_ASSOC);
    foreach($events as &$event)$event['time']=InboxMessageTrace::format($event['observed_utc'],$zone);unset($event);
+   $attachments=[];
+   $files=json_decode((string)($message['media_json']??''),true)?:[];
+   if($files&&$message['direction']==='out'&&empty($message['revoked'])){
+     $q=$pdo->prepare('SELECT attachment_index,delivery_status FROM channel_message_receipts WHERE tenant_id=? AND channel_id=? AND message_id=? AND attachment_index IS NOT NULL');
+     $q->execute([$tid,$connection['id'],$mid]);$partStates=$q->fetchAll(PDO::FETCH_KEY_PAIR);
+     foreach($files as $index=>$file)if(is_array($file)){
+       $fallback=$connection['type']==='webchat'?'sent':(in_array($message['status'],['queued','retrying','sending'],true)?$message['status']:'unconfirmed');
+       $attachments[]=['name'=>(string)($file['name']??''),'status'=>$partStates[$index]??$fallback];
+     }
+   }
    $audit('message_info');
    jsonOut(true,'Información del mensaje.',[
        'status'=>$message['status'],'delivery_error'=>$message['delivery_error'],
        'channel_name'=>$connection['display_address']?:$connection['name'],'connection'=>ChannelSecurity::mode($connection),
        'message'=>array_intersect_key($message,array_flip(['id','direction','sender_type','sender_name','type','sent_at','origin','source_name','template_name','historical','inbound_name','revoked','edited_at'])),
-       'zone'=>$message['sent_utc']?$zone->getName():null,'events'=>$events,'technical_id'=>in_array($_SESSION['user']['role']??'',['owner','admin'],true)?$mid:null]);
+       'zone'=>$message['sent_utc']?$zone->getName():null,'events'=>$events,'attachments'=>$attachments,'technical_id'=>in_array($_SESSION['user']['role']??'',['owner','admin'],true)?$mid:null]);
   }
   if($action==='inbox_message_retry'){
    assertAuthCsrf();$mid=(int)($_POST['message_id']??0);$cid=(int)($_POST['conversation_id']??0);$gateway=new ChannelProviderGateway($pdo,$root);$retryId=$mid;
@@ -2637,9 +2712,49 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    $sent=$gateway->dispatchQueued($tid,$retryId,$cid);$updated=zynkoRealtimeMessage($pdo,$tid,$retryId);
    jsonOut((bool)$sent[0],(string)$sent[1],['message'=>$updated,'original'=>$old]);
   }
+  if($action==='inbox_composer_draft'){
+   assertAuthCsrf();
+   if(zynkoIsImpersonating())throw new RuntimeException('Borrador no disponible.');
+   require_once $root.'/app/Support/InboxComposerDraft.php';
+   $cid=(int)($_POST['conversation_id']??0);
+   $q=$pdo->prepare("SELECT ch.* FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id
+       WHERE c.id=? AND c.tenant_id=? AND c.api_only=0 AND c.deleted_at IS NULL");
+   $q->execute([$cid,$tid]);$channel=$q->fetch(PDO::FETCH_ASSOC);
+   if(!$channel||!zynkoPlanAllowsChannel($planCtx,$channel['type']))throw new RuntimeException('Borrador no disponible.');
+   $draft=new InboxComposerDraft($pdo,$root,$tid,(int)$_SESSION['user']['id'],$cid,(int)$channel['id']);
+   $draft->lock();
+   header('Cache-Control: private, no-store');
+   $operation=$_POST['operation']??'read';
+   $draftEnv=envConfig(zynkoEnvFile($root));
+   if($operation==='save'){
+    $state=$draft->save($channel,(array)($_POST['file_ids']??[]),$_FILES['draft_files']??[],
+        (array)($_POST['recorded_indexes']??[]),(string)($_POST['revision']??''),(string)($_POST['draft_text']??''),$draftEnv);
+    jsonOut(true,'Borrador guardado.',$draft->describe($state,$draftEnv));
+   }
+   $state=$draft->read();
+   if($operation==='file'||$operation==='thumbnail'){
+    $asset=$draft->file($state,(string)($_POST['file_id']??''));
+    $path=$draft->path($asset);
+    if($operation==='thumbnail'){
+     require_once $root.'/app/Support/InboxPdfThumbnail.php';
+     $data=$asset['mime']==='application/pdf'?InboxPdfThumbnail::render($path,$draftEnv):null;
+     if($data===null){http_response_code(204);exit;}
+     header('Content-Type: image/png');header('Cache-Control: private, no-store');
+     header('X-Content-Type-Options: nosniff');echo $data;exit;
+    }
+    header('Content-Type: '.$asset['mime']);header('Cache-Control: private, no-store');
+    header('X-Content-Type-Options: nosniff');header('Content-Disposition: attachment');
+    header('Content-Length: '.filesize($path));readfile($path);exit;
+   }
+   jsonOut(true,'Borrador.',$draft->describe($state,$draftEnv));
+  }
   if($action==='message_send'){
    assertAuthCsrf();$cid=(int)($_POST['conversation_id']??0);$body=trim($_POST['body']??'');
    $uid=(int)$_SESSION['user']['id'];
+   $draftRevision=(string)($_POST['draft_revision']??'');
+   if($draftRevision!==''&&(zynkoIsImpersonating()||!empty($_FILES)||isset($_POST['notice_message'])
+       ||isset($_POST['structured_json'])||!empty($_POST['forward_message_id'])))
+    throw new RuntimeException('El borrador no admite esta operación.');
    $requestId=null;
    $repeat=static function()use($pdo,$tid,$cid,$uid,&$requestId):void{
     if(!$requestId)return;
@@ -2674,7 +2789,7 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
     });
     $repeat();
    }
-   $q=$pdo->prepare('SELECT ch.type,ch.status,ch.settings_json,c.status conversation_status,c.archived_at FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE c.id=? AND c.tenant_id=? AND c.deleted_at IS NULL AND c.api_only=0');$q->execute([$cid,$tid]);$sendChannel=$q->fetch();if(!$sendChannel||!zynkoPlanAllowsChannel($planCtx,(string)$sendChannel['type'])||($sendChannel['type']!=='webchat'&&$sendChannel['status']!=='connected')||(isset($noticeChat)&&(!in_array($sendChannel['conversation_status'],['open','pending'],true)||$sendChannel['archived_at']!==null)))throw new RuntimeException('Conversación o canal no disponible.');
+   $q=$pdo->prepare('SELECT ch.id,ch.type,ch.status,ch.settings_json,c.status conversation_status,c.archived_at FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE c.id=? AND c.tenant_id=? AND c.deleted_at IS NULL AND c.api_only=0');$q->execute([$cid,$tid]);$sendChannel=$q->fetch();if(!$sendChannel||!zynkoPlanAllowsChannel($planCtx,(string)$sendChannel['type'])||($sendChannel['type']!=='webchat'&&$sendChannel['status']!=='connected')||(isset($noticeChat)&&(!in_array($sendChannel['conversation_status'],['open','pending'],true)||$sendChannel['archived_at']!==null)))throw new RuntimeException('Conversación o canal no disponible.');
    if($sendChannel['type']==='threads'){
      if(zynkoIsImpersonating()||($_POST['threads_public_confirm']??'')!=='1'||!$requestId||!empty($_FILES)
         ||isset($_POST['structured_json'])||isset($_POST['notice_message'])||!empty($_POST['forward_message_id'])
@@ -2711,19 +2826,30 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
       &&($structured['kind']??'')!=='template'&&InboxMessageTrace::window($pdo,$tid,$cid)['state']==='closed'){
       throw new RuntimeException('La ventana de atención cerró. Usa una plantilla aprobada.');
    }
-   $media=[];$quickReplyId=max(0,(int)($_POST['quick_reply_id']??0));$forwardId=(int)($_POST['forward_message_id']??0);$forwardFiles=[];
+   $media=[];$quickReplyId=max(0,(int)($_POST['quick_reply_id']??0));$forwardId=(int)($_POST['forward_message_id']??0);$forwardFiles=[];$uploadMarkers=[];
    if($forwardId){
     if($structured!==null||$quickReplyId||!empty($_FILES)||$body!==''||!in_array($sendChannel['conversation_status'],['open','pending'],true)||$sendChannel['archived_at']!==null||!in_array($sendChannel['type'],['webchat','whatsapp','messenger','instagram','telegram','x'],true))throw new RuntimeException('Destino no disponible o solicitud de reenvío inválida.');
     require_once $root.'/app/Support/InboxMessageForward.php';
     $forward=InboxMessageForward::prepare($pdo,$root,$tid,$forwardId,(int)($_POST['forward_source_conversation_id']??0),$cid,(string)$sendChannel['type']);$body=$forward['body'];$media=$forward['media'];$forwardFiles=$forward['created'];
    }
    if($quickReplyId){$qr=$pdo->prepare('SELECT body,media_json FROM quick_replies WHERE id=? AND tenant_id=? AND active=1 LIMIT 1');$qr->execute([$quickReplyId,$tid]);if($row=$qr->fetch()){if($body==='')$body=trim((string)$row['body']);$media=json_decode((string)($row['media_json']??''),true)?:[];}}
+   if($draftRevision!==''){
+    require_once $root.'/app/Support/InboxComposerDraft.php';
+    $sendDraft=new InboxComposerDraft($pdo,$root,$tid,$uid,$cid,(int)$sendChannel['id']);
+    $sendDraft->lock();
+    [$attachments,$uploadMarkers]=$sendDraft->forSend($sendChannel,$draftRevision,count($media));
+    $media=array_merge($media,$attachments);
+   }
    if(isset($_FILES['attachments'])){
     require_once $root.'/app/Support/InboxSendMedia.php';
     if(is_array($_FILES['attachments']['name']??null)&&count($media)+count($_FILES['attachments']['name'])>InboxSendMedia::MAX_FILES){
       throw new RuntimeException('Seleccione hasta cinco archivos por envío.');
     }
-    [$attachments,$forwardFiles]=InboxSendMedia::store($_FILES['attachments'],$sendChannel,$root,$tid,$cid);
+    [$attachments,$forwardFiles,$uploadMarkers]=InboxSendMedia::store($_FILES['attachments'],$sendChannel,$root,$tid,$cid);
+    foreach((array)($_POST['recorded_indexes']??[]) as $index){
+      if(is_scalar($index)&&ctype_digit((string)$index)&&($attachments[(int)$index]['mime']??null)==='audio/ogg')
+        $attachments[(int)$index]['voice']=true;
+    }
     if(($_POST['recorded_audio']??'')==='1'&&count($attachments)===1&&$attachments[0]['mime']==='audio/ogg'){
       $attachments[0]['voice']=true;
     }
@@ -2735,7 +2861,7 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
     $pdo->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,sender_user_id,type,body,media_json,status,sent_at) VALUES(?,?,?,'out','user',?,?,?,?,?,NOW())")->execute([$tid,$cid,$requestId??uuid4(),$uid,$media?'media':'text',$body?:null,$media?json_encode($media,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE):null,$sendChannel['type']==='webchat'?'sent':'queued']);
     $messageId=(int)$pdo->lastInsertId();
     NivoAttention::hold($pdo,$tid,$cid,'agent');
-    InboxMessageTrace::record($pdo,$tid,$messageId,['origin'=>'agent','template'=>$templateName,'quote'=>$quote]);
+    InboxMessageTrace::record($pdo,$tid,$messageId,['origin'=>'agent_web','template'=>$templateName,'quote'=>$quote]);
     $pdo->prepare('INSERT INTO conversation_audit_logs(tenant_id,conversation_id,user_id,action,details_json) VALUES(?,?,?,?,?)')
        ->execute([$tid,$cid,$uid,$forwardId?'message_forward':'message_send',json_encode(['message_id'=>$messageId],JSON_THROW_ON_ERROR)]);
     if($structured!==null)$pdo->prepare('INSERT INTO channel_structured_outbox(message_id,tenant_id,channel_id,payload_json) VALUES(?,?,?,?)')->execute([$messageId,$tid,(int)$structuredChannel['id'],json_encode($structured,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
@@ -2745,6 +2871,8 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
     zynkoRealtimePublish($pdo,$tid,'conversation.updated',['conversation_id'=>$cid,'channel'=>'admin','reason'=>'agent_message','message_id'=>$messageId],'conversation',(string)$cid);
     $pdo->commit();
    }catch(Throwable $messageError){if($pdo->inTransaction())$pdo->rollBack();foreach($forwardFiles as $path)unlink($path);if($messageError instanceof PDOException&&($messageError->errorInfo[0]??null)==='23000')$repeat();throw $messageError;}
+   if($uploadMarkers)InboxSendMedia::forgetUploads($uploadMarkers);
+   if(isset($sendDraft))$sendDraft->clear();
    try{
     $dq=$pdo->prepare('SELECT c.channel_id,ch.type FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE c.id=? AND c.tenant_id=?');$dq->execute([$cid,$tid]);$dc=$dq->fetch();
     if($dc && !in_array((string)$dc['type'],['webchat','email'],true)){
@@ -2799,7 +2927,7 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    assertAuthCsrf();$contact=(int)($_POST['contact_id']??0);$cid=(int)($_POST['conversation_id']??0);$mode=(string)($_POST['profile_mode']??'');if(in_array($mode,['rename','save'],true)){
     $name=mb_substr(trim((string)($_POST['name']??'')),0,160);if($name==='')throw new RuntimeException('El nombre del contacto es obligatorio.');
     $pdo->beginTransaction();try{$q=$pdo->prepare('SELECT ct.id FROM contacts ct JOIN conversations c ON c.contact_id=ct.id AND c.tenant_id=ct.tenant_id WHERE ct.id=? AND ct.tenant_id=? AND c.id=? AND c.deleted_at IS NULL FOR UPDATE');$q->execute([$contact,$tid,$cid]);if(!$q->fetchColumn())throw new RuntimeException('Contacto no disponible.');
-    $pdo->prepare("UPDATE contacts SET custom_fields=JSON_SET(COALESCE(custom_fields,JSON_OBJECT()),'$.agent_named',1) WHERE id=? AND tenant_id=?")->execute([$contact,$tid]);
+    $pdo->prepare("UPDATE contacts SET commercial_revision=commercial_revision+1,custom_fields=JSON_SET(COALESCE(custom_fields,JSON_OBJECT()),'$.agent_named',1) WHERE id=? AND tenant_id=?")->execute([$contact,$tid]);
     if($mode==='save')$pdo->prepare("UPDATE contacts SET name=?,custom_fields=JSON_SET(COALESCE(custom_fields,JSON_OBJECT()),'$.inbox_saved',true) WHERE id=? AND tenant_id=?")->execute([$name,$contact,$tid]);else $pdo->prepare('UPDATE contacts SET name=? WHERE id=? AND tenant_id=?')->execute([$name,$contact,$tid]);
     $pdo->prepare('INSERT INTO contact_activity(tenant_id,contact_id,user_id,action,detail) VALUES(?,?,?,?,?)')->execute([$tid,$contact,(int)$_SESSION['user']['id'],$mode==='save'?'contact.saved':'contact.renamed',$name]);$pdo->commit();}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     zynkoRealtimePublishSafe($pdo,$tid,'contact.updated',['contact_id'=>$contact,'conversation_id'=>$cid],'contact',(string)$contact);jsonOut(true,$mode==='save'?'Contacto guardado.':'Contacto renombrado.');}
@@ -2807,7 +2935,7 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    if(!in_array($priority,['low','normal','high','urgent'],true))$priority='normal';if($name==='')throw new RuntimeException('El nombre del contacto es obligatorio.');
    $q=$pdo->prepare('SELECT ct.id,ch.type FROM contacts ct JOIN conversations c ON c.contact_id=ct.id AND c.tenant_id=ct.tenant_id JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id WHERE ct.id=? AND ct.tenant_id=? AND c.id=? AND c.deleted_at IS NULL');$q->execute([$contact,$tid,$cid]);$found=$q->fetch();if(!$found)throw new RuntimeException('Contacto no disponible.');
    $pdo->beginTransaction();try{
-    $pdo->prepare("UPDATE contacts SET name=?,email=?,custom_fields=JSON_SET(COALESCE(custom_fields,JSON_OBJECT()),'$.agent_named',1,'$.inbox_saved',true) WHERE id=? AND tenant_id=?")->execute([$name,$email?:null,$contact,$tid]);
+    $pdo->prepare("UPDATE contacts SET name=?,email=?,commercial_revision=commercial_revision+1,custom_fields=JSON_SET(COALESCE(custom_fields,JSON_OBJECT()),'$.agent_named',1,'$.inbox_saved',true) WHERE id=? AND tenant_id=?")->execute([$name,$email?:null,$contact,$tid]);
     $pdo->prepare('UPDATE conversations SET priority=? WHERE id=? AND tenant_id=? AND contact_id=?')->execute([$priority,$cid,$tid,$contact]);
     $pdo->prepare('INSERT INTO contact_activity(tenant_id,contact_id,user_id,action,detail) VALUES(?,?,?,?,?)')->execute([$tid,$contact,(int)$_SESSION['user']['id'],'contact.updated','Perfil y prioridad actualizados']);$pdo->commit();
    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
@@ -2864,14 +2992,17 @@ if($action==='contact_categories_list'){
   if($action==='category_add'){$name=trim($_POST['category_name']??'');if($name==='')throw new RuntimeException('Escribe el nombre de la categoría.');$pdo->prepare('INSERT INTO contact_categories(tenant_id,name,color) VALUES(?,?,?) ON DUPLICATE KEY UPDATE active=1')->execute([$tid,$name,'#14b8a6']);$createdCategory=$pdo->prepare('SELECT id,name FROM contact_categories WHERE tenant_id=? AND name=? LIMIT 1');$createdCategory->execute([$tid,$name]);$categoryRow=$createdCategory->fetch(PDO::FETCH_ASSOC);jsonOut(true,'Categoría creada.',['category_id'=>(int)($categoryRow['id']??0),'category_name'=>(string)($categoryRow['name']??$name)]);}
   if($action==='contact_categories_save'){$conversation=(int)($_POST['conversation_id']??0);$ids=array_values(array_unique(array_map('intval',$_POST['categories']??[])));$q=$pdo->prepare('SELECT id FROM conversations WHERE id=? AND tenant_id=? AND deleted_at IS NULL');$q->execute([$conversation,$tid]);if(!$q->fetchColumn())throw new RuntimeException('Conversación no disponible.');$pdo->beginTransaction();$pdo->prepare('DELETE ccm FROM conversation_category_map ccm JOIN contact_categories cc ON cc.id=ccm.category_id WHERE ccm.conversation_id=? AND cc.tenant_id=?')->execute([$conversation,$tid]);$ins=$pdo->prepare('INSERT INTO conversation_category_map(conversation_id,category_id) SELECT ?,id FROM contact_categories WHERE id=? AND tenant_id=?');foreach($ids as $id)if($id>0)$ins->execute([$conversation,$id,$tid]);$pdo->commit();jsonOut(true,'Categorías de la conversación actualizadas.');}
   if($action==='followup_seen'){
-    $q=$pdo->prepare("UPDATE conversation_followup_delivery d JOIN conversation_followups f ON f.id=d.followup_id AND f.tenant_id=d.tenant_id SET d.state='seen',d.updated_utc=UTC_TIMESTAMP() WHERE d.tenant_id=? AND d.user_id=? AND f.conversation_id=? AND d.followup_id=? AND d.medium='internal' AND d.state='ready'");
+    $q=$pdo->prepare("UPDATE conversation_followup_delivery d JOIN conversation_followups f ON f.id=d.followup_id AND f.tenant_id=d.tenant_id SET d.state='seen',d.updated_utc=UTC_TIMESTAMP() WHERE d.tenant_id=? AND d.user_id=? AND COALESCE(f.conversation_id,0)=? AND d.followup_id=? AND d.medium='internal' AND d.state='ready'");
     $q->execute([$tid,(int)$_SESSION['user']['id'],$requestedCid,(int)$_POST['followup_id']]);
     jsonOut($q->rowCount()===1,'Seguimiento');
   }
   if($action==='followup_save'){
     require_once dirname(__DIR__).'/app/Support/InboxFollowup.php';
-    InboxFollowup::save($pdo,$tid,(int)$_SESSION['user']['id'],$_POST);
-    jsonOut(true,'Seguimiento programado.');
+    assertAuthCsrf();
+    $role=$_SESSION['user']['role']??'';
+    if(zynkoIsImpersonating()||!in_array($role,ClientDirectory::ROLES,true)){http_response_code(403);jsonOut(false,'Acceso no autorizado.');}
+    $id=InboxFollowup::save($pdo,$tid,(int)$_SESSION['user']['id'],$_POST,in_array($role,['owner','admin','supervisor'],true));
+    jsonOut(true,'Seguimiento programado.',['followup_id'=>$id]);
   }
   if($action==='conversation_note_add'){$cid=(int)($_POST['conversation_id']??0);$body=trim($_POST['note']??'');if($body==='')throw new RuntimeException('Escribe una nota interna.');$pdo->prepare('INSERT INTO conversation_notes(tenant_id,conversation_id,user_id,body) VALUES(?,?,?,?)')->execute([$tid,$cid,(int)$_SESSION['user']['id'],$body]);jsonOut(true,'Nota interna agregada.');}
   if($action==='conversation_snapshot'){
@@ -3062,7 +3193,7 @@ if($page==='logout'){
     try { assertAuthCsrf(); } catch (RuntimeException $e) { http_response_code(403); exit; }
     zynkoClearAuthentication(true);header('Location: ?page=login');exit;
 }
-$allowed=['home','login','register','verify-email','forgot-password','reset-password','dashboard','inbox','channels','webchat','users','companies','chatbot','automations','integrations','billing','email','settings','onboarding','surveys','documentation','logs','public-showcase','security','incidents'];if(!in_array($page,$allowed,true))$page='dashboard';$publicPages=['home','login','register','verify-email','forgot-password','reset-password'];if(!in_array($page,$publicPages,true)&&!isset($_SESSION['user'])){header('Location: ?page=login');exit;}if(in_array($page,$publicPages,true)&&isset($_SESSION['user'])&&!in_array($page,['home','reset-password'],true)){header('Location: ?page=dashboard');exit;}if($page==='companies'&&!isPlatformOwner()){header('Location: ?page=dashboard');exit;}if($page==='public-showcase'&&!isMainOwnerOnly()){header('Location: ?page=dashboard');exit;}if($page==='incidents'){
+$allowed=['home','login','register','verify-email','forgot-password','reset-password','dashboard','inbox','clients','channels','webchat','users','companies','chatbot','automations','integrations','billing','email','settings','onboarding','surveys','documentation','logs','public-showcase','security','incidents'];if(!in_array($page,$allowed,true))$page='dashboard';$publicPages=['home','login','register','verify-email','forgot-password','reset-password'];if(!in_array($page,$publicPages,true)&&!isset($_SESSION['user'])){header('Location: ?page=login');exit;}if(in_array($page,$publicPages,true)&&isset($_SESSION['user'])&&!in_array($page,['home','reset-password'],true)){header('Location: ?page=dashboard');exit;}if($page==='companies'&&!isPlatformOwner()){header('Location: ?page=dashboard');exit;}if($page==='public-showcase'&&!isMainOwnerOnly()){header('Location: ?page=dashboard');exit;}if($page==='incidents'){
     if(!zynkoCanViewIncidents()){http_response_code(403);exit('No autorizado.');}
     if(($_SERVER['REQUEST_METHOD']??'GET')==='POST')zynkoHandleIncidentPost();
 }

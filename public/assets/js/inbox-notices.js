@@ -399,16 +399,18 @@
       cursor=data.cursor;
       if(!document.hidden)for(const item of data.followups??[]){
         await claim('followup:'+item.followup_id,async()=>{
-          const notice={conversation:String(item.conversation_id),message:'0',scope};
+          const notice={conversation:String(item.conversation_id || 0),message:'0',scope};
           const toast=showNotify('warning',t('Seguimiento pendiente','Follow-up due'),t('Recordatorio privado','Private reminder'));
-          const link=actionButton(t('Abrir chat','Open chat'),'comments','soft');
+          const link=item.conversation_id ? actionButton(t('Abrir chat','Open chat'),'comments','soft') : actionButton(t('Abrir ficha','Open record'),'address-card','soft');
           toast.querySelector('.zynko-notify-copy')?.append(link);
           link.onclick=async()=>{
             link.disabled=true;
             try{
               const result=await post(notice,{action:'followup_seen',followup_id:item.followup_id});
               if(!result.ok)throw Error();
-              toast.dismiss();await open(notice);
+              toast.dismiss();
+              if(item.conversation_id)await open(notice);
+              else location.href='?page=clients&contact='+encodeURIComponent(item.contact_id)+'#client-activities';
             }catch{link.disabled=false;showNotify('error',t('Revise el seguimiento en Bandeja','Review the follow-up in Inbox'));}
           };
         });

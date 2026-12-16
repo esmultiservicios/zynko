@@ -67,6 +67,7 @@ final class AccountSecurity
             $this->forgetRecognizedDevices($userId);
             $this->db->prepare('DELETE FROM account_authenticators WHERE user_id=?')->execute([$userId]);
             $this->db->prepare('DELETE FROM account_recovery_codes WHERE user_id=?')->execute([$userId]);
+            $this->removeWhatsApp($userId);
             $this->db->prepare('UPDATE user_sessions SET revoked_at=NOW() WHERE user_id=? AND revoked_at IS NULL')->execute([$userId]);
             $this->db->prepare('INSERT INTO account_security_recoveries(user_id,tenant_id,actor_id,case_reference) VALUES(?,?,?,?)')
                 ->execute([$userId,$tenantId,$actorId,$caseReference]);
@@ -171,11 +172,18 @@ final class AccountSecurity
         return $this->transaction(function () use ($userId, $proof, $now): bool {
             if ($this->consumeFactor($userId, $proof, $now) === null) return false;
             $this->db->prepare('DELETE FROM account_recovery_codes WHERE user_id=?')->execute([$userId]);
+            $this->removeWhatsApp($userId);
             $this->forgetRecognizedDevices($userId);
             $this->db->prepare('DELETE FROM account_authenticators WHERE user_id=?')->execute([$userId]);
             $this->db->prepare('UPDATE users SET mfa_enabled=0 WHERE id=?')->execute([$userId]);
             return true;
         });
+    }
+
+    private function removeWhatsApp(int $userId): void
+    {
+        $this->db->prepare('DELETE FROM account_whatsapp_challenges WHERE user_id=?')->execute([$userId]);
+        $this->db->prepare('DELETE FROM account_whatsapp_methods WHERE user_id=?')->execute([$userId]);
     }
 
     private function consumeFactor(int $userId, string $code, int $now): ?string

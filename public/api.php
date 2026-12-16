@@ -159,50 +159,113 @@ function beginMessageWrite(int $tenant, array $credential, int $channel, string 
     }
     return $scope;
 }
-function billingHelp(int $tid,array $input,string $product,string $moduleName,string $moduleCode, ?array $installation = null): never {
-  if(($input['operation']??'')==='authorize')out(200,true,'Ayuda de Facturación autorizada.', ['module'=>$moduleCode, 'installation_id'=>$installation['id']??null, 'survey_questions'=>WebchatSurvey::questions($installation['survey_questions']??null)]);
-  $question=is_string($input['question']??null)?trim($input['question']):'';
-  $previous=is_string($input['previous_question']??null)?trim($input['previous_question']):'';
-  if($question===''||mb_strlen($question)>500||mb_strlen($previous)>500)out(400,false,'Pregunta inválida.');
-  if($moduleCode==='facturas'&&preg_match('/\bfactura\s*(?:n(?:[úu]m(?:ero)?\.?|[.º°])\s*|#\s*)?\d+/iu',$question)){
-   out(200,true,'Consulta de ayuda procesada.',[
-    'reply'=>'La consulta de facturas reales todavía no está habilitada en NIVO. Abre Facturas en IZZY y busca el documento en el historial.',
-    'sources'=>[],'continuation'=>false,
-   ]);
-  }
-  $q=db()->prepare("SELECT m.id FROM nivo_solution_modules m JOIN nivo_solutions s ON s.id=m.solution_id AND s.tenant_id=m.tenant_id JOIN tenants t ON t.id=s.tenant_id WHERE m.tenant_id=? AND m.active=1 AND s.active=1 AND s.name=? AND m.name=? AND t.status NOT IN ('closed','suspended')");
-  $q->execute([$tid,$product,$moduleName]);$module=(int)$q->fetchColumn();
-  $continuation=$previous!==''&&preg_match('/^[¿\s]*(?:ya (?:abr[ií](?: el formulario)?|entr[eé](?: al formulario)?|lo hice)|(?:y )?(?:ahora )?qu[eé] sigue)[.!? ]*$/iu',$question);
-  $query=$continuation?$previous:$question;
-  $answer=$module?NivoEngine::approvedKnowledge(db(),$tid,$query,'',[],$product,'','',true,true,false,false,$module,$continuation?'Siguiente paso':''):[];
-  if(($answer['status']??'')==='retrieval_error')out(503,false,'La base de conocimiento no está disponible.');
-  out(200,true,'Consulta de ayuda procesada.',[
-      'reply'=>($answer['reply']??'')?:'No encontré información aprobada suficiente para responder sobre este módulo.',
-      'sources'=>isset($answer['sources'][0]['name'])?[$answer['sources'][0]['name']]:[],
-      'continuation'=>(bool)$continuation,
-  ]);
-
+function nativeModule(int $tenant,string $product,string $moduleName): int {
+    $q=db()->prepare("SELECT m.id FROM nivo_solution_modules m JOIN nivo_solutions s ON s.id=m.solution_id AND s.tenant_id=m.tenant_id JOIN tenants t ON t.id=s.tenant_id
+        WHERE m.tenant_id=? AND m.active=1 AND s.active=1 AND s.name=? AND m.name=? AND t.status NOT IN ('closed','suspended')");
+    $q->execute([$tenant,$product,$moduleName]);
+    return (int)$q->fetchColumn();
 }
+function nativeProcedure(int $tenant,string $product,string $moduleName,string $question,string $topic='',bool $english=false,string $cue=''): array {
+    $module=nativeModule($tenant,$product,$moduleName);
+    $answer=$module?NivoEngine::approvedKnowledge(db(),$tenant,$question,'',[],$product,$topic,'',true,true,$english,false,$module,$cue):[];
+    if(($answer['status']??'')==='retrieval_error')out(503,false,'La base de conocimiento no está disponible.');
+    return ['reply'=>($answer['reply']??'')?:($english?'I found no approved guidance for this module.':'No encontré información aprobada suficiente para responder sobre este módulo.'),
+        'sources'=>isset($answer['sources'][0]['name'])?[$answer['sources'][0]['name']]:[],
+        'topic'=>(string)($answer['topic']??''),'knowledge_status'=>$answer['status']??'no_match'];
+}
+
+function billingHelp(int $tid,array $input,string $product,string $moduleName,string $moduleCode, ?array $installation = null): never {
+    if(($input['operation']??'')==='authorize')out(200,true,'Ayuda de Facturación autorizada.',
+        ['module'=>$moduleCode,'installation_id'=>$installation['id']??null,'survey_questions'=>WebchatSurvey::questions($installation['survey_questions']??null)]);
+    $question=is_string($input['question']??null)?trim($input['question']):'';
+    $previous=is_string($input['previous_question']??null)?trim($input['previous_question']):'';
+    if($question===''||mb_strlen($question)>500||mb_strlen($previous)>500)out(400,false,'Pregunta inválida.');
+    require_once __DIR__.'/../app/Services/NivoNativeContinuity.php';
+    if($moduleCode==='facturas'&&NivoNativeContinuity::isDocumentLookup($question)){
+        out(200,true,'Consulta operativa identificada.',[
+            'reply'=>'El folio corresponde a una consulta de Facturas. El sistema de origen debe buscarlo con los permisos de tu sesión.',
+            'sources'=>[],'continuation'=>false,'kind'=>'operation','status'=>'consumer_action_required',
+        ]);
+    }
+    $continuation=$previous!==''&&preg_match('/^[¿\s]*(?:ya (?:abr[ií](?: el formulario)?|entr[eé](?: al formulario)?|lo hice)|(?:y )?(?:ahora )?qu[eé] sigue)[.!? ]*$/iu',$question);
+    $answer=nativeProcedure($tid,$product,$moduleName,$continuation?$previous:$question,cue:$continuation?'Siguiente paso':'');
+    out(200,true,'Consulta de ayuda procesada.',$answer+['continuation'=>(bool)$continuation,'kind'=>'procedure','status'=>'complete']);
+}
+
+function nativeManagedRequest(NivoNativeRegistry $registry,array $env,array $input,int $tenant,string $company,string $installation,string $module,bool $discover): never {
+    $config=$registry->definition($installation);
+    $session=$input['session']??null;
+    if(!$config||!is_string($session)||!preg_match('/^[a-f0-9]{32,64}$/D',$session))
+        out(403,false,'Instalación o sesión privada inválida.',[],'NATIVE_TURN_DENIED');
+    requireApiPlan($tenant);
+    $plan=zynkoPlanContext(db(),$tenant,false);
+    if(!zynkoPlanAllowsModule($plan,'chatbot')||!zynkoPlanAllowsModule($plan,'integrations'))
+        out(403,false,'El plan no permite NIVO privado.',[],'NATIVE_TURN_DENIED');
+    $permissions=$input['tool_permissions']??[];
+    if(!is_array($permissions)||!array_is_list($permissions)||count($permissions)>100||array_filter($permissions,static fn($value)=>!is_string($value)))
+        out(422,false,'Permisos de herramientas inválidos.');
+    $english=($input['language']??'')==='en';
+    try{
+        $access=$registry->authorize($tenant,$installation,$config,$module,$permissions);
+        $moduleName=$config['modules'][$module]['name'];
+        if($discover){
+            require_once __DIR__.'/../app/Services/NivoDocumentationSources.php';
+            $source=db()->prepare("SELECT source_ref FROM knowledge_sources WHERE tenant_id=? AND module_id=? AND status='ready'
+                AND approval_status='approved' AND NULLIF(TRIM(content),'') IS NOT NULL");
+            $source->execute([$tenant,nativeModule($tenant,$config['product'],$moduleName)]);
+            $knowledge=false;
+            while($row=$source->fetch()){
+                if(NivoDocumentationSources::matchesLanguage($row,$english)){$knowledge=true;break;}
+            }
+            out(200,true,'Capacidades autorizadas.',[
+                'application'=>$config['application'],'installation'=>$installation,'module'=>$module,'module_name'=>$moduleName,
+                'modes'=>['general','auto','navigate','reset',...($knowledge?['procedure']:[]),...($access['tools']?['operation','result']:[])],
+                'tools'=>array_map(static fn(string $tool)=>['code'=>$tool,'permission'=>$config['modules'][$module]['tools'][$tool]],$access['tools']),
+                'diagnostic'=>['policy_revision'=>$access['revision'],'knowledge'=>$knowledge?'approved':'missing','owner_api'=>'not_checked'],
+            ]);
+        }
+        $principal=[$tenant,$company,$input['actor'],$installation,$config['application'],$config['product'],$session,$access['id'],$access['revision']];
+        $scope=[$principal,$module,$moduleName,$input['permission'],$english?'en':'es'];
+        $service=new NivoNativeContinuity($env,$scope,$access['tools'],$principal);
+        $result=$service->turn($input,
+            static fn(string $question,string $topic,bool $follow)=>nativeProcedure($tenant,$config['product'],$moduleName,$question,$topic,$english,$follow?($english?'Next step':'Siguiente paso'):''),
+            static function(string $question)use($english,$input): ?array {
+                $reply=NivoEngine::nativeSocialReply($question,$english);
+                if($reply!==null)return ['reply'=>$reply];
+                if(($input['mode']??'')!=='general')return null;
+                return ['reply'=>$english?'I can explain how to use this module or help with an authorized query. Which do you need?':'Puedo orientarle sobre este módulo o ayudarle con una consulta autorizada. ¿Qué necesita?'];
+            });
+        out(200,true,'Turno procesado.',$result);
+    }catch(InvalidArgumentException $error){out(422,false,$error->getMessage());}
+    catch(DomainException $error){out(403,false,$error->getMessage(),[],'NATIVE_TURN_SCOPE_DENIED');}
+    catch(LogicException $error){out(409,false,$error->getMessage());}
+}
+
 try{
  if(!ZynkoTransport::isHttps($_SERVER,envCfg(zynkoEnvFile($root))))out(403,false,'La API exige transporte HTTPS.');
  $method=$_SERVER['REQUEST_METHOD']??'GET';$path=trim($_GET['r']??($_SERVER['PATH_INFO']??''),'/');
- if($method==='POST'&&$path==='v1/native/help'){
+ if($method==='POST'&&in_array($path,['v1/native/help','v1/native/turn','v1/native/capabilities'],true)){
   header('Cache-Control: no-store');
-  $raw=file_get_contents('php://input',false,null,0,4097);
+  $newTurn=$path!=='v1/native/help';
+  $maxBytes=$newTurn?8192:4096;
+  $raw=file_get_contents('php://input',false,null,0,$maxBytes+1);
   $system=(string)($_SERVER['HTTP_X_ZYNKO_NATIVE_INSTALLATION']??'');
   $timestamp=(string)($_SERVER['HTTP_X_ZYNKO_NATIVE_TIME']??'');
   $signature=(string)($_SERVER['HTTP_X_ZYNKO_NATIVE_SIGNATURE']??'');
-  $registry=json_decode(envCfg(zynkoEnvFile($root))['ZYNKO_NATIVE_HELP_INSTALLATIONS']??'',true);
-  $entry=is_array($registry)?($registry[$system]??null):null;
+  require_once $root.'/app/Services/NivoNativeRegistry.php';
+  $nativeEnv=envCfg(zynkoEnvFile($root));
+  $registry=NivoNativeRegistry::entries($nativeEnv);
+  $entry=$registry[$system]??null;
   $secret=is_array($entry)?($entry['secret']??''):'';
-  if(!is_string($raw)||strlen($raw)>4096||!is_string($secret)||!preg_match('/^[a-f0-9]{64}$/D',$secret)
+  if(!is_string($raw)||strlen($raw)>$maxBytes||!is_string($secret)||!preg_match('/^[a-f0-9]{64}$/D',$secret)
       ||!preg_match('/^[0-9]{10}$/D',$timestamp)||abs(time()-(int)$timestamp)>45
       ||($_SERVER['REMOTE_ADDR']??'')!==($entry['ip']??null)
-      ||!hash_equals(hash_hmac('sha256',"POST\nv1/native/help\n".$system."\n".$timestamp."\n".$raw,hex2bin($secret)),$signature)){
+      ||!hash_equals(hash_hmac('sha256',"POST\n".$path."\n".$system."\n".$timestamp."\n".$raw,hex2bin($secret)),$signature)){
    out(403,false,'Instalación nativa sin autorización.',[],'NATIVE_INSTALLATION_DENIED');
   }
   $input=json_decode($raw,true);
-  $nativeProbe=($input['operation']??'')==='health';
+  if(!is_array($input))out(400,false,'Solicitud nativa inválida.');
+  $nativeProbe=!$newTurn&&($input['operation']??'')==='health';
   $company=is_string($input['company']??null)?$input['company']:'';
   $module=is_string($input['module']??null)?$input['module']:'';
   $tenant=(int)($entry['companies'][$company]??0);
@@ -211,18 +274,55 @@ try{
       ||($input['permission']??null)!==$module.':read'){
    out(403,false,'Empresa, usuario o permiso sin autorización nativa.',[],'NATIVE_CONTEXT_DENIED');
   }
-  $site=db()->prepare("SELECT i.* FROM webchat_installations i JOIN webchat_widgets w ON w.id=i.widget_id AND w.tenant_id=i.tenant_id JOIN tenants t ON t.id=i.tenant_id WHERE i.tenant_id=? AND i.domain=? AND i.enabled=1 AND w.enabled=1 AND t.status NOT IN ('closed','suspended') ORDER BY i.id LIMIT 2");
+  if(($entry['managed']??false)===true){
+   if(!$newTurn)out(403,false,'Use el contrato privado de esta instalación.',[],'NATIVE_TURN_DENIED');
+   $tenantStatus=db()->prepare("SELECT 1 FROM tenants WHERE id=? AND status IN ('active','trial')");
+   $tenantStatus->execute([$tenant]);
+   if(!$tenantStatus->fetchColumn())out(403,false,'Empresa sin autorización nativa.',[],'NATIVE_CONTEXT_DENIED');
+   nativeManagedRequest(new NivoNativeRegistry(db(),$nativeEnv),$nativeEnv,$input,$tenant,$company,$system,$module,$path==='v1/native/capabilities');
+  }
+  if($path==='v1/native/capabilities')out(403,false,'Descubrimiento no habilitado.',[],'NATIVE_TURN_DENIED');
+  $site=db()->prepare("SELECT i.* FROM webchat_installations i JOIN webchat_widgets w ON w.id=i.widget_id AND w.tenant_id=i.tenant_id JOIN tenants t ON t.id=i.tenant_id WHERE i.tenant_id=? AND i.domain=? AND i.enabled=1 AND w.enabled=1 AND i.application_code='web' AND t.status NOT IN ('closed','suspended') ORDER BY i.id LIMIT 2");
   $site->execute([$tenant,(string)($entry['domain']??'')]);
   $sites=$site->fetchAll();
   if(!$sites)out(403,false,'El sitio oficial no está autorizado en esta empresa.',[],'NATIVE_SITE_DENIED');
   try{
-   $linked=db()->prepare("SELECT status FROM tenant_integration_connections WHERE tenant_id=? AND product_code='izzy_enterprise' AND installation_ref=?");
-   $linked->execute([$tenant,$system]);
+   $linked=db()->prepare("SELECT status FROM tenant_integration_connections WHERE tenant_id=? AND product_code=? AND installation_ref=?");
+   $linked->execute([$tenant,$newTurn?(string)($entry['application']??''):'izzy_enterprise',$system]);
    $linkedStatus=$linked->fetchColumn();
    if($linkedStatus!==false&&(!in_array($linkedStatus,['enabled','disabled'],true)||(!$nativeProbe&&$linkedStatus!=='enabled')))
     out(403,false,'El vínculo de esta instalación no está habilitado.',[],'NATIVE_CONNECTION_DISABLED');
   }catch(PDOException $error){
    if(($error->errorInfo[0]??'')!=='42S02')throw $error;
+  }
+  if($newTurn){
+   require_once $root.'/app/Services/NivoNativeContinuity.php';
+   requireApiPlan($tenant);
+   if(count($sites)!==1||($entry['continuity']??false)!==true||
+      !zynkoPlanAllowsModule(zynkoPlanContext(db(),$tenant,false),'chatbot'))
+       out(403,false,'Continuidad nativa no autorizada para esta empresa e instalación.',[],'NATIVE_TURN_DENIED');
+   $session=$input['session']??null;
+   $application=$entry['application']??null;
+   $product=$entry['product']??null;
+   if(!is_string($session)||!preg_match('/^[a-f0-9]{32,64}$/D',$session)
+       ||!is_string($application)||$application===''||!is_string($product)||$product==='')
+       out(422,false,'Identifique la aplicación y la sesión conversacional.');
+   $rules=$entry['tools'][$module]??[];
+   $tools=[];
+   foreach(is_array($rules)?$rules:[] as $tool=>$permission){
+       if(is_string($tool)&&preg_match(NivoNativeContinuity::TOOLS_PATTERN,$tool)&&is_string($permission)
+           &&in_array($permission,(array)($input['tool_permissions']??[]),true))$tools[]=$tool;
+   }
+   sort($tools);
+   $language=($input['language']??'')==='en'?'en':'es';
+   $scope=[$tenant,$company,$input['actor'],$system,(int)$sites[0]['id'],$application,$product,$module,$moduleName,$session,$language,$input['permission']];
+   try{
+    $service=new NivoNativeContinuity(envCfg(zynkoEnvFile($root)),$scope,$tools);
+    $answer=$service->turn($input,static fn(string $question,string $topic,bool $follow)=>nativeProcedure($tenant,$product,$moduleName,$question,$topic,$language==='en',$follow?($language==='en'?'Next step':'Siguiente paso'):''));
+    out(200,true,'Turno procesado.',$answer);
+   }catch(InvalidArgumentException $error){out(422,false,$error->getMessage());}
+    catch(DomainException $error){out(403,false,$error->getMessage(),[],'NATIVE_TURN_SCOPE_DENIED');}
+    catch(LogicException $error){out(409,false,$error->getMessage());}
   }
   if($nativeProbe){
    if(count($sites)!==1||$module!=='facturas'||strtolower((string)($entry['product']??''))!=='izzy')

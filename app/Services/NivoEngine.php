@@ -114,6 +114,23 @@ final class NivoEngine
         return (bool)$row&&($row['sender_type']==='user'||in_array($row['origin'],['whatsapp_business','messenger_echo','instagram_echo'],true));
     }
 
+    public static function nativeSocialReply(string $message, bool $english): ?string
+    {
+        return self::socialReply(self::socialTurn($message),$english);
+    }
+
+    private static function socialReply(?string $kind,bool $english): ?string
+    {
+        return match($kind){
+            'greeting'=>$english?'Hello. How can I help?':'Hola. ¿En qué puedo ayudarle?',
+            'thanks'=>$english?'You’re welcome.':'Con gusto.',
+            'farewell'=>$english?'Have a good day.':'Que tenga un buen día.',
+            'pleasure'=>$english?'Nice to meet you too.':'El gusto es mío.',
+            'acknowledgement'=>$english?'Understood.':'Entendido.',
+            default=>null,
+        };
+    }
+
     private static function isGenericFollowUp(string $norm): bool
     {
         return (bool)preg_match('/\b(explicame|explica|cuentame|dime|detallame|ampliame|quiero saber|mas informacion|más informacion)?\s*(las|sus)?\s*(funciones|funcionalidades|caracteristicas|características|beneficios|como funciona|cómo funciona|como me ayuda|cómo me ayuda|para mi negocio|en mi negocio)\b/u',$norm);
@@ -193,12 +210,21 @@ final class NivoEngine
     }
 
     /** Stream approved sources so large documents do not accumulate in the PDO result buffer. */
-    public static function approvedSourceRows(PDO $pdo,int $tenantId,int $maximum,?int $solutionId=null,?int $moduleId=null): Generator
+    public static function approvedSourceRows(PDO $pdo,int $tenantId,int $maximum,?int $solutionId=null,?int $moduleId=null,?array $publicSite=null): Generator
     {
         $criteria=($solutionId===null?'':' AND solution_id=?').($moduleId===null?'':' AND module_id=?');
         $params=[$tenantId];
         if ($solutionId!==null) $params[]=$solutionId;
         if ($moduleId!==null) $params[]=$moduleId;
+        if($publicSite!==null){
+            $ids=$publicSite['ids'];
+            $allowed=[];
+            $criteria.=" AND source_type<>'integration' AND COALESCE(solution_id,0)=?";
+            $params[]=$publicSite['solution'];
+            if($ids){$allowed[]='id IN ('.implode(',',array_fill(0,count($ids),'?')).')';array_push($params,...$ids);}
+            if($publicSite['guides'])$allowed[]="source_ref LIKE 'zynko:approved-guide:%'";
+            $criteria.=' AND ('.($allowed?implode(' OR ',$allowed):'1=0').')';
+        }
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         if ($mysql) {
             $attribute=defined('Pdo\\Mysql::ATTR_USE_BUFFERED_QUERY') ? constant('Pdo\\Mysql::ATTR_USE_BUFFERED_QUERY') : PDO::MYSQL_ATTR_USE_BUFFERED_QUERY;
@@ -215,14 +241,14 @@ final class NivoEngine
         }
     }
 
-    private static function rankedKnowledge(PDO $pdo,int $tenantId,string $query,array $words,int $limit=3,?int $solutionId=null,?array &$scan=null,?callable $eligible=null,string $contextTopic='',?int $moduleId=null): array
+    private static function rankedKnowledge(PDO $pdo,int $tenantId,string $query,array $words,int $limit=3,?int $solutionId=null,?array &$scan=null,?callable $eligible=null,string $contextTopic='',?int $moduleId=null,?array $publicSite=null): array
     {
         try {
             $limit=max(1,min(5,$limit));
             if ($scan!==null) $scan['consulted']=0;
             $topicWords=self::expandedWords($contextTopic);
             $ranked=[];
-            foreach(self::approvedSourceRows($pdo,$tenantId,500,$solutionId,$moduleId) as $r){
+            foreach(self::approvedSourceRows($pdo,$tenantId,500,$solutionId,$moduleId,$publicSite) as $r){
                 if ($scan!==null) $scan['consulted']++;
                 if($eligible!==null&&!$eligible($r))continue;
                 $score=self::knowledgeScore($query,(string)($r['name']??''),(string)($r['content']??''),$words);
@@ -266,7 +292,7 @@ final class NivoEngine
     public static function approvedKnowledge(
         PDO $pdo,int $tenantId,string $message,string $companyName,array $settings,
         ?string $scope=null,string $previousTopic='',string $instructions='',bool $enabled=true,
-        bool $allowed=true,bool $english=false,bool $entityOnly=false,?int $moduleId=null,string $continuationCue=''
+        bool $allowed=true,bool $english=false,bool $entityOnly=false,?int $moduleId=null,string $continuationCue='',?array $publicSite=null
     ): array {
         $result=['reply'=>'','status'=>'no_match','query'=>$message,'sources'=>[],'consulted'=>0,'matches'=>0,
             'topic'=>'','engine'=>'local','provider'=>'not_called'];
@@ -282,6 +308,7 @@ final class NivoEngine
         $catalogOverview=(bool)preg_match('/^[¿¡\s]*(?:que (?:funciones|funcionalidades|caracteristicas) (?:tiene|ofrece)|what (?:features|capabilities) does it (?:have|offer))[?!.\s]*$/u',$norm);
         try{
             $solutions=self::tenantSolutions($pdo,$tenantId,true);
+            if($publicSite!==null)$solutions=array_values(array_filter($solutions,static fn(array $item)=>(int)$item['id']===$publicSite['solution']));
             $matches=[];
             foreach($solutions as $solution){
                 foreach([$solution['name'],$solution['code']] as $alias){
@@ -318,8 +345,8 @@ final class NivoEngine
                 &&($sourceSubject===''||self::sourceDescribes($row,$sourceSubject));
             $scan=['consulted'=>0];
             $contextTopic=$inheritsTopic?$result['topic']:'';
-            $ranked=$words?self::rankedKnowledge($pdo,$tenantId,implode(' ',$words),$words,3,$scopeId,$scan,$eligible,$contextTopic,$moduleId):[];
-            if(!$ranked&&$inheritsTopic&&!$selected&&$previousTopic!==''&&$moduleId===null){
+            $ranked=$words?self::rankedKnowledge($pdo,$tenantId,implode(' ',$words),$words,3,$scopeId,$scan,$eligible,$contextTopic,$moduleId,$publicSite):[];
+            if(!$ranked&&$inheritsTopic&&!$selected&&$previousTopic!==''&&$moduleId===null&&$publicSite===null){
                 $topicWords=self::expandedWords(self::knowledgeTerms($previousTopic));
                 if($topicWords){
                     $guideOnly=static fn(array $row):bool=>str_starts_with((string)$row['source_ref'],NivoDocumentationSources::PREFIX)
@@ -365,7 +392,7 @@ final class NivoEngine
                     'sources'=>array_map(static fn(array $row):array=>['id'=>(int)$row['id'],'name'=>mb_substr((string)$row['name'],0,180),'type'=>'knowledge'], $ranked),
                 ]);
             }
-            if($moduleId!==null)return $result;
+            if($moduleId!==null||$publicSite!==null)return $result;
             $describesProduct=$selected&&($overview||$followUp);
             $description=trim((string)($selected['description']??''));
             if($describesProduct&&$description!==''){
@@ -487,7 +514,7 @@ final class NivoEngine
             ||preg_match('/\b(?:i (?:want|need) to|(?:could|can) i) (?:talk|speak) (?:to|with) (?:a human|an agent|an advisor)\b/i',$message)===1;
     }
 
-    public static function evaluate(PDO $pdo,int $tenantId,int $conversationId,string $message,string $channelType,string $contactName,string $companyName): array
+    public static function evaluate(PDO $pdo,int $tenantId,int $conversationId,string $message,string $channelType,string $contactName,string $companyName,?array $publicSite=null,?bool $siteEnglish=null): array
     {
         $result=['enabled'=>false,'reply'=>null,'handoff'=>false,'source'=>null,'sources'=>[],'confidence'=>'none','channel'=>$channelType,'reason'=>'inactive'];
         $plan=zynkoPlanContext($pdo,$tenantId,false);
@@ -561,6 +588,7 @@ final class NivoEngine
                     if(preg_match('/[¿¡]|\b(hola|buenas|necesito|quiero|gracias)\b/iu',(string)$prior))break;
                 }
             }
+            if($siteEnglish!==null)$english=$siteEnglish;
             if($english&&$attention){
                 $attention['welcome_text']=$attention['welcome_en']??'';
                 $attention['away_text']=$attention['away_en']??'';
@@ -572,12 +600,8 @@ final class NivoEngine
                     $result['reason']='social_silent';
                     return $result;
                 }
-                $socialEnglish=(bool)preg_match('/^(?:thanks|thank you|bye|goodbye|see you|have a good day|nice to meet you|pleased to meet you)\b/iu',trim($message));
-                $reply=match($social){
-                    'thanks'=>$socialEnglish?'You’re welcome.':'Con gusto.',
-                    'farewell'=>$socialEnglish?'Have a good day.':'Que tenga un buen día.',
-                    default=>$socialEnglish?'Nice to meet you too.':'El gusto es mío.',
-                };
+                $socialEnglish=$siteEnglish??(bool)preg_match('/^(?:thanks|thank you|bye|goodbye|see you|have a good day|nice to meet you|pleased to meet you)\b/iu',trim($message));
+                $reply=self::socialReply($social,$socialEnglish);
                 return self::finish($pdo,$tenantId,$conversationId,array_replace($policy,['duplicate_guard'=>true]),$result,$reply,'social:'.$social,'high',false,'',$socialEnglish);
             }
             $contextTopic=(!array_key_exists('topic_continuity',$policy)||!empty($policy['topic_continuity']))?self::recentConversationTopic($pdo,$tenantId,$conversationId):'';
@@ -597,7 +621,7 @@ final class NivoEngine
             }
 
             if($isCapabilities){
-                $solutions=self::tenantSolutions($pdo,$tenantId);
+                $solutions=$publicSite===null?self::tenantSolutions($pdo,$tenantId):[];
                 $solutionNames=array_values(array_filter(array_map(
                     static fn(array $row): string => trim((string)($row['name']??'')),
                     $solutions
@@ -631,7 +655,7 @@ final class NivoEngine
                 return self::finish($pdo,$tenantId,$conversationId,$policy,$result,$reply,'handoff','high',$requested,$displayName,$english);
             }
 
-            if($conversationId>0&&preg_match('/\b(error|falla|fallo|problema|caido|caida|interrupcion|outage|down|issue|no funciona|no puedo)\b/u',$norm)){
+            if($publicSite===null&&$conversationId>0&&preg_match('/\b(error|falla|fallo|problema|caido|caida|interrupcion|outage|down|issue|no funciona|no puedo)\b/u',$norm)){
                 try{
                     require_once __DIR__.'/IncidentCenter.php';
                     $incident=(new IncidentCenter($pdo,$tenantId))->customerReply($conversationId,$message);
@@ -655,7 +679,7 @@ final class NivoEngine
 
             // En modo híbrido el orquestador conversacional es la ruta primaria: debe entender el turno
             // completo antes de aplicar reglas por palabras. Las reglas quedan como fallback controlado.
-            if(($attention['ai']??true)&&($bot['mode']??'hybrid')==='hybrid')try{
+            if($publicSite===null&&($attention['ai']??true)&&($bot['mode']??'hybrid')==='hybrid')try{
                 $brain=(new NivoConversationIntelligence($pdo,dirname(__DIR__,2)))->turn($tenantId,$conversationId,$channelType,$message,$contactName,$companyName,$attention['context']??true,$attention['knowledge']??true);
                 if($brain&&trim((string)($brain['reply']??''))!==''){
                     $handoff=!empty($brain['handoff']);
@@ -668,7 +692,7 @@ final class NivoEngine
             $rq=$pdo->prepare('SELECT name,keywords,response FROM nivo_rules WHERE tenant_id=? AND active=1 ORDER BY priority,id');$rq->execute([$tenantId]);
             foreach($rq->fetchAll() as $r){foreach(array_filter(array_map([self::class,'norm'],explode(',',(string)$r['keywords']))) as $kw){if($kw!==''&&mb_strpos($effectiveNorm,$kw)!==false)return self::finish($pdo,$tenantId,$conversationId,$policy,$result,(string)$r['response'],'rule:'.($r['name']??''),'high',false,$displayName,$english);}}
 
-            $entityReply = empty($attention)||$attention['knowledge'] ? self::entityIntentReply($pdo, $tenantId, $effectiveNorm, $companyName, $settings,$english) : null;
+            $entityReply = $publicSite===null&&(empty($attention)||$attention['knowledge']) ? self::entityIntentReply($pdo, $tenantId, $effectiveNorm, $companyName, $settings,$english) : null;
             if ($entityReply !== null) {
                 $result['sources'] = $entityReply['sources'] ?? [];
                 return self::finish(
@@ -688,11 +712,11 @@ final class NivoEngine
 
             // Si el orquestador externo no está disponible, continuamos con conocimiento local del tenant.
 
-            if($attention['knowledge']??true){
+            if(($attention['knowledge']??true)&&($publicSite===null||!empty($bot['knowledge_enabled']))){
                 $searchText=empty($attention)||$attention['context']?self::contextualSearchText($pdo,$tenantId,$conversationId,$message):$message;
                 $words=self::expandedWords($searchText);
                 require_once __DIR__.'/NivoDocumentationSources.php';
-                $ranked=self::rankedKnowledge($pdo,$tenantId,$searchText,$words,3,eligible:static fn(array $row):bool=>NivoDocumentationSources::matchesLanguage($row,$english));
+                $ranked=self::rankedKnowledge($pdo,$tenantId,$searchText,$words,3,eligible:static fn(array $row):bool=>NivoDocumentationSources::matchesLanguage($row,$english),publicSite:$publicSite);
                 $min=$settings['min_confidence']??'medium';$required=$min==='high'?7:($min==='low'?2:4);if(!array_key_exists('strict_source_relevance',$policy)||!empty($policy['strict_source_relevance']))$required=max($required,4);
                 $best=$ranked[0]??null;$score=(int)($best['_score']??0);
                 if($best&&$score>=$required){
