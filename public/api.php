@@ -8,6 +8,7 @@ require_once __DIR__.'/../app/Support/ZynkoTransport.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 require_once __DIR__ . '/../app/Support/WebchatSurvey.php';
 require_once __DIR__.'/../app/Support/ApiMessageReceipt.php';
+require_once __DIR__.'/../app/Services/IntegrationWebhooks.php';
 
 $root=dirname(__DIR__);require_once $root.'/app/Support/Cors.php';require_once $root.'/app/Support/Realtime.php';require_once $root.'/app/Support/AccessPolicy.php';require_once $root.'/app/Services/NivoEngine.php';require_once $root.'/app/Services/AutomationEngine.php';require_once $root.'/app/Services/ChannelProviderGateway.php';require_once $root.'/app/Support/ChannelSchema.php';
 header('Content-Type: application/json; charset=utf-8');
@@ -241,6 +242,50 @@ try{
  $apiOnly=(string)($key['delivery_mode']??'inbox')==='independent'||(zynkoPlanContext(db(),$tid,false)['plan_code']??'')==='api_only';
  if($method==='GET'&&($path===''||$path==='v1/health'))out(200,true,'ZYNKO API disponible.',['version'=>'v1','tenant_id'=>$tid,'integration_id'=>ApiIntegration::id($key)]);
  requireApiPlan($tid);
+ if(str_starts_with($path,'v1/email/')||($path==='v1/requests/status'&&($_GET['operation']??'')==='v1/email/send')){
+  require_once $root.'/app/Services/EmailApi.php';
+  header('Cache-Control: no-store');
+  $environment=(string)($_GET['environment']??'');
+  if(!isset(MailCenter::ENVIRONMENTS[$environment]))out(422,false,'Indique el ambiente de correo.');
+  hasScope($key,'email:'.$environment);
+  if($keyChannel>0||!zynkoPlanAllowsModule(zynkoPlanContext(db(),$tid,false),'email'))
+   out(403,false,'Email API requiere plan de correo y credencial sin canal asignado.');
+  $mail=new EmailApi(db(),parse_ini_file(zynkoEnvFile($root),false,INI_SCANNER_RAW)?:[],$tid,ApiIntegration::id($key),$environment);
+  try{
+   if($method==='GET'&&$path==='v1/email/identities'){
+    hasScope($key,'email:read');
+    out(200,true,'Identidades autorizadas.',['identities'=>$mail->identities((string)($_GET['purpose']??''))]);
+   }
+   if($method==='POST'&&$path==='v1/email/send'){
+    hasScope($key,'email:send');
+    out(202,true,'Solicitud registrada.',$mail->enqueue(body(2300000),trim((string)($_SERVER['HTTP_IDEMPOTENCY_KEY']??'')),$key));
+   }
+   if($method==='GET'&&$path==='v1/email/history'){
+    hasScope($key,'email:read');
+    out(200,true,'Historial de correo.',['requests'=>$mail->history(max(1,(int)($_GET['before']??PHP_INT_MAX)))]);
+   }
+   if($path==='v1/email/templates'){
+    if($method==='GET'){hasScope($key,'email:read');out(200,true,'Plantillas.',['templates'=>$mail->templates()]);}
+    if($method==='POST'){hasScope($key,'email:templates');out(201,true,'Versión registrada.',$mail->saveTemplate(body(),$key));}
+   }
+   $id=(string)($_GET['request_id']??'');
+   if($path==='v1/requests/status'&&isset($_SERVER['HTTP_IDEMPOTENCY_KEY'])&&$id==='')
+       $id=$mail->receipt(trim((string)$_SERVER['HTTP_IDEMPOTENCY_KEY']));
+   if(!preg_match('/^[a-f0-9]{64}$/D',$id))out(422,false,'Identificador de solicitud inválido.');
+   if($method==='GET'&&in_array($path,['v1/requests/status','v1/email/status'],true)){
+    hasScope($key,'email:read');
+    if(!$record=$mail->status($id))out(404,false,'Solicitud no disponible.');
+    out(200,true,'Estado de correo.',$record);
+   }
+   if($method==='POST'&&$path==='v1/email/reconcile'){
+    hasScope($key,'email:reconcile');
+    out(200,true,'Solicitud conciliada.',$mail->reconcile($id,body(4096),$key));
+   }
+   out(404,false,'Operación de correo no disponible.');
+  }catch(InvalidArgumentException $error){out(422,false,$error->getMessage());}
+   catch(DomainException $error){out(403,false,$error->getMessage());}
+   catch(LogicException $error){out(409,false,$error->getMessage());}
+ }
  if($method==='POST'&&$path==='v1/izzy/billing-help'){
   header('Cache-Control: no-store');
   hasScope($key,'izzy:billing-help:read');
@@ -370,13 +415,7 @@ try{
  if($method==='GET'&&$path==='v1/requests/status'){
   header('Cache-Control: no-store');
   $operation=(string)($_GET['operation']??'');
-  $scopes=match($operation){
-   'v1/whatsapp/send'=>['whatsapp:status'],
-   'v1/messages/bulk'=>['messages:bulk'],
-   'v1/messages/send'=>['messages:send'],
-   'v1/messages/receive'=>['messages:receive','messages:send'],
-   default=>[],
-  };
+  $scopes=ApiIntegration::STATUS_SCOPES[$operation]??[];
   if(!$scopes)out(422,false,'Operación de integración inválida.');
   hasAnyScope($key,$scopes);
   if($operation==='v1/messages/receive'&&$apiOnly)out(403,false,'Esta clave es exclusiva para envíos independientes.');
@@ -419,7 +458,7 @@ try{
   if($batch&&(!$ids||count($ids)!==count($messages)))out(404,false,'Solicitud sin registro para esta integración y canal.');
   $acknowledged=$batch||isset($entry['response']);
   out(200,true,'Solicitud consultada.',[
-   'operation'=>$operation,'channel_id'=>$channel,
+   'operation'=>$operation,'channel_id'=>$channel,'request_id'=>ApiIntegration::requestId(ApiIntegration::receiptKey($integration,$channel,$operation,$idem)),
    'state'=>$acknowledged?'acknowledged':'pending_or_uncertain',
    'original_http_status'=>$acknowledged?(int)$receipt['http_status']:null,'messages'=>$messages,
   ]);
@@ -446,9 +485,9 @@ try{
    $gateway=new ChannelProviderGateway($p,$root);foreach($numbers as $to){$to=(string)$to;$q=$p->prepare('SELECT contact_id FROM contact_identities WHERE tenant_id=? AND channel_id=? AND external_id=? LIMIT 1');$q->execute([$tid,$channel,$to]);$contact=(int)$q->fetchColumn();if(!$contact){$q=$p->prepare('SELECT id FROM contacts WHERE tenant_id=? AND phone=? LIMIT 1');$q->execute([$tid,$to]);$contact=(int)$q->fetchColumn();}if(!$contact){$p->prepare('INSERT INTO contacts(tenant_id,uuid,name,phone) VALUES(?,?,?,?)')->execute([$tid,uuid4(),$to,$to]);$contact=(int)$p->lastInsertId();}
     $p->prepare('INSERT INTO contact_identities(tenant_id,contact_id,channel_id,external_id) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE contact_id=VALUES(contact_id)')->execute([$tid,$contact,$channel,$to]);
     $q=$p->prepare("SELECT id FROM conversations WHERE tenant_id=? AND channel_id=? AND contact_id=? AND status IN ('open','pending') AND api_only=? AND archived_at IS NULL AND deleted_at IS NULL ORDER BY id DESC LIMIT 1");$q->execute([$tid,$channel,$contact,$apiOnly?1:0]);$cid=(int)$q->fetchColumn();if(!$cid){if(!$apiOnly){zynkoPlanRequireChatCapacity($p,$tid,$lockedPlan,'whatsapp');if($limit!==null&&$used>=$limit)throw new OverflowException('Límite mensual de conversaciones alcanzado.');$used++;}$p->prepare("INSERT INTO conversations(tenant_id,uuid,channel_id,contact_id,status,last_message_at,api_only) VALUES(?,?,?,?,'open',NOW(),?)")->execute([$tid,uuid4(),$channel,$contact,$apiOnly?1:0]);$cid=(int)$p->lastInsertId();$created[]=$cid;}
-    $uuid=uuid4();$msgBody=$structured?ChannelStructuredMessage::body($structured):$text;$p->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,media_json,status,sent_at) VALUES(?,?,?,'out','system',?,?,?,'queued',NOW())")->execute([$tid,$cid,$uuid,$media?'media':'text',$msgBody?:null,$media?json_encode($media,JSON_THROW_ON_ERROR):null]);$mid=(int)$p->lastInsertId();$queuePayload=$structured??['kind'=>'api_send'];$queuePayload['api_destination']=$to;$p->prepare('INSERT INTO channel_structured_outbox(message_id,tenant_id,channel_id,payload_json) VALUES(?,?,?,?)')->execute([$mid,$tid,$channel,json_encode($queuePayload,JSON_THROW_ON_ERROR)]);if(!$gateway->enqueue($tid,$cid,$mid))throw new RuntimeException('No se pudo registrar la cola.');$p->prepare('INSERT INTO api_message_history(tenant_id,api_key_id,channel_id,message_id,destination,delivery_mode) VALUES(?,?,?,?,?,?)')->execute([$tid,(int)$key['id'],$channel,$mid,$to,$apiOnly?'independent':'inbox']);$p->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$cid,$tid]);$results[]=['to'=>$to,'message_uuid'=>$uuid,'conversation_id'=>$cid,'message_id'=>$mid,'status'=>'queued'];
+    $uuid=uuid4();$msgBody=$structured?ChannelStructuredMessage::body($structured):$text;$p->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,media_json,status,sent_at) VALUES(?,?,?,'out','system',?,?,?,'queued',NOW())")->execute([$tid,$cid,$uuid,$media?'media':'text',$msgBody?:null,$media?json_encode($media,JSON_THROW_ON_ERROR):null]);$mid=(int)$p->lastInsertId();$queuePayload=$structured??['kind'=>'api_send'];$queuePayload['api_destination']=$to;$p->prepare('INSERT INTO channel_structured_outbox(message_id,tenant_id,channel_id,payload_json) VALUES(?,?,?,?)')->execute([$mid,$tid,$channel,json_encode($queuePayload,JSON_THROW_ON_ERROR)]);if(!$gateway->enqueue($tid,$cid,$mid))throw new RuntimeException('No se pudo registrar la cola.');$p->prepare('INSERT INTO api_message_history(tenant_id,api_key_id,channel_id,message_id,destination,delivery_mode) VALUES(?,?,?,?,?,?)')->execute([$tid,(int)$key['id'],$channel,$mid,$to,$apiOnly?'independent':'inbox']);$p->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$cid,$tid]);IntegrationWebhooks::record($p,$tid,ApiIntegration::id($key),$channel,$mid,$path,$idemKey);$results[]=['to'=>$to,'message_uuid'=>$uuid,'conversation_id'=>$cid,'message_id'=>$mid,'status'=>'queued'];
    }
-   $resp=['ok'=>true,'message'=>'Mensajes registrados en cola.','data'=>['request_hash'=>$payloadHash,'count'=>count($results),'messages'=>$results]];$json=json_encode($resp,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);$p->prepare('INSERT INTO api_idempotency(tenant_id,idempotency_key,response_json,http_status,created_at) VALUES(?,?,?,?,NOW())')->execute([$tid,$idemKey,$json,202]);$p->commit();
+   $resp=['ok'=>true,'message'=>'Mensajes registrados en cola.','data'=>['request_id'=>ApiIntegration::requestId($idemKey),'request_hash'=>$payloadHash,'count'=>count($results),'messages'=>$results]];$json=json_encode($resp,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);$p->prepare('INSERT INTO api_idempotency(tenant_id,idempotency_key,response_json,http_status,created_at) VALUES(?,?,?,?,NOW())')->execute([$tid,$idemKey,$json,202]);$p->commit();
   }catch(Throwable $e){if($p->inTransaction())$p->rollBack();foreach($saved as $f)@unlink($f);if($e instanceof OverflowException)out(429,false,$e->getMessage());throw $e;}
   if(!$apiOnly)foreach($created as $cid)zynkoRealtimePublishSafe($p,$tid,'conversation.created',['conversation_id'=>$cid,'channel'=>'whatsapp'],'conversation',(string)$cid);if(!$apiOnly)foreach($results as $r){try{zynkoRealtimePublishMessage($p,$tid,$r['message_id'],['channel'=>'whatsapp','sender'=>'system']);}catch(Throwable $e){}}
   logReq($tid,(int)$key['id'],'v1/whatsapp/send',$idem,202,$j);http_response_code(202);echo $json;exit;
@@ -509,9 +548,10 @@ try{
     if(!$gateway->enqueue($tid,$conversationId,$messageId))throw new RuntimeException('No se pudo registrar el despacho en cola.');
     $pdo->prepare('INSERT INTO api_message_history(tenant_id,api_key_id,channel_id,message_id,destination,delivery_mode) VALUES(?,?,?,?,?,?)')->execute([$tid,(int)$key['id'],$channel,$messageId,$destination,$apiOnly?'independent':'inbox']);
     $pdo->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=? AND tenant_id=?')->execute([$conversationId,$tid]);
+    IntegrationWebhooks::record($pdo,$tid,ApiIntegration::id($key),$channel,$messageId,$path,$idemKey);
     $result[]=['to'=>$destination,'message_uuid'=>$uuid,'message_id'=>$messageId,'status'=>'queued'];
    }
-   $reply=['ok'=>true,'message'=>'Mensajes registrados en cola.','data'=>['request_hash'=>$payloadHash,'count'=>count($result),'messages'=>$result]];
+   $reply=['ok'=>true,'message'=>'Mensajes registrados en cola.','data'=>['request_id'=>ApiIntegration::requestId($idemKey),'request_hash'=>$payloadHash,'count'=>count($result),'messages'=>$result]];
    $encoded=json_encode($reply,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
    $pdo->prepare('INSERT INTO api_idempotency(tenant_id,idempotency_key,response_json,http_status,created_at) VALUES(?,?,?,?,NOW())')->execute([$tid,$idemKey,$encoded,202]);
    $pdo->commit();
@@ -531,10 +571,11 @@ try{
   $uuid=uuid4();db()->prepare("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,type,body,status,sent_at) VALUES(?,?,?,'out','system','text',?,'queued',NOW())")->execute([$tid,$cid,$uuid,$text]);$messageId=(int)db()->lastInsertId();db()->prepare('INSERT INTO api_message_history(tenant_id,api_key_id,channel_id,message_id,destination,delivery_mode) VALUES(?,?,?,?,?,?)')->execute([$tid,(int)$key['id'],$channel,$messageId,$to,$apiOnly?'independent':'inbox']);db()->prepare('UPDATE conversations SET last_message_at=NOW() WHERE id=?')->execute([$cid]);if($receipt!==null){
    db()->prepare("UPDATE api_idempotency SET response_json=JSON_SET(response_json,'$.message_id',?) WHERE tenant_id=? AND idempotency_key=?")->execute([$messageId,$tid,$receipt]);
   }
+  IntegrationWebhooks::record(db(),$tid,ApiIntegration::id($key),$channel,$messageId,$path,$receipt);
   if(in_array((string)$ch['type'],['webchat','email'],true))db()->prepare("UPDATE messages SET status='sent' WHERE id=? AND tenant_id=?")->execute([$messageId,$tid]);
   if(!$apiOnly)zynkoRealtimePublishMessage(db(),$tid,$messageId,['channel'=>$ch['type'],'sender'=>'system']);
   db()->commit();
-  $dispatch=[true,'Canal interno'];if(!in_array((string)$ch['type'],['webchat','email'],true))$dispatch=(new ChannelProviderGateway(db(),$root))->dispatch($ch,$to,$text,[],$messageId);$resp=['ok'=>$dispatch[0],'message'=>$dispatch[0]?'Mensaje aceptado y despachado por el canal.':'El proveedor rechazó el despacho.','data'=>['message_uuid'=>$uuid,'conversation_id'=>$cid,'status'=>$dispatch[2]['delivery_state']??($dispatch[0]?'sent':'failed'),'provider_status'=>$dispatch[2]['delivery_state']??($dispatch[0]?'sent':'failed'),'provider_message'=>$dispatch[1]]];$json=json_encode($resp,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);zynkoFinishMessageReceipt(db(),$tid,$receipt,$resp,202);logReq($tid,(int)$key['id'],'v1/messages/send',$idem,202,$j);http_response_code(202);echo $json;exit;
+  $dispatch=[true,'Canal interno'];if(!in_array((string)$ch['type'],['webchat','email'],true))$dispatch=(new ChannelProviderGateway(db(),$root))->dispatch($ch,$to,$text,[],$messageId);$resp=['ok'=>$dispatch[0],'message'=>$dispatch[0]?'Mensaje aceptado y despachado por el canal.':'El proveedor rechazó el despacho.','data'=>['request_id'=>ApiIntegration::requestId($receipt),'message_uuid'=>$uuid,'conversation_id'=>$cid,'status'=>$dispatch[2]['delivery_state']??($dispatch[0]?'sent':'failed'),'provider_status'=>$dispatch[2]['delivery_state']??($dispatch[0]?'sent':'failed'),'provider_message'=>$dispatch[1]]];$json=json_encode($resp,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);zynkoFinishMessageReceipt(db(),$tid,$receipt,$resp,202);logReq($tid,(int)$key['id'],'v1/messages/send',$idem,202,$j);http_response_code(202);echo $json;exit;
  }
  if($method==='POST'&&$path==='v1/messages/receive'){
   if($apiOnly)out(403,false,'Esta clave es exclusiva para envíos independientes.');
@@ -546,6 +587,7 @@ try{
   if($receipt!==null){
    db()->prepare("UPDATE api_idempotency SET response_json=JSON_SET(response_json,'$.message_id',?) WHERE tenant_id=? AND idempotency_key=?")->execute([$inboundMessageId,$tid,$receipt]);
   }
+  IntegrationWebhooks::record(db(),$tid,ApiIntegration::id($key),$channel,$inboundMessageId,$path,$receipt);
   db()->commit();
   $ownership=db()->prepare('SELECT status,assigned_user_id FROM conversations WHERE id=? AND tenant_id=? LIMIT 1');$ownership->execute([$cid,$tid]);$ownerState=$ownership->fetch()?:[];$assignedUserId=(int)($ownerState['assigned_user_id']??0);
   $company=(string)(db()->query('SELECT name FROM tenants WHERE id='.(int)$tid)->fetchColumn()?:'la empresa');
@@ -590,7 +632,7 @@ try{
    }catch(Throwable $error){if($pdo->inTransaction())$pdo->rollBack();throw $error;}
    if($reply!==null)$replyDelivery=$gateway->dispatchQueued($tid,$replyMessageId,$cid);
   }
-  $resp=['ok'=>true,'message'=>'Mensaje recibido por ZYNKO.','data'=>['conversation_id'=>$cid,'channel'=>$ch['type'],'nivo'=>['reply'=>$reply,'handoff'=>(bool)($engine['handoff']??false),'source'=>$engine['source']??null,'sources'=>$engine['sources']??[],'reason'=>$engine['reason']??null],'delivery_note'=>$reply?($replyDelivery&&$replyDelivery[0]?'La respuesta de NIVO fue despachada por el canal conectado.':'La respuesta quedó registrada, pero el proveedor reportó un fallo de entrega.'):($assignedUserId>0?'La conversación está bajo atención humana; NIVO no respondió automáticamente.':null)]];$json=json_encode($resp,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);zynkoFinishMessageReceipt(db(),$tid,$receipt,$resp,200);logReq($tid,(int)$key['id'],'v1/messages/receive',$idem,200,$j);http_response_code(200);echo $json;exit;
+  $resp=['ok'=>true,'message'=>'Mensaje recibido por ZYNKO.','data'=>['request_id'=>ApiIntegration::requestId($receipt),'conversation_id'=>$cid,'channel'=>$ch['type'],'nivo'=>['reply'=>$reply,'handoff'=>(bool)($engine['handoff']??false),'source'=>$engine['source']??null,'sources'=>$engine['sources']??[],'reason'=>$engine['reason']??null],'delivery_note'=>$reply?($replyDelivery&&$replyDelivery[0]?'La respuesta de NIVO fue despachada por el canal conectado.':'La respuesta quedó registrada, pero el proveedor reportó un fallo de entrega.'):($assignedUserId>0?'La conversación está bajo atención humana; NIVO no respondió automáticamente.':null)]];$json=json_encode($resp,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);zynkoFinishMessageReceipt(db(),$tid,$receipt,$resp,200);logReq($tid,(int)$key['id'],'v1/messages/receive',$idem,200,$j);http_response_code(200);echo $json;exit;
  }
  if($path==='v1/nivo/flow-jobs'&&in_array($method,['GET','POST'],true)){
   hasScope($key,'nivo:context');

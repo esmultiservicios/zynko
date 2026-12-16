@@ -8,11 +8,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [edge, origin, evidence] = process.argv.slice(2);
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder, channelPremium, threads } = JSON.parse(input);
+const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder, channelPremium, threads, threadsCatalog, outgoingEvents, navigationOnly, mailCenter, emailApiVisual } = JSON.parse(input);
 const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
 const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
     '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
     '--disable-crash-reporter', '--remote-debugging-port=0',
+    ...(outgoingEvents?['--ignore-certificate-errors']:[]),
     ...(composeMedia?['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']:[]),'--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
 let ws;
 let command;
@@ -77,6 +78,7 @@ try {
     const navigate = path => command('Page.navigate', { url: origin + path });
     await command('Runtime.enable');
     await command('Network.enable');
+    if(navigationOnly||mailCenter||emailApiVisual)await command('Network.setBlockedURLs',{urls:['https://*']});
     await command('Page.enable');
     await command('Browser.grantPermissions', { origin, permissions: ['notifications'] });
     await navigate('?page=login');
@@ -89,6 +91,237 @@ try {
         return true;
     })()`);
     await waitFor("location.search.includes('dashboard') && document.readyState === 'complete'", 'authenticated dashboard');
+    if(emailApiVisual){
+        await command('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:true});
+        for(const [page,anchor,target] of [['chatbot','#behavior','#behavior'],['webchat','','.webchat-toggle-grid'],['integrations','#api-email','#api-email']]){
+            await navigate('?page='+page+anchor);
+            await waitFor("location.search==='?page="+page+"'&&document.readyState==='complete'",page);
+            await waitFor("!!document.querySelector("+JSON.stringify(target)+")",'required section');
+            const size=await evaluate(`(() => {
+                const section=document.querySelector(${JSON.stringify(target)});
+                const elements=[...section.querySelectorAll('input,select,button,label,.switch-label-text,.premium-card-head span')];
+                return {viewport:innerWidth,document:document.documentElement.scrollWidth,
+                    overflow:elements.filter(e=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+2)
+                    .map(e=>[e.tagName,e.className,e.getAttribute('name'),e.closest('[id]')?.id,e.parentElement.className]).slice(0,10)};
+            })()`);
+            console.log('Email API visual',page,JSON.stringify(size));
+            if(size.viewport!==390||size.document>392||size.overflow.length)throw Error('Horizontal control overflow: '+page);
+            await evaluate("document.querySelector("+JSON.stringify(target)+").scrollIntoView({block:'start',behavior:'instant'})");
+            await delay(450);
+            if(evidence){
+                await mkdir(evidence,{recursive:true});
+                await writeFile(join(evidence,page+'-390.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+            }
+        }
+        if(errors.length)throw Error(errors.join('\n'));
+        throw Error('QA_EMAIL_API_VISUAL_COMPLETE');
+    }
+    if(mailCenter){
+        const screenshots=[['chatbot','nivo'],['webchat','webchat'],['integrations','integraciones'],['email','correo']];
+        for(const width of [1440,390]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+            for(const [page,name] of screenshots){
+                await navigate('?page='+page);
+                await waitFor("location.search==='?page="+page+"'&&document.readyState==='complete'",page);
+                if(page==='email'){
+                    await waitFor("!!document.getElementById('mail-diagnostics') && !!document.getElementById('mail-applications')",'mail center');
+                    const result=await command('Runtime.evaluate',{expression:`(async()=>{
+                        const body=new FormData(document.querySelector('#mailIdentityModal form'));
+                        body.set('transport',document.querySelector('#mailIdentityModal select option[value]:not([value=""])').value);
+                        body.set('mailbox','browser-qa@example.invalid');
+                        const result=await fetch('?page=email',{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body});
+                        return (await result.json()).ok;
+                    })()`,awaitPromise:true,returnByValue:true});
+                    if(result.result.value!==true)throw Error('Authenticated sender save failed');
+                    await navigate('?page=email#mail-identities');
+                    await command('Page.reload');
+                    await waitFor("document.getElementById('mail-identities')?.innerText.includes('browser-qa@example.invalid')",'saved sender');
+                    await evaluate("window.scrollTo({top:0,behavior:'instant'})");
+                    if(evidence&&width===1440){
+                        for(const section of ['mail-transports','mail-identities','mail-applications','mail-templates','mail-history','mail-diagnostics']){
+                            await evaluate("document.getElementById("+JSON.stringify(section)+").scrollIntoView({block:'start',behavior:'instant'})");
+                            await delay(350);
+                            await writeFile(join(evidence,section+'-1440.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+                        }
+                        await evaluate("window.scrollTo({top:0,behavior:'instant'})");
+                    }
+                }
+                const bounds=await evaluate(`(() => ({
+                    width:innerWidth,scroll:document.documentElement.scrollWidth,
+                    outside:Array.from(document.querySelectorAll('main *')).filter(e=>e.getClientRects().length&&e.getBoundingClientRect().right>innerWidth+2).slice(0,7).map(e=>[e.tagName,e.getAttribute('type'),e.getAttribute('name'),e.parentElement.className,getComputedStyle(e).position,Math.round(e.getBoundingClientRect().right)])
+                }))()`);
+                console.log(page,width,JSON.stringify(bounds));
+                if(bounds.width!==width || bounds.scroll>width+2)throw Error('Horizontal overflow: '+page+' '+width);
+                await delay(450);
+                if(evidence){
+                    await mkdir(evidence,{recursive:true});
+                    await writeFile(join(evidence,name+'-'+width+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+                }
+            }
+        }
+        await evaluate("applyZynkoTheme('dark');document.querySelector('#mail-identities button[data-open]').click()");
+        await waitFor("document.documentElement.classList.contains('theme-dark')&&!!document.querySelector('#mailIdentityModal.open')",'dark sender modal');
+        await delay(450);
+        if(evidence)await writeFile(join(evidence,'remitente-390-oscuro.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        const saveStatus=async token=>await command('Runtime.evaluate',{expression:`(async()=>{
+            const body=new FormData();body.set('action','mail_center_identity');body.set('csrf',${JSON.stringify(token)});
+            const result=await fetch('?page=email',{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body});
+            return (await result.json()).ok===false;
+        })()`,awaitPromise:true,returnByValue:true});
+        if(!(await saveStatus('invalid')).result.value)throw Error('Invalid CSRF accepted');
+        await command('Network.clearBrowserCookies');
+        await navigate('?page=login');
+        await waitFor("location.search==='?page=login' && !!document.querySelector('input[name=password]')",'agent login');
+        await evaluate(`(()=>{const form=document.querySelector('input[name=password]').form;form.elements.email.value='agent@example.invalid';form.elements.password.value=${JSON.stringify(password)};form.requestSubmit()})()`);
+        await waitFor("location.search.includes('dashboard') && document.readyState==='complete'",'agent authenticated');
+        if(!(await saveStatus('invalid')).result.value)throw Error('Agent mail mutation accepted');
+        if(errors.length)throw Error(errors.join('\n'));
+        throw Error('QA_MAIL_CENTER_COMPLETE');
+    }
+    if(navigationOnly){
+        const groups=['dashboard','inbox','clients','channels','chatbot','webchat','automations','integrations',
+                      'reports','billing','settings','platform','help'];
+        const routes=[
+            ['inicio','dashboard','dashboard'],['bandeja','inbox&conversation=1','inbox'],
+            ['clientes','inbox#contact-directory','clients'],['comunicaciones','channels','channels'],
+            ['nivo','chatbot','chatbot'],['webchat','webchat','webchat'],
+            ['automatizacion','chatbot#conversation-flows','automations'],
+            ['integraciones','integrations#api-credentials','integrations'],
+            ['reportes','surveys','reports'],['facturacion','billing','billing'],
+            ['organizacion','settings#identity','settings'],['plataforma','incidents','platform'],
+            ['ayuda','documentation','help'],
+        ];
+        const ready=()=>waitFor("document.readyState==='complete' && !!window.ZYNKO_MENUS",'navigation ready');
+        const capture=async name=>{
+            if(!evidence)return;
+            await mkdir(evidence,{recursive:true});
+            await writeFile(join(evidence,name+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        };
+        const sidebarKeys=()=>evaluate("Array.from(document.querySelectorAll('#sidebar nav [data-menu]'),e=>e.dataset.menu)");
+        const active=key=>waitFor("document.querySelector('#sidebar nav .active')?.dataset.menu==="+JSON.stringify(key),'active '+key);
+        if(JSON.stringify(await sidebarKeys())!==JSON.stringify(groups))throw Error('Unexpected owner navigation order');
+        for(const width of [1440,390]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+            await navigate('?page=dashboard');
+            await ready();
+            if(width===390){
+                await evaluate("document.getElementById('menu').click()");
+                await waitFor("Math.abs(document.getElementById('sidebar').getBoundingClientRect().left)<1",'mobile navigation settled');
+            }
+            await capture("navegacion-"+width);
+            if(width===390){
+                await evaluate("document.querySelector('[data-menu=channels]').dispatchEvent(new PointerEvent('click',{bubbles:true,cancelable:true,pointerType:'touch'}))");
+                await waitFor("!!document.querySelector('#flyout.open a')",'touch navigation');
+                await capture('submenu-comunicaciones-390');
+                await evaluate("document.getElementById('menu').click()");
+            }
+            for(const [name,route,key] of routes){
+                await navigate('?page='+route);
+                await ready();
+                await active(key);
+                await capture(name+'-'+width);
+                const overflow=await evaluate("document.documentElement.scrollWidth>innerWidth+2 ? Array.from(document.querySelectorAll('body *')).filter(e=>e.getBoundingClientRect().right>innerWidth+2 && e.getBoundingClientRect().width>0).slice(0,8).map(e=>e.id||e.className).join(' | ') : ''");
+                if(overflow)console.log('Layout overflow to inspect',route,width,overflow);
+            }
+        }
+        await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+        await navigate('?page=dashboard');await ready();
+        await evaluate("document.querySelector('[data-menu=channels]').focus();document.querySelector('[data-menu=channels]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))");
+        await waitFor("!!document.querySelector('#flyout.open a') && document.activeElement.closest('#flyout')!==null",'flyout keyboard');
+        await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+        await waitFor("document.activeElement.dataset.menu==='channels'",'focus restored');
+        await evaluate("document.getElementById('sideCollapse').click()");
+        await waitFor("document.body.classList.contains('sidebar-collapsed')",'collapsed sidebar');
+        await evaluate("document.getElementById('sideCollapse').click()");
+        await evaluate("document.querySelector('[data-menu=channels]').focus();document.querySelector('[data-menu=channels]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));document.querySelector('#flyout a[href=\"?page=channels#connection\"]').click()");
+        await waitFor("location.hash==='#connection' && !!document.getElementById('connection')",'direct connection anchor');
+        await active('channels');
+        await evaluate("history.back()");await waitFor("location.search==='?page=dashboard'",'browser back');await active('dashboard');
+        await evaluate("history.forward()");await waitFor("location.hash==='#connection'",'browser forward');await active('channels');
+        await navigate('?page=inbox&conversation=1#client-activities');
+        await waitFor("!!document.querySelector('#client360DetailsModal.open #noteForm')",'existing Client 360 activity');
+        await capture('cliente-360-actividades-1440');
+        await navigate('?page=integrations&connections=1#integration-connections');await ready();
+        await waitFor("document.readyState==='complete' && !!document.querySelector('.ic-tabs a.active[href*=connections]')",'existing connections tab');
+        await evaluate("document.getElementById('userMenuBtn').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
+        await waitFor("document.querySelector('#userMenuBtn').getAttribute('aria-expanded')==='true'",'account menu');
+        await capture('mi-cuenta-1440');
+        await evaluate("document.querySelector('#userDropdown a[href=\"?page=security#account-profile\"]').click()");
+        await waitFor("location.hash==='#account-profile' && !!document.getElementById('account-profile')",'existing account screen');
+        await navigate('?page=chatbot&flow_view=presets#conversation-flows');
+        await waitFor("!!document.querySelector('.nivo-flow-presets')",'existing flow templates');
+        await navigate('?page=chatbot&flow_view=simulation#conversation-flows');
+        await waitFor("!!document.querySelector('.nivo-sim-layout')",'existing simulator');
+        await capture('simulador-1440');
+        await navigate('?action=lang&lang=en&page=dashboard');await ready();
+        await waitFor("document.documentElement.lang==='en' && document.querySelector('[data-menu=dashboard]').innerText.includes('Home') && document.querySelector('[data-menu=platform]').innerText.includes('Platform administration')",'English navigation');
+        await evaluate("applyZynkoTheme('dark'); document.getElementById('globalSearch').click()");
+        await waitFor("!!document.querySelector('#searchModal.open .command-item[data-url=\"?page=integrations#api-credentials\"]')",'permission-filtered command palette');
+        await capture('buscador-global-1440-oscuro-en');
+        const relogin=async email=>{
+            await command('Network.clearBrowserCookies');
+            await navigate('?page=login');
+            await waitFor("!!document.querySelector('input[name=password]')",'login');
+            await evaluate(`(()=>{const form=document.querySelector('input[name=password]').form;form.elements.email.value=${JSON.stringify(email)};form.elements.password.value=${JSON.stringify(password)};form.requestSubmit()})()`);
+            await waitFor("location.search.includes('dashboard') && document.readyState==='complete'",'authenticated account');
+        };
+        await relogin('agent@example.invalid');
+        const agent=await sidebarKeys();
+        if(agent.includes('integrations')||agent.includes('platform'))throw Error('Agent navigation exposed administrative items');
+        await navigate('?page=integrations');
+        await waitFor("document.body.innerText.trim()==='No autorizado.'",'direct agent denial');
+        if((await command("Runtime.evaluate",{expression:"fetch('?page=integrations').then(r=>r.status)",awaitPromise:true,returnByValue:true})).result.value!==403)throw Error('Agent direct route must return 403');
+        await relogin('api@example.invalid');
+        const api=await sidebarKeys();
+        if(!api.includes('integrations')||api.includes('inbox')||api.includes('chatbot')||api.includes('webchat'))throw Error('API-only navigation exposed forbidden areas: '+api.join());
+        await navigate('?page=inbox');
+        await waitFor("location.search==='?page=inbox' && document.readyState==='complete' && !document.querySelector('.inbox-layout')",'direct plan denial');
+        if((await command("Runtime.evaluate",{expression:"fetch('?page=inbox').then(r=>r.status)",awaitPromise:true,returnByValue:true})).result.value!==403)throw Error('API-only direct route must return 403');
+        if(errors.length)throw Error(errors.filter(message=>!message.includes('net::ERR')).join('\n')||errors.join('\n'));
+        console.log('OK navigation, direct anchors, history, keyboard, collapse, responsive, English, dark, agent and API-only');
+        throw Error('QA_NAVIGATION_COMPLETE');
+    }
+    if(outgoingEvents){
+        await navigate('?page=integrations');
+        await waitFor("document.readyState==='complete' && !!document.querySelector('#integrationForm')",'integration page');
+        for(const width of [1440,820,390])for(const dark of [false,true]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:false});
+            await evaluate("applyZynkoTheme('"+(dark?'dark':'light')+"');document.querySelector('[data-open=integrationModal]').click()");
+            await waitFor("document.querySelector('#integrationModal .modal-card').getBoundingClientRect().width>0 && document.querySelector('#integrationModal .modal-card').getBoundingClientRect().height>0",'webhook modal');
+            await waitFor("document.activeElement===document.querySelector('#integrationModal input[name=name]')",'webhook name focus');
+            const fits=await evaluate(`(()=>{
+                const shell=document.querySelector('#integrationModal');
+                const r=shell.querySelector('.modal-card').getBoundingClientRect();
+                return r.left>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1
+                    && !!shell.querySelector('#webhookApiKey option[value="54"]')
+                    && document.activeElement===shell.querySelector('input[name="name"]');
+            })()`);
+            if(!fits)throw Error('Webhook modal geometry or key at '+width);
+            await evaluate("document.querySelector('#integrationModal .modal-close').click()");
+            await waitFor("document.querySelector('#integrationModal .modal-card').getBoundingClientRect().width===0",'webhook modal closed');
+            await delay(120);
+            console.log('OK Edge webhook modal',width,dark?'dark':'light');
+        }
+        if(errors.length)throw Error(errors.join('\n'));
+        throw Error('QA_EVENTS_COMPLETE');
+    }
+    if(threadsCatalog){
+        await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+        await navigate('?page=channels');
+        await waitFor("document.readyState==='complete' && !!document.getElementById('openChannelAdmin')",'channel catalog admin');
+        await evaluate("document.getElementById('openChannelAdmin').click()");
+        await waitFor(`(() => {
+            const row=document.querySelector('#channelAdminModal.open .channelCatalogForm:has([name=code][value=threads])');
+            return row?.querySelector('[name=linkable]:checked:not(:disabled)') && row.innerText.includes('autorización de Meta');
+        })()`,'enabled Threads catalog');
+        await evaluate("document.querySelector('#channelAdminModal .channelCatalogForm:has([name=code][value=threads])').scrollIntoView({block:'center'})");
+        if(evidence){
+            await mkdir(evidence,{recursive:true});
+            await writeFile(join(evidence,'threads-catalogo-1440.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        }
+        if(errors.length)throw Error(errors.join('\n'));
+        throw Error('QA_THREADS_CATALOG_COMPLETE');
+    }
     if(threads){
         if(evidence)await mkdir(evidence,{recursive:true});
         const capture=async name=>{
@@ -871,7 +1104,7 @@ try {
     }
     if(errors.length)throw Error(errors.join('\n'));
 } catch (error) {
-    if(error.message!=='QA_MEDIA_COMPLETE'){console.error(error);process.exitCode=1;}
+    if(!['QA_MEDIA_COMPLETE','QA_EVENTS_COMPLETE','QA_NAVIGATION_COMPLETE','QA_THREADS_CATALOG_COMPLETE','QA_MAIL_CENTER_COMPLETE','QA_EMAIL_API_VISUAL_COMPLETE'].includes(error.message)){console.error(error);process.exitCode=1;}
 } finally {
     // Close the complete browser before deleting the profile, including Chromium's child processes.
     if (command && ws?.readyState === WebSocket.OPEN) {

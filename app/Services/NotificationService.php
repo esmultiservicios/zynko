@@ -763,6 +763,46 @@ final class NotificationService
         return $result;
     }
 
+    public function testIdentity(int $tenant, array $config, string $mailbox, string $recipient): bool
+    {
+        if (!filter_var($mailbox,FILTER_VALIDATE_EMAIL)) return false;
+        if ($config['metodo_envio']==='GRAPH') {
+            $config['graph_user']=$mailbox;
+        } else {
+            $host=(string)$config['server'];
+            $addresses=filter_var($host,FILTER_VALIDATE_IP)?[$host]:gethostbynamel($host);
+            if (!$addresses) return false;
+            foreach ($addresses as $address) {
+                if (!filter_var($address,FILTER_VALIDATE_IP,FILTER_FLAG_GLOBAL_RANGE)) return false;
+            }
+            $config['_smtp_address']=$addresses[0];
+            $config['_smtp_from']=$mailbox;
+        }
+        $subject='ZYNKO · Prueba de identidad de correo';
+        $result=$this->deliver($config,$recipient,$subject,'<p>Prueba de conexión y remitente de ZYNKO.</p>');
+        $this->logSimple($tenant,$recipient,$subject,$config,$result,['event'=>'identity_test','sender'=>$mailbox]);
+        return !empty($result['success']);
+    }
+
+    public function dispatchEmailApi(int $tenant,array $config,string $mailbox,array $payload): string
+    {
+        $config['_email_api']=$payload;
+        $addresses=array_values(array_unique([...$payload['to'],...$payload['cc'],...$payload['bcc']]));
+        if($config['metodo_envio']==='GRAPH'){
+            $config['graph_user']=$mailbox;
+            $result=$this->graph($config,$payload['to'],$payload['subject'],$payload['content']);
+        }else{
+            $host=(string)$config['server'];
+            $ips=filter_var($host,FILTER_VALIDATE_IP)?[$host]:gethostbynamel($host);
+            if(!$ips)return 'retry';
+            foreach($ips as $ip)if(!filter_var($ip,FILTER_VALIDATE_IP,FILTER_FLAG_GLOBAL_RANGE))return 'failed';
+            $config['_smtp_address']=$ips[0];
+            $config['_smtp_from']=$mailbox;
+            $result=$this->smtp($config,$addresses,$payload['subject'],$payload['content']);
+        }
+        return !empty($result['success'])?'accepted':($result['email_api_state']??'failed');
+    }
+
     private function nivoInlineImage(string $html): ?string
     {
         if (!str_contains($html, 'cid:zynko-nivo')) return null;
@@ -848,6 +888,7 @@ final class NotificationService
             return [
                 'success' => false,
                 'message' => 'No se pudo autenticar Microsoft Graph',
+                'email_api_state' => ($code===0||$code===429||$code>=500)?'retry':'failed',
                 'sent_recipients' => [],
                 'rejected_recipients' => [],
             ];
@@ -874,7 +915,19 @@ final class NotificationService
             'saveToSentItems' => (bool)($config['save_to_sent_items'] ?? 1),
         ];
 
-        $nivoBytes = $this->nivoInlineImage($html);
+        if(isset($config['_email_api'])){
+            $email=$config['_email_api'];
+            $payload['message']['body']['contentType']=$email['format']==='text'?'Text':'HTML';
+            $payload['message']['internetMessageHeaders']=[['name'=>'X-Zynko-Request-Id','value'=>$email['request_id']]];
+            $address=static fn(string $mail)=>['emailAddress'=>['address'=>$mail]];
+            foreach(['cc','bcc'] as $kind)$payload['message'][$kind.'Recipients']=array_map($address,$email[$kind]);
+            if($email['reply_to']!==null)$payload['message']['replyTo']=[$address($email['reply_to'])];
+            $payload['message']['attachments']=array_map(static fn($file)=>[
+                '@odata.type'=>'#microsoft.graph.fileAttachment','name'=>$file['name'],'contentType'=>$file['mime'],'contentBytes'=>$file['base64']
+            ],$email['attachments']);
+        }
+
+        $nivoBytes = isset($config['_email_api'])?null:$this->nivoInlineImage($html);
         if ($nivoBytes !== null) {
             $payload['message']['attachments'] = [[
                 '@odata.type' => '#microsoft.graph.fileAttachment',
@@ -915,6 +968,7 @@ final class NotificationService
         return [
             'success' => false,
             'message' => 'Error Graph HTTP ' . $code,
+            'email_api_state' => $code===429?'retry':(($code===0||$code===408||$code>=500)?'uncertain':'failed'),
             'sent_recipients' => [],
             'rejected_recipients' => [],
         ];
@@ -939,7 +993,9 @@ final class NotificationService
 
         $context=stream_context_create(['ssl'=>['peer_name'=>$host,'verify_peer'=>true,
             'verify_peer_name'=>true,'allow_self_signed'=>false,'crypto_method'=>ZynkoTransport::TLS_CLIENT]]);
-        $address=str_contains($host,':')?'['.$host.']':$host;
+        $peer=$config['_smtp_address']??$host;
+        $address=str_contains($peer,':')?'['.$peer.']':$peer;
+        $from=$config['_smtp_from']??$user;
         $fp = @stream_socket_client(
             ($secure === 'ssl' ? 'tls://' : 'tcp://') . $address . ':' . $port,
             $errorNumber,
@@ -951,6 +1007,7 @@ final class NotificationService
             return [
                 'success' => false,
                 'message' => 'No se pudo conectar SMTP',
+                'email_api_state' => 'retry',
                 'sent_recipients' => [],
                 'rejected_recipients' => [],
             ];
@@ -984,6 +1041,7 @@ final class NotificationService
             return $response;
         };
 
+        $dataStarted=false;
         try {
             $read();
             $command('EHLO ' . 'zynko.local', 250);
@@ -1004,7 +1062,7 @@ final class NotificationService
             $command('AUTH LOGIN', 334);
             $command(base64_encode($user), 334);
             $command(base64_encode($password), 235);
-            $command('MAIL FROM:<' . $user . '>', 250);
+            $command('MAIL FROM:<' . $from . '>', 250);
 
             $acceptedRecipients = [];
             $smtpRejected = [];
@@ -1031,23 +1089,24 @@ final class NotificationService
                 ];
             }
 
-            if ($acceptedRecipients === []) {
+            if ($acceptedRecipients === [] || (isset($config['_email_api'])&&$smtpRejected)) {
                 @fwrite($fp, "QUIT\r\n");
                 fclose($fp);
 
                 return [
                     'success' => false,
-                    'message' => 'El servidor SMTP rechazó todos los destinatarios.',
+                    'message' => 'El servidor SMTP rechazó los destinatarios.',
+                    'email_api_state' => array_filter($smtpRejected,static fn($item)=>$item['smtp_code']>=500)?'failed':'retry',
                     'sent_recipients' => [],
                     'rejected_recipients' => $smtpRejected,
                 ];
             }
 
             $command('DATA', 354);
-            $nivoBytes = $this->nivoInlineImage($html);
+            $nivoBytes = isset($config['_email_api'])?null:$this->nivoInlineImage($html);
             $boundary = 'zynko_related_' . bin2hex(random_bytes(12));
             $headers = [
-                'From: ZYNKO <' . $user . '>',
+                'From: ZYNKO <' . $from . '>',
                 'To: ' . implode(', ', array_map(
                     static fn(string $recipient): string => '<' . $recipient . '>',
                     $acceptedRecipients
@@ -1069,9 +1128,31 @@ final class NotificationService
                     . chunk_split(base64_encode($nivoBytes))
                     . "\r\n--" . $boundary . "--\r\n";
             }
+            if(isset($config['_email_api'])){
+                $email=$config['_email_api'];
+                $boundary='zynko_mix_'.bin2hex(random_bytes(18));
+                $headers=['From: <'.$from.'>','To: '.implode(",\r\n " ,$email['to']),
+                    'Subject: =?UTF-8?B?'.base64_encode($subject).'?=','MIME-Version: 1.0',
+                    'Content-Type: multipart/mixed; boundary="'.$boundary.'"'];
+                $headers[]='X-Zynko-Request-Id: '.$email['request_id'];
+                if($email['cc'])$headers[]='Cc: '.implode(",\r\n " ,$email['cc']);
+                if($email['reply_to']!==null)$headers[]='Reply-To: '.$email['reply_to'];
+                $type=$email['format']==='text'?'text/plain':'text/html';
+                $body='--'.$boundary."\r\nContent-Type: ".$type."; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n".chunk_split(base64_encode($html));
+                foreach($email['attachments'] as $file){
+                    $body.='--'.$boundary."\r\nContent-Type: ".$file['mime']."\r\nContent-Transfer-Encoding: base64\r\n"
+                        .'Content-Disposition: attachment; filename="'.$file['name']."\"\r\n\r\n".chunk_split($file['base64']);
+                }
+                $body.='--'.$boundary."--\r\n";
+            }
             // Dot-stuff for SMTP DATA without modifying the HTML message.
             $body = preg_replace('/(?<=\n)\./', '..', $body) ?? $body;
-            fwrite($fp, implode("\r\n", $headers) . "\r\n\r\n" . $body . "\r\n.\r\n");
+            $dataStarted=true;
+            $data=implode("\r\n",$headers)."\r\n\r\n".$body."\r\n.\r\n";
+            for($offset=0,$length=strlen($data);$offset<$length;$offset+=$count){
+                $count=fwrite($fp,substr($data,$offset));
+                if($count===false||$count===0)throw new RuntimeException('Conexión interrumpida durante SMTP DATA');
+            }
             $dataResponse = $read();
             if ($dataResponse['code'] < 200 || $dataResponse['code'] >= 300) {
                 throw new RuntimeException('SMTP ' . $dataResponse['code']);
@@ -1092,6 +1173,8 @@ final class NotificationService
             return [
                 'success' => false,
                 'message' => $e->getMessage(),
+                'email_api_state' => preg_match('/^SMTP 4[0-9]{2}$/D',$e->getMessage())?'retry':
+                    (preg_match('/^SMTP 5[0-9]{2}$/D',$e->getMessage())?'failed':($dataStarted?'uncertain':'retry')),
                 'sent_recipients' => [],
                 'rejected_recipients' => [],
             ];

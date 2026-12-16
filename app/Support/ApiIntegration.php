@@ -3,6 +3,18 @@ declare(strict_types=1);
 
 final class ApiIntegration
 {
+    public const STATUS_SCOPES=[
+        'v1/whatsapp/send'=>['whatsapp:status'],
+        'v1/messages/bulk'=>['messages:bulk'],
+        'v1/messages/send'=>['messages:send'],
+        'v1/messages/receive'=>['messages:receive','messages:send'],
+    ];
+
+    public static function requestId(?string $receipt): ?string
+    {
+        return $receipt===null?null:hash('sha256',$receipt);
+    }
+
     public static function id(array $credential): int
     {
         return (int) ($credential['integration_id'] ?? $credential['id']);

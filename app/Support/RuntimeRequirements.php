@@ -160,10 +160,20 @@ final class ZynkoRuntimeRequirements
                 require_once __DIR__.'/DeploymentHealth.php';
                 try{
                     ZynkoDeploymentMigrations::verifyApiIntegration($db);
+                    ZynkoDeploymentMigrations::verifyIntegrationEvents($db);
                     $add('api_integration','Identidad de integración API','Columna e índice verificados',true,'');
                 }catch(Throwable $error){
                     $add('api_integration','Identidad de integración API','Columna o índice sin verificar',false,
                         'Aplica y verifica el bloque oficial de identidad de integración API antes de activar el código.');
+                }
+                try{
+                    $db->query('SELECT request_id,state,expires_at FROM email_api_requests WHERE 1=0');
+                    $db->query('SELECT template_key,version FROM email_api_templates WHERE 1=0');
+                    $db->query('SELECT request_row_id,state FROM email_api_events WHERE 1=0');
+                    $add('email_api','Email API','Cola, plantillas y eventos disponibles',true,'');
+                }catch(Throwable $error){
+                    $add('email_api','Email API','Estructura de correo incompleta',false,
+                        'Aplica el bloque Email API del delta SQL oficial antes de activar el candidato.');
                 }
                 try{
                     ZynkoDeploymentMigrations::verifyManualInboxTrace($db);

@@ -29,6 +29,12 @@ ROOT = Path(__file__).resolve().parent.parent
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--php", required=True)
+    parser.add_argument("--navigation-only", action="store_true")
+    parser.add_argument("--mail-center", action="store_true")
+    parser.add_argument("--email-api", action="store_true")
+    parser.add_argument("--phase-one-docs", action="store_true")
+    parser.add_argument("--phase-one-docs-only", action="store_true")
+    parser.add_argument("--email-api-visual-only", action="store_true")
     parser.add_argument("--list-only",action="store_true")
     parser.add_argument("--plans", action="store_true", help="Print EXPLAIN on isolated QA queries")
     parser.add_argument("--benchmark", type=int, help="Only authenticated list benchmark, samples per scenario")
@@ -40,6 +46,8 @@ def main():
     parser.add_argument("--channel-premium", action="store_true")
     parser.add_argument("--nivo-social", action="store_true")
     parser.add_argument("--threads", action="store_true")
+    parser.add_argument("--threads-catalog", action="store_true")
+    parser.add_argument("--outgoing-events", action="store_true")
     parser.add_argument("--template-catalog", action="store_true")
     parser.add_argument("--consumer-adapters", action="store_true", help="Exercise the IZZY and CAMI source adapters instead of repeating API regression")
     parser.add_argument("--api-rotation", metavar="OPENSSL", help="Targeted API tests via real QA TLS")
@@ -55,11 +63,15 @@ def main():
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
-    if (args.consumer_adapters or args.template_catalog) and not args.api_rotation:
+    args.navigation_only |= args.mail_center
+    args.phase_one_docs |= args.phase_one_docs_only
+    args.email_api |= args.email_api_visual_only or args.phase_one_docs
+    args.threads |= args.threads_catalog
+    if (args.consumer_adapters or args.template_catalog or args.outgoing_events) and not args.api_rotation:
         parser.error("--consumer-adapters requires --api-rotation OPENSSL for the isolated TLS server")
     if args.benchmark is not None and args.benchmark<1:
         parser.error("--benchmark needs a positive sample count")
-    if args.session_only and not args.edge:
+    if (args.session_only or args.navigation_only) and not args.edge:
         parser.error("--session-only requires --edge")
     db_name = f"zynko_inbox_{secrets.token_hex(6)}_lab"
     db_user = os.environ.get("ZYNKO_TEST_DB_USER", "root")
@@ -139,7 +151,7 @@ def main():
                 consumer = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(consumer)
                 credentials = consumer.seed(sql, password_hash)
-            elif not args.template_catalog:
+            elif not (args.template_catalog or args.outgoing_events or args.email_api):
                 credentials = rotation.seed(sql)
         if args.baseline:
             delta = (ROOT / "database/upgrade-omnichannel.sql").read_text(encoding="utf-8")
@@ -177,7 +189,7 @@ def main():
                 (app / "bin").mkdir()
                 shutil.copy(ROOT / "bin/inbox-recover-clock.php", app / "bin")
                 shutil.copy(ROOT / "bin/inbox-followups.php", app / "bin")
-            if args.api_rotation:
+            if args.api_rotation or args.navigation_only or args.email_api:
                 shutil.copy(ROOT/"bin/security-preflight.php",app/"bin")
                 shutil.copy(ROOT/"composer.lock",app)
             if (ROOT / "vendor").is_dir() and not (app / "vendor").exists():
@@ -226,7 +238,7 @@ def main():
                 f'WS_HOST="127.0.0.1"\nWS_PORT="{ws_port}"\nWS_PUBLIC_URL="ws://127.0.0.1:{ws_port}/"\n'
                 'ZYNKO_TRUSTED_HTTPS_PROXIES="127.0.0.1"\nZYNKO_PLATFORM_TENANT_ID="1"\nZYNKO_INSTITUTIONAL_TENANT_UUID="db3ff951-e88a-4631-a664-0321dfa24982"\n',
                 encoding="utf-8")
-            if args.api_rotation:
+            if args.api_rotation or args.navigation_only or args.email_api:
                 with env_file.open("a") as cfg:
                     cfg.write(f'ZYNKO_TOTP_KEY="{secrets.token_hex(32)}"\n')
             if args.threads:
@@ -360,7 +372,7 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                         process.terminate()
                     process.wait(timeout=10)
                 stack.callback(stop, server)
-                if rotation:
+                if rotation or args.email_api:
                     with socket.socket() as sock:
                         sock.bind(("127.0.0.1",0))
                         second_address=f"127.0.0.1:{sock.getsockname()[1]}"
@@ -368,13 +380,15 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                         "-S", second_address, "-t", str(app/"public"), str(router)],
                         cwd=app, env=app_env, stdout=log, stderr=subprocess.STDOUT)
                     stack.callback(stop, second)
-                    origin, tls = stack.enter_context(rotation.tls_origin(path,args.api_rotation,[address,second_address],args.consumer_adapters))
-                    with env_file.open("a") as cfg:
-                        cfg.write(f'APP_URL="{origin}"\n')
+                    tls = None
+                    if rotation:
+                        origin, tls = stack.enter_context(rotation.tls_origin(path,args.api_rotation,[address,second_address],args.consumer_adapters))
+                        with env_file.open("a") as cfg:
+                            cfg.write(f'APP_URL="{origin}"\n')
                 else:
                     tls = None
                 try:
-                    if args.edge:
+                    if args.edge and not (args.outgoing_events or args.navigation_only or args.email_api):
                         websocket = subprocess.Popen([args.php, "websocket/server.php"], cwd=app,
                             env=app_env, stdout=ws_log, stderr=subprocess.STDOUT)
                     def run_qa(*params, stdin=None):
@@ -383,6 +397,12 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
 
                     if args.consumer_adapters:
                         consumer.prepare(path)
+                    if args.outgoing_events:
+                        import runpy
+                        events = runpy.run_path(str(ROOT/"tests/outgoing-events-qa.py"))
+                        events["prepare"](app,path,origin)
+                    else:
+                        events = None
                     if args.template_catalog:
                         import runpy
                         templates = runpy.run_path(str(ROOT/"tests/template-catalog-qa.py"))
@@ -390,7 +410,55 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                     else:
                         templates = None
 
-                    if args.session_only:
+                    if args.navigation_only or args.email_api:
+                        assert run_qa("-r", "echo PHP_VERSION;")=="8.5.13"
+                        result=subprocess.run([args.php,"bin/security-preflight.php"],cwd=app,env=app_env,
+                            stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8")
+                        print(result.stdout,flush=True)
+                        result.check_returncode()
+                        if args.email_api:
+                            import runpy
+                            upgrade = (ROOT/"database/upgrade-omnichannel.sql").read_text(encoding="utf-8")
+                            sql(upgrade)
+                            sql(upgrade)
+                            if args.baseline:
+                                run_qa("-r", """
+                                    require 'app/Support/DeploymentHealth.php';
+                                    require 'app/Support/DeploymentMigrations.php';
+                                    function releaseRead(string $name): string {return file_get_contents($name);}
+                                    $env=parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW);
+                                    ZynkoDeploymentMigrations::plan(ZynkoDeploymentHealth::database($env),getcwd(),
+                                        dirname(getcwd()).'/previous','2.31.198',false);
+                                """)
+                                print("OK deployment manifest and additive delta",flush=True)
+                            if not (args.email_api_visual_only or args.phase_one_docs_only):
+                                runpy.run_path(str(ROOT/"tests/email-api-qa.py"))["check"](origin,origin if tls else "http://"+second_address+"/",sql,run_qa,ROOT/"tests/email-api-qa.php",tls)
+                            if args.phase_one_docs:
+                                try:
+                                    print(run_qa("-d","display_errors=1",str(ROOT/"tests/nivo-documentation-qa.php")),flush=True)
+                                except subprocess.CalledProcessError as error:
+                                    print(error.output.decode("utf-8",errors="replace"),flush=True)
+                                    raise
+                                runpy.run_path(str(ROOT/"tests/phase-one-pages-qa.py"))["check"](origin,password,tls)
+                            if args.edge:
+                                subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,"http://"+address+"/",str(args.evidence or "")],
+                                    input=json.dumps({"password":password,"emailApiVisual":True}),text=True,check=True,timeout=100)
+                        else:
+                            run_qa("-r","require 'app/Support/Plan.php'; require 'app/Support/DeploymentHealth.php'; "
+                                "$cfg=parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW); "
+                                "zynkoEnsurePlanSchema(ZynkoDeploymentHealth::database($cfg));")
+                            sql(f"""UPDATE tenant_users SET role_code='owner', is_owner=1 WHERE tenant_id=1 AND user_id=1;
+                                INSERT INTO users(id,uuid,name,email,password_hash,email_verified_at)
+                                      VALUES(2,UUID(),'Agente QA','agent@example.invalid','{password_hash}',NOW()),
+                                            (3,UUID(),'API QA','api@example.invalid','{password_hash}',NOW());
+                                INSERT INTO tenant_users(tenant_id,user_id,role_code) VALUES(1,2,'agent'),(2,3,'owner');
+                                INSERT INTO tenant_subscriptions(tenant_id,plan_id,status,starts_at)
+                                      SELECT 2,id,'active',NOW() FROM subscription_plans WHERE code='api_only';""")
+                            if args.mail_center:
+                                print(run_qa("-d","display_errors=1",str(ROOT/"tests/mail-center-qa.php")),flush=True)
+                            subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+                                input=json.dumps({"password":password,"navigationOnly":not args.mail_center,"mailCenter":args.mail_center}),text=True,check=True,timeout=220)
+                    elif args.session_only:
                         import array
                         import math
                         import wave
@@ -419,8 +487,8 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                                     ZynkoDeploymentMigrations::plan(ZynkoDeploymentHealth::database($env),getcwd(),
                                         dirname(getcwd()).'/previous','2.31.197',false);
                                 """)
-                                print("OK deployment manifest from 2.31.197 and twice-applied delta",flush=True)
-                        exercise(origin, password, secret, app_key, args, sql, run_qa, path, tls, rotation, credentials, consumer if args.consumer_adapters else None, templates)
+                                print(f"OK deployment manifest for {args.baseline} and twice-applied delta",flush=True)
+                        exercise(origin, password, secret, app_key, args, sql, run_qa, path, tls, rotation, credentials, consumer if args.consumer_adapters else None, templates, events)
                     foreign_body = sql("SELECT body FROM messages WHERE tenant_id=2 AND id=5;")
                     assert foreign_body == "QA secreto ajeno", repr(foreign_body)
                     completed = True
@@ -453,7 +521,7 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                     if not args.expect_failure and not args.expect_echo_misroute:
                         expected = [line for line in diagnostics if re.search(
                             r"ZYNKO inbox render: PDOException .*SQLSTATE 42S02 driver 1146", line)]
-                        if (completed and not args.session_only and not args.locations_only and not args.seed_replies_only and not args.compose_media and not args.channel_premium and not args.nivo_social and not args.threads and not args.api_rotation and not args.notice_reply and not args.benchmark and not args.list_only and not args.media and len(expected) != 1) or len(diagnostics) != len(expected):
+                        if (completed and not args.session_only and not args.locations_only and not args.seed_replies_only and not args.compose_media and not args.channel_premium and not args.nivo_social and not args.threads and not args.api_rotation and not args.navigation_only and not args.email_api and not args.notice_reply and not args.benchmark and not args.list_only and not args.media and len(expected) != 1) or len(diagnostics) != len(expected):
                             raise AssertionError("Unexpected PHP diagnostics or missing injected failure")
     finally:
         sql(f"DROP DATABASE {db_name};", False)
@@ -554,6 +622,12 @@ def check_threads(request, sql, run_qa, args, secret, password, origin):
         assert status < 500, (action, status, body[:160])
         return json.loads(body)
 
+    if args.threads_catalog:
+        assert sql("SELECT connector_ready,visible,linkable FROM channel_connector_catalog WHERE code='threads'")=="1\t1\t0"
+        assert not go("threads_oauth_start")["ok"]
+    assert go("channel_catalog_save",code="threads",visible=1,linkable=1)["ok"]
+    assert sql("SELECT connector_ready,visible,linkable FROM channel_connector_catalog WHERE code='threads'")=="1\t1\t1"
+
     invalid=go("channel_save",type="threads",name="No válido",token="qa-invalid")
     outage=go("channel_save",type="threads",name="Proveedor caído",token="qa-outage")
     unexpected=sql("SELECT CONCAT(name,':',status) FROM channels WHERE type='threads'")
@@ -574,6 +648,19 @@ def check_threads(request, sql, run_qa, args, secret, password, origin):
     state=urllib.parse.parse_qs(urllib.parse.urlparse(oauth["data"]["url"]).query)["state"][0]
     assert "Cuenta de Threads autorizada" in request("threads-oauth.php?code=qa-code&state="+state)[1]
     assert sql("SELECT COUNT(*) FROM channels WHERE type='threads'")=="1"
+    if args.threads_catalog:
+        assert go("channel_catalog_save",code="threads",visible=1)["ok"]
+        assert not go("threads_oauth_start",id=cid)["ok"]
+        assert go("channel_catalog_save",code="threads",linkable=1)["ok"]
+        assert sql("SELECT visible,linkable FROM channel_connector_catalog WHERE code='threads'")=="0\t1"
+        assert not go("threads_oauth_start",id=cid)["ok"]
+        assert go("channel_catalog_save",code="threads",visible=1,linkable=1)["ok"]
+        if args.edge:
+            subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+                input=json.dumps({"password":password,"threadsCatalog":True}),text=True,check=True,timeout=90)
+        print("OK Threads catalog default, enable, disable, persistence and OAuth callback",flush=True)
+        return cid
+
     assert not go("channel_save",id=cid,type="threads",name="Otra cuenta",token="qa-other")["ok"]
     assert go("channel_save",id=cid,type="threads",name="Threads QA",token="qa-basic")["ok"]
     assert not go("threads_insights",id=cid)["ok"]
@@ -665,7 +752,7 @@ def check_threads(request, sql, run_qa, args, secret, password, origin):
     print("OK Threads OAuth state, token expiry and renewal, publisher idempotency, paging, public Inbox, signed callbacks and tenant isolation",flush=True)
 
 
-def exercise(origin, password, secret, app_key, args, sql, run_qa, path, tls, rotation, credentials, consumer, templates):
+def exercise(origin, password, secret, app_key, args, sql, run_qa, path, tls, rotation, credentials, consumer, templates, events):
     cookies = http.cookiejar.CookieJar()
     client = urllib.request.build_opener(urllib.request.ProxyHandler({}),
                                          urllib.request.HTTPCookieProcessor(cookies), urllib.request.HTTPSHandler(context=tls))
@@ -693,6 +780,13 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path, tls, ro
                             "password": password, "csrf": token})
     status, body = request("?page=inbox&conversation=1")
     assert "QA WhatsApp" in body and "QA Web Chat" in body, f"Login or Inbox failed, HTTP {status}"
+    if events:
+        events["check"](request,sql,password,path,run_qa)
+        if args.edge:
+            sql("UPDATE api_client_policies SET active=1 WHERE api_key_id=54")
+            subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,""],
+                input=json.dumps({"password":password,"outgoingEvents":True}),text=True,check=True,timeout=120)
+        return
     if templates:
         templates["check"](request,sql)
         return
@@ -871,7 +965,34 @@ def exercise(origin, password, secret, app_key, args, sql, run_qa, path, tls, ro
     assert "QA secreto ajeno" not in request("?page=inbox&conversation=3")[1]
     form_token = re.search(r'name="csrf" value="([^"]+)"', chat).group(1)
     if args.threads:
-        check_threads(request,sql,run_qa,args,secret,password,origin)
+        cid=check_threads(request,sql,run_qa,args,secret,password,origin)
+        if args.threads_catalog:
+            sql("""INSERT INTO users(id,uuid,name,email,password_hash,email_verified_at)
+                   SELECT 2,UUID(),'Owner QA','threads-other@example.invalid',password_hash,NOW() FROM users WHERE id=1;
+                   INSERT INTO tenant_users(tenant_id,user_id,role_code,is_owner) VALUES(2,2,'owner',1);
+                   INSERT INTO tenant_subscriptions(tenant_id,plan_id,status,starts_at)
+                       SELECT 2,id,'active',NOW() FROM subscription_plans WHERE code='business';""")
+            cookies.clear()
+            _,login=request("?page=login")
+            csrf=re.search(r'name="csrf" value="([^"]+)"',login)[1]
+            request("?page=login",{"action":"login","email":"threads-other@example.invalid","password":password,"csrf":csrf})
+            _,page=request("?page=channels")
+            assert 'id="openChannelAdmin"' not in page and 'Threads QA' not in page
+            headers={"X-ZYNKO-AJAX":"1","Accept":"application/json"}
+            assert not json.loads(request("?page=channels",{"action":"channel_catalog_save","code":"threads"},headers)[1])["ok"]
+            channel_csrf=re.search(r'name="channel_csrf" value="([^"]+)"',page)[1]
+            identity=re.search(r'name="zynko-identity-csrf" content="([^"]+)"',page)[1]
+            assert json.loads(request("?page=security",{"action":"security_reauthenticate","csrf":identity,"current_password":password},headers)[1])["ok"]
+            _,page=request("?page=channels")
+            headers["X-ZYNKO-Identity-CSRF"]=re.search(r'name="zynko-identity-csrf" content="([^"]+)"',page)[1]
+            assert int(cid)>0
+            result=json.loads(request("?page=channels",{"action":"threads_oauth_start","id":cid,"channel_csrf":channel_csrf},headers)[1])
+            assert not result["ok"] and "Canal Threads no disponible" in result["message"],result
+            sql("""UPDATE tenant_subscriptions s JOIN subscription_plans p ON p.code='free'
+                   SET s.plan_id=p.id WHERE s.tenant_id=2""")
+            result=json.loads(request("?page=channels",{"action":"threads_oauth_start","channel_csrf":channel_csrf},headers)[1])
+            assert not result["ok"] and "permiso del plan" in result["message"],result
+            print("OK Threads catalog platform permission, plan and cross-tenant OAuth denial",flush=True)
         return
     if args.nivo_social:
         print(run_qa(str(ROOT/"tests/nivo-social-qa.php")),flush=True)

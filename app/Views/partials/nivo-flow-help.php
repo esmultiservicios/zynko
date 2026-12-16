@@ -11,7 +11,7 @@ $flowGuide = zynkoLanguage() === 'en' ? [
     'In NIVO Web Chat → Authorized sites → Edit, review the satisfaction survey settings for that site. To check the questions, open a new test conversation and choose End chat. Minimizing keeps the conversation open. Simulation does not save a real evaluation.',
 ] : [
     'Editor de flujos de NIVO',
-    'Abre NIVO · IA → Flujos de conversación. Pulsa Nuevo flujo para comenzar con Inicio, o Ver plantillas → Usar plantilla para abrir una copia editable.',
+    'Abre Automatización → Editor de flujos. Pulsa Nuevo flujo para comenzar con Inicio, o Ver plantillas → Usar plantilla para abrir una copia editable.',
     'Ponle un nombre al flujo y pulsa Guardar borrador para conservarlo en Mis flujos. Puedes explorar la galería o probar una copia antes de guardarla.',
     'Pulsa Simular para probar el borrador actual, incluidas las ediciones sin guardar. La simulación no envía mensajes a tus canales.',
     'En un bloque Menú, elige Selección obligatoria, Selección o pregunta libre, o Selección mediante texto equivalente. Conecta el destino de texto libre cuando uses esa modalidad. Atención general comienza con selección obligatoria. Las versiones publicadas conservan su configuración hasta que publiques una nueva versión.',

@@ -66,6 +66,7 @@ final class ThreadsConnector
     public function finish(int $tenant,int $id,string $code): array
     {
         $this->plan($tenant);
+        if (!zynkoChannelCatalogAvailable($this->db,'threads')) throw new RuntimeException('Threads no está habilitado en el catálogo.',403);
         [$token,$account]=$this->api->exchange($code);
         return $this->save($tenant,$id,'',$token,$account);
     }

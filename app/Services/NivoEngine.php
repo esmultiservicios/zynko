@@ -313,10 +313,22 @@ final class NivoEngine
             // An explicit definition needs a source about the named entity. A passing mention
             // in another product's documentation does not establish the new topic.
             $sourceSubject=$selected?'':($subject!==''?$subject:($inheritsTopic?$previousTopic:''));
-            $eligible=$sourceSubject!==''?static fn(array $row):bool=>self::sourceDescribes($row,$sourceSubject):null;
+            require_once __DIR__.'/NivoDocumentationSources.php';
+            $eligible=static fn(array $row):bool=>NivoDocumentationSources::matchesLanguage($row,$english)
+                &&($sourceSubject===''||self::sourceDescribes($row,$sourceSubject));
             $scan=['consulted'=>0];
             $contextTopic=$inheritsTopic?$result['topic']:'';
             $ranked=$words?self::rankedKnowledge($pdo,$tenantId,implode(' ',$words),$words,3,$scopeId,$scan,$eligible,$contextTopic,$moduleId):[];
+            if(!$ranked&&$inheritsTopic&&!$selected&&$previousTopic!==''&&$moduleId===null){
+                $topicWords=self::expandedWords(self::knowledgeTerms($previousTopic));
+                if($topicWords){
+                    $guideOnly=static fn(array $row):bool=>str_starts_with((string)$row['source_ref'],NivoDocumentationSources::PREFIX)
+                        &&NivoDocumentationSources::matchesLanguage($row,$english)
+                        &&self::norm((string)$row['name'])===self::norm($previousTopic);
+                    $ranked=self::rankedKnowledge($pdo,$tenantId,$previousTopic,$topicWords,1,null,$scan,$guideOnly);
+                    if($ranked)$words=$topicWords;
+                }
+            }
             if(isset($scan['error']))return array_replace($result,['status'=>'retrieval_error']);
             $result['consulted']=$scan['consulted'];
             $minimum=match($settings['min_confidence']??'medium'){'high'=>7,'low'=>1,default=>min(4,max(1,count($words)))};
@@ -348,6 +360,7 @@ final class NivoEngine
                     $reply=self::relevantExcerpt(strip_tags((string)$best['content']),$words,$limit);
                 }
                 if($reply!=='')return array_replace($result,[
+                    'topic'=>$result['topic']!==''?$result['topic']:(str_starts_with((string)$best['source_ref'],NivoDocumentationSources::PREFIX)?$best['name']:''),
                     'reply'=>$reply,'status'=>'answered','source'=>'knowledge-entity:'.$best['name'],
                     'sources'=>array_map(static fn(array $row):array=>['id'=>(int)$row['id'],'name'=>mb_substr((string)$row['name'],0,180),'type'=>'knowledge'], $ranked),
                 ]);
@@ -678,7 +691,8 @@ final class NivoEngine
             if($attention['knowledge']??true){
                 $searchText=empty($attention)||$attention['context']?self::contextualSearchText($pdo,$tenantId,$conversationId,$message):$message;
                 $words=self::expandedWords($searchText);
-                $ranked=self::rankedKnowledge($pdo,$tenantId,$searchText,$words,3);
+                require_once __DIR__.'/NivoDocumentationSources.php';
+                $ranked=self::rankedKnowledge($pdo,$tenantId,$searchText,$words,3,eligible:static fn(array $row):bool=>NivoDocumentationSources::matchesLanguage($row,$english));
                 $min=$settings['min_confidence']??'medium';$required=$min==='high'?7:($min==='low'?2:4);if(!array_key_exists('strict_source_relevance',$policy)||!empty($policy['strict_source_relevance']))$required=max($required,4);
                 $best=$ranked[0]??null;$score=(int)($best['_score']??0);
                 if($best&&$score>=$required){

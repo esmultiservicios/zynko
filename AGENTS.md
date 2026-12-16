@@ -15,7 +15,7 @@
 - Validar en bases aisladas la instalación nueva, la actualización de una base anterior, la reejecución del SQL oficial y la preservación de datos existentes. Documentar cualquier eliminación de archivos.
 - Identificar los registros sintéticos mediante evidencia de origen. Respaldarlos de forma privada y verificar el respaldo y las dependencias antes de eliminarlos definitivamente. Preservar ES MULTISERVICIOS, su propietario, los datos reales y los registros de origen ambiguo.
 - Ejecutar escrituras de prueba en una base aislada. Si Laragon real es indispensable, reutilizar una sola empresa y una sola cuenta de prueba. Registrar sus identificadores y la ruta de limpieza antes de comenzar para retirar las filas temporales y sus dependencias incluso después de errores o interrupciones.
-- Verificar al finalizar que Empresas y Usuarios estén libres de registros sintéticos confirmados. Aplicar estas reglas en el proyecto local de ZYNKO. La entrega local no incluye ZIP, commit, push ni despliegue.
+- Verificar al finalizar que Empresas y Usuarios estén libres de registros sintéticos confirmados. Aplicar estas reglas en el proyecto local de ZYNKO. La entrega local no incluye push ni despliegue. El commit requiere aprobación y el ZIP requiere solicitud expresa.
 
 ## Diseño
 
@@ -93,7 +93,7 @@
 - Compartir la recuperación local de NIVO entre el asistente, los flujos publicados y la simulación. Identificar fuentes aprobadas, identidad y fichas activas de la empresa por separado. Mostrar el estado de recuperación en Seguimiento sin referencias privadas ni credenciales. Validar con el catálogo real en solo lectura y declarar el alcance de los proveedores externos.
 
 ## Referencias temporales
-- Mantener .codex-attachments/ fuera de Git y del producto. Retirar las copias temporales identificadas al terminar de consultarlas. Guardar evidencias de QA fuera del repositorio. Comprobar los archivos rastreados y el estado de Git antes de entregar. No incorporar capturas temporales, audios de clientes, respaldos ni datos privados.
+- Mantener .codex-attachments/ fuera de Git y del producto. Retirar las copias temporales identificadas al terminar de consultarlas. Guardar las evidencias de QA bajo Laragon, en un directorio fuera del repositorio y de publicación. Comprobar los archivos rastreados y el estado de Git antes de entregar. No incorporar capturas temporales, audios de clientes, respaldos ni datos privados.
 
 
 ## Configuración de canales y teclado
@@ -101,3 +101,17 @@
 - Reutilizar las secciones de información, credenciales, ajustes avanzados y conectividad. En estos formularios, usar altura común de 40 px para campos, Select2 y controles integrados. Conservar una sola región desplazable y las acciones persistentes. Las pantallas de NIVO Web Chat y correo reutilizan la altura de los controles propios de configuración.
 - Validar las configuraciones nuevas o con credenciales modificadas mediante el servicio existente. Separar autorización e identidad verificadas de una prueba real de mensajería. Conservar la configuración ante fallos. Cualquier alta o cambio de webhook requiere una acción explícita cuando altera la configuración del proveedor.
 - Reutilizar el diálogo de identidad con foco en la contraseña, Enter en entradas de credenciales, Tab y Shift + Tab, Escape cuando se admite y un solo envío durante la validación. Excluir textarea, editores enriquecidos, Select2 abiertos y confirmaciones destructivas sin entrada de credenciales. Mantener Enter y Ctrl + Enter en el editor de Bandeja según sus preferencias.
+
+## Directorios de trabajo y entrega
+
+- Trabajar directamente en C:/laragon/www/zynko.
+- Guardar documentación, entregables y evidencias únicamente dentro de Laragon. Usar subcarpetas excluidas de publicación cuando corresponda.
+- Mantener las entregas fuera de Documents/Codex/ZYNKO.
+- Generar ZIP únicamente por solicitud expresa. Evitar paquetes incrementales, acumulativos y copias redundantes.
+- Usar Git para control de versiones y realizar commit después de la aprobación.
+- Limpiar temporales de QA al terminar.
+
+## Documentación y conocimiento de NIVO
+
+- En cada mejora que cambie una función, ruta, permiso, integración, estado o diagnóstico, actualiza en la misma entrega el centro público de documentación, la guía administrativa, las ayudas contextuales y los contratos afectados, en español e inglés. Documenta las rutas reales, requisitos, pasos, estados observables, recuperación y límites. Conserva el historial y diferencia disponibilidad técnica de aceptación productiva.
+- Actualiza las fuentes aprobadas de NIVO que expliquen la mejora y verifica el recorrido con el motor local, incluyendo una pregunta de seguimiento, idioma, permisos, plan y aislamiento empresarial. Usa el catálogo compartido para las guías públicas. Mantén las instrucciones privadas, credenciales y datos de clientes fuera de las fuentes. Conserva las decisiones editoriales y registra cualquier aprobación o actualización pendiente.

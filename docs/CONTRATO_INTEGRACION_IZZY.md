@@ -10,6 +10,10 @@ Aplicar primero el [contrato común](CONTRATO_INTEGRACION_APLICACIONES.md). El p
 
 Consultar `GET v1/whatsapp/templates` con el Bearer del vínculo y el scope `whatsapp:templates:read`. Elegir un canal autorizado y paginar con `channel_id` y `after`. Guardar el ID como cadena y conservar idioma, canal e integración. Habilitar el envío solo si `send_supported=true` y usar el orden de `template_values`. La adaptación de este consumidor y su aceptación con Meta quedan pendientes. [Contrato del catálogo](CONTRATO_INTEGRACION_APLICACIONES.md#catálogo-de-plantillas-aprobadas).
 
+## Eventos firmados y recuperación Offline
+
+Registrar un receptor HTTPS del entorno y guardar el secreto fuera del proyecto. Implementar el [contrato de eventos autenticados](CONTRATO_INTEGRACION_APLICACIONES.md#eventos-salientes-autenticados) con verificación temporal, deduplicación persistente y comparación del vínculo antes de aplicar cambios. En el registro de despacho de prueba y documental, persistir el `request_id` junto a la operación y la clave idempotente. La rotación requiere verificar la identidad del vínculo. Sustituir la comparación obligatoria de `SHA-256(token_cifrado)` por esa validación de pertenencia. Conservar las restricciones de destinatario y consentimiento, habilitar el host Local autorizado y retirar `curl_close()` en PHP 8.5.
+
 ## Integración vigente
 
 - **ZYNKO.** `core/api/ExternalProviderService.php` y la administración de APIs externas ya gestionan la conexión y el diagnóstico de canales. El envío de soporte, cuando se habilita, tiene autorización y finalidad propias. La credencial comercial de comunicaciones debe ser independiente de la de soporte y de las credenciales fiscales.
@@ -34,3 +38,9 @@ PHP 8.5.13 marcó `curl_close()` como obsoleto en `zynkoTransport()`. Retirar es
 7. Publicar el widget oficial por dominio solo tras comprobar sitio autorizado y transferencia a Bandeja con datos sintéticos.
 
 **Aceptación pendiente.** Faltan la conciliación dentro de IZZY, el aislamiento por sucursal, la conexión Local nativa, la aceptación del catálogo desde el adaptador y la continuidad general de NIVO. El piloto de ayuda y la facturación entre aplicaciones se mantienen como recorridos independientes. [Evidencia del piloto](ZYNKO-2.31.165-r12-continuidad.md)
+
+## Email API
+
+Consulte los scopes, remitentes, adjuntos, estados y recuperación Offline en el [contrato de Email API](CONTRATO_EMAIL_API.md). Su aplicación puede conservar SMTP o Microsoft Graph propios.
+
+Para facturas, cotizaciones y estados de cuenta, vincule la identidad de correo de facturación por empresa y ambiente. Conserve junto a la cola documental el transporte elegido, el identificador de la operación y el acuse. La aceptación de Email API dentro de IZZY todavía requiere QA del adaptador.

@@ -10,6 +10,10 @@ Aplicar primero el [contrato común](CONTRATO_INTEGRACION_APLICACIONES.md). El p
 
 Consultar `GET v1/whatsapp/templates` con el Bearer del vínculo y el scope `whatsapp:templates:read`. Elegir un canal autorizado y paginar con `channel_id` y `after`. Guardar el ID como cadena y conservar idioma, canal e integración. Habilitar el envío solo si `send_supported=true` y usar el orden de `template_values`. La adaptación de este consumidor y su aceptación con Meta quedan pendientes. [Contrato del catálogo](CONTRATO_INTEGRACION_APLICACIONES.md#catálogo-de-plantillas-aprobadas).
 
+## Eventos firmados y recuperación Offline
+
+Registrar un receptor HTTPS del entorno y guardar el secreto fuera del proyecto. Implementar el [contrato de eventos autenticados](CONTRATO_INTEGRACION_APLICACIONES.md#eventos-salientes-autenticados) con verificación temporal, deduplicación persistente y comparación del vínculo antes de aplicar cambios. En `php/integraciones.php` y `php/integracion_perfil.php` verificar empresa, integración y canal antes de declarar conectado el perfil. El diagnóstico actual aceptó el Bearer legítimo de otra empresa. Agregar conciliación e historial a la cola por empresa e instalación. Conservar como Offline durante LAN y reconciliar al recuperar conectividad. Mantener los datos clínicos en CAMI.
+
 ## Integración vigente
 
 - **Centro y credenciales.** CAMI registra perfiles por instalación, empresa y servicio en su migración 020. Su QA documenta alta, edición, desactivación, cifrado, validación CSRF y restricción de destino. `php/integraciones.php` ya consulta `GET v1/health` y `GET v1/channels`. Aplica una lista fija de hosts Local/Cloud y conserva el perfil privado heredado `CAMI_ZYNKO_ACCOUNTS` cuando no existe una ficha. Los dos diagnósticos HTTPS del adaptador pasaron en Laragon QA.
@@ -32,3 +36,9 @@ La lectura de historial, estado y acuses para la empresa sintética de CAMI se c
 6. Registrar dominio y widget propios para el futuro portal y sitio público. El visitante puede recibir orientación general y solicitar atención humana. El portal verifica la identidad y autorización del paciente antes de revelar datos privados.
 
 **Aceptación pendiente.** No hay contrato conversacional universal disponible para CAMI ni entrega autenticada probada desde su Centro. Usar datos sintéticos en todos los ensayos y someter cualquier fase clínica a autorización por separado.
+
+## Email API
+
+Consulte los scopes, remitentes, adjuntos, estados y recuperación Offline en el [contrato de Email API](CONTRATO_EMAIL_API.md). Su aplicación puede conservar SMTP o Microsoft Graph propios.
+
+Para citas, avisos y comunicaciones autorizadas, verifique primero la pertenencia del perfil por empresa e instalación. Elija la identidad de correo y el propósito según las reglas de CAMI. Conserve fuera de asuntos, claves de idempotencia y referencias de conciliación los datos clínicos. La aceptación de Email API dentro de CAMI todavía requiere QA del adaptador.

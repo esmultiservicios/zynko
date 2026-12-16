@@ -1,0 +1,53 @@
+# Plan Maestro de ZYNKO
+
+## Estado de cierre de Fase 1
+
+| Estado | Alcance |
+| --- | --- |
+| Implementado | Navegación Premium, Ayuda pública y administrativa ES/EN, catálogo compartido de guías aprobadas, WhatsApp API, Email API, Threads y eventos autenticados. |
+| Probado | Email API, preflight y delta oficial reejecutable en MariaDB 10.11.20 con PHP 8.5.13, en base aislada. |
+| Pendiente de aceptación | Cuentas y suscripciones reales de Meta, transportes SMTP/Graph autorizados, receptores de eventos y colas Offline de los consumidores. Publicar las guías aprobadas en cada empresa autorizada forma parte de la activación. |
+| Bloqueado por autorización externa | Validación productiva con proveedores y activos reales hasta que sus responsables habiliten las pruebas. Los pendientes históricos conservan sus condiciones. |
+
+[Guía de publicación](CPANEL_GIT_DEPLOYMENT.md) · [Contrato común](CONTRATO_INTEGRACION_APLICACIONES.md) · [Email API](CONTRATO_EMAIL_API.md).
+
+## Fase 1.1 · Reestructuración funcional de la navegación
+
+Los menús y el buscador comparten los destinos visibles según permisos y planes. El controlador de cada ruta sigue aplicando los permisos del servidor.
+
+| Responsabilidad | Destinos de la fase 1.1 |
+| --- | --- |
+| Inicio y Bandeja | Resumen, inicio guiado, conversaciones y sin asignar. |
+| Clientes | Búsqueda por cliente en Bandeja, Cliente 360°, conversaciones con seguimiento y actividad del cliente. |
+| Comunicaciones | Canales, conexión, salud del webhook, proveedor y recepción de correo, plantillas por canal y campañas. |
+| NIVO IA y NIVO Web Chat | Política, conocimiento, aprendizaje, herramientas, proveedor de IA, transferencia, configuración del widget y sitios autorizados. |
+| Automatización | Editor, plantillas, simulador, constructor de automatizaciones y reglas. |
+| APIs e Integraciones | Catálogo, conexiones, credenciales, permisos, webhooks, historial y guía REST. |
+| Reportes y Facturación y pagos | Indicadores, encuestas, historial de correo y suscripción. |
+| Organización | Identidad, marca, usuarios, roles, equipos y departamentos. |
+| Administración de plataforma y Ayuda | Empresas, planes, incidencias, salud, monitor, logs, Meta, portal, entorno y documentación, según permisos. |
+| Mi cuenta | Perfil, Seguridad, Preferencias y Notificaciones. |
+
+El directorio abre el buscador de clientes de Bandeja. Cliente 360° y Actividades reutilizan la ficha y el modal existentes. Las plantillas de comunicación se seleccionan en su canal. Perfil consulta la identidad de sesión y las acciones de seguridad siguen en su pantalla original. [Inventario de partida](INVENTARIO_REESTRUCTURACION_ZYNKO.md) · [Continuidad](ZYNKO-2.31.165-r12-continuidad.md).
+
+## Fases 1.2 y 1.3 · Administración interna
+
+APIs e Integraciones reúne accesos a catálogo, credenciales, webhooks, historial y diagnóstico en la ruta existente. NIVO IA y NIVO Web Chat conservan sus controles visibles y limitan el ancho de los campos auxiliares invisibles.
+
+Comunicaciones → Correo electrónico centraliza resumen operativo, transportes, remitentes, autorizaciones, plantillas institucionales, historial y diagnóstico. Los transportes adicionales usan credenciales cifradas en el almacén de correo existente. El proveedor principal sigue administrando notificaciones internas y recepción. La autorización de remitentes usa la identidad persistente de la integración y distingue ambiente y propósito. Una prueba aceptada por el proveedor habilita al remitente para autorizarlo. Cambiar sus credenciales exige verificarlo nuevamente.
+
+## Fase 1.5 · Email API oficial
+
+La API expone identidades verificadas, plantillas versionadas, correo HTML o texto, adjuntos privados y consulta de solicitudes. El ámbito combina empresa, integración persistente, ambiente y propósito. La cola y el historial distinguen aceptación, rechazo y acuse incierto. El trabajador de eventos firma los cambios de estado mediante el mecanismo compartido. [Contrato y adopción por aplicación](CONTRATO_EMAIL_API.md).
+
+## Correo centralizado para aplicaciones externas · diseño y ampliaciones
+
+1. **Empresa, aplicación e identidad.** Reutilizar identidad persistente de integración y permisos por empresa. Autorizar uno o varios remitentes verificados por aplicación, ambiente y propósito en SMTP o Microsoft Graph. Mantener secretos cifrados y fuera de la publicación. Distinguir autorización de envío y recepción.
+2. **Email API, plantillas y adjuntos.** Diseñar admisión y consulta de solicitudes y scopes de envío, estado y plantillas. Seleccionar una identidad autorizada por ID. Versionar plantillas y variables. Validar pertenencia de adjuntos, formato, tamaño, almacenamiento privado y caducidad. Mantener secretos y contenido fuera de diagnósticos.
+3. **Cola e idempotencia.** Reutilizar el transporte y los trabajadores programados cuando corresponda. Registrar solicitud y cola en una transacción. Separar el estado aceptado local, aceptado por el transportista, transitorio, definitivo e incierto. Acotar reintentos, impedir duplicados por integración y preservar el ID en la rotación. Un resultado incierto exige conciliación antes de reenviar.
+4. **Estados, historial y eventos.** Reutilizar el contrato de webhooks autenticados, las suscripciones, comprobación temporal, protección de destinos y deduplicación del receptor. Acordar consulta de acuses e historial por vínculo. Registrar entrega y rebotes solo con evidencia verificable. Mantener auditoría con metadatos mínimos.
+5. **Adopción opcional.** IZZY, CAMI y MoniSys podrán usar ZYNKO Email API o conservar SMTP y Microsoft Graph propios. Configurar por aplicación y ambiente. Las reglas comerciales, clínicas, operativas y de consentimiento permanecen en el sistema originador. Aceptar con QA aislado por transporte, identidad y aplicación, incluyendo permisos, rotación, adjuntos, caída, reintentos y conciliación.
+
+## Pendientes históricos
+
+Conservar el alcance y las condiciones ya registrados para NIVO IA, NIVO Web Chat, seguimiento comercial, recordatorios al responsable, 2FA WhatsApp, pagos y los demás bloques históricos. Mantener los avances del catálogo REST de plantillas y de webhooks salientes y sus validaciones externas pendientes. [Continuidad](ZYNKO-2.31.165-r12-continuidad.md) · [Plan NIVO](NIVO-MENUS-Y-CONOCIMIENTO.md) · [Plan condicional de WhatsApp](WHATSAPP-COMPARTIDO-MULTIEMPRESA.md) · [Contratos de integración](CONTRATO_INTEGRACION_APLICACIONES.md).

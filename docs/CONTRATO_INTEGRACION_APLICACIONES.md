@@ -2,6 +2,22 @@
 
 Inventario, contrato REST y aceptación integrada sobre el árbol local v2.31.198. Las rutas de esta referencia existen en el código. La habilitación de cada aplicación en un entorno exige su propia aceptación. Las correcciones de Bandeja y Threads conservan su cierre independiente.
 
+## Contrato vigente de comunicaciones
+
+Cada perfil conserva, por empresa e instalación, el identificador estable de integración devuelto por `GET v1/health`, los permisos y la selección de entorno. Mantenga claves separadas para WhatsApp y Email API. WhatsApp usa un canal autorizado. Email API usa una credencial sin canal de mensajería y una identidad verificada para su aplicación, ambiente y propósito. Compruebe la pertenencia de ambos identificadores antes de activar o rotar un perfil.
+
+| Servicio | Incorporación y recuperación |
+| --- | --- |
+| WhatsApp | Consulte canales y plantillas aprobadas. Guarde canal, idioma, orden de variables, operación, cuerpo e `Idempotency-Key`. Ante pérdida de acuse, consulte `v1/requests/status` con operación y canal. |
+| Email API | Consulte identidades y permisos en el ambiente elegido. Guarde propósito, versión de plantilla, adjuntos, cuerpo e `Idempotency-Key`. Ante pérdida de acuse consulte `v1/requests/status` con `operation=v1/email/send` y el ambiente. Si figura `uncertain`, concilie con evidencia antes de un nuevo intento. |
+| Webhooks | Configure una suscripción por servicio. Valide HMAC y vigencia sobre los bytes recibidos, deduplique por `event_id` y compruebe que empresa, integración y canal o ambiente correspondan al perfil. Cuando el consumidor vuelva de Offline, reconcilie por REST. |
+| Rotación | Sustituya el Bearer únicamente si el sucesor mantiene la empresa e integración esperadas. Conserve la clave idempotente, el cuerpo y el acuse. Los nuevos scopes y restricciones siguen aplicándose. |
+| SMTP o Graph propios | Son alternativas del consumidor para correo. Seleccione un transportista por solicitud y concilie el resultado con ese transportista antes de cambiar de ruta o reenviar. |
+
+`accepted` de Email API indica aceptación del proveedor y queda separado de la entrega. ZYNKO conserva el envío y el acuse. El consumidor decide consentimiento, destinatario, oportunidad y contenido. Los rechazos previos, faltas de permiso y diagnósticos son estados operativos distintos.
+
+[Email API](CONTRATO_EMAIL_API.md) · [Perfil IZZY](CONTRATO_INTEGRACION_IZZY.md) · [Perfil CAMI](CONTRATO_INTEGRACION_CAMI.md) · [Perfil MoniSys](CONTRATO_INTEGRACION_MONISYS.md) · [Perfil de terceros](CONTRATO_INTEGRACION_TERCEROS.md).
+
 ## Matriz de compatibilidad en Laragon QA · 2026-12-15
 
 | Comprobación | IZZY → ZYNKO | CAMI → ZYNKO |
@@ -28,7 +44,7 @@ Las incompatibilidades reproducidas requieren cambios en los consumidores y cons
 | PDF y enlaces | Existente sin validar para estos consumidores | El envío valida bytes o referencias HTTPS según el canal. Falta comprobar MIME, acceso, caducidad y reglas de la ventana de WhatsApp en los adaptadores. Usar un enlace autenticado del sistema propietario para información privada. |
 | Ayuda interna IZZY | Existente y probada en piloto | Facturación, con fuentes aprobadas y continuación acotada. Existe proxy autenticado local y ayuda firmada por instalación. No es una sesión conversacional universal con catálogo de herramientas. |
 | NIVO Web Chat | Existente y probado en QA de ZYNKO | Widget y API por sitio, origen validado, sesiones de visitante y transferencia. Autorización, publicación y aceptación de los dominios específicos de IZZY y CAMI están pendientes. |
-| Eventos autenticados hacia aplicaciones | Incompleta | ZYNKO verifica webhooks entrantes de Meta. Hay catálogo administrativo de webhooks salientes, pero no se localizó un despachador de eventos de entrega a consumidores en sus usos actuales. El contrato público usa sondeo. |
+| Eventos autenticados hacia aplicaciones | Disponible en ZYNKO | Suscripción por integración, empresa y canal. El consumidor autentica y deduplica las entregas y usa la consulta REST para reconciliar pendientes. |
 | Recuperación Offline | Conciliación disponible | Se consulta por operación, canal e identificador de solicitud. La misma integración conserva idempotencia después de rotar. La cancelación y caducidad de trabajos ya aceptados siguen pendientes. |
 
 ## Catálogo de plantillas aprobadas
@@ -37,6 +53,51 @@ Las incompatibilidades reproducidas requieren cambios en los consumidores y cons
 - Añadir `channel_id` para recibir `data.channel`, `data.templates` y `data.after`. Usar `after` con el mismo canal hasta recibir una cadena vacía. Una página vacía puede traer otro cursor porque el filtro de aprobación se aplica después de consultar la página de Meta.
 - Cada plantilla contiene `id` como cadena, `name`, `language`, `category`, `status`, `components`, `send_supported` y `template_values`. Se omiten los ejemplos de Meta. El catálogo contiene únicamente estado `APPROVED`. Una plantilla especial puede aparecer para consulta con `send_supported: false`.
 - Vincular por empresa, integración, canal e ID de plantilla. Para enviar, pasar `template_id` y una lista de los valores de texto en las posiciones indicadas por el catálogo. Para una plantilla sin parámetros, usar una lista vacía. El envío conserva sus scopes y valida nuevamente pertenencia y aprobación al despachar. HTTP 502 indica que el proveedor no pudo devolver el catálogo.
+
+## Eventos salientes autenticados
+
+En **Canales → Integraciones → Nuevo webhook**, seleccionar la clave vigente de la aplicación fijada al canal, indicar el receptor HTTPS público en el puerto 443 y elegir eventos. La clave requiere `webhooks:subscribe` y el permiso de lectura correspondiente en la tabla de operaciones de este contrato. El propietario confirma su identidad. Guardar el secreto de firma en el almacén privado del consumidor cuando ZYNKO lo muestra. La suscripción se asocia a la identidad persistente y conserva el secreto cuando se rota el Bearer. Los registros anteriores sin vínculo se conservan y requieren crear una suscripción vinculada. Cada integración y canal admite una suscripción.
+
+El Service Monitor monitorea las solicitudes REST registradas después de la suscripción. `request.recorded` indica que ZYNKO persistió una solicitud con clave de idempotencia. `request.acknowledged` indica que terminó el acuse de esa solicitud en ZYNKO. `message.status` incluye el UUID y el estado de mensaje observado, como `queued`, `sent`, `delivered`, `read` o `failed`. Los hitos persistidos de entrega y el estado vigente son fuentes de los eventos. El consumidor recibe cada valor de estado observado una vez por mensaje y suscripción, con posibles reentregas del mismo ID. Un cambio transitorio entre ejecuciones del monitor puede no aparecer. `observed_at` es UTC y representa la observación de ZYNKO o el hito persistido. Una solicitud sin idempotencia puede emitir `message.status` con `request_id: null`. Un lote tiene un ID de solicitud común y UUID distintos por mensaje.
+
+\`\`\`json
+{
+  "version": 1,
+  "event_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "type": "message.status",
+  "observed_at": "2026-12-15T14:30:00Z",
+  "tenant_id": 10,
+  "integration_id": 35,
+  "channel_id": 12,
+  "operation": "v1/whatsapp/send",
+  "request_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "status": "delivered",
+  "message_uuid": "84aad528-df4b-44fc-83f5-4b0989eb9528"
+}
+\`\`\`
+
+Los eventos de solicitud omiten `message_uuid` y usan `status: "recorded"` o `status: "acknowledged"`. `request_id` coincide con el ID del acuse REST. Los eventos se entregan mediante POST con `Content-Type: application/json`, `X-Zynko-Event-Id`, `X-Zynko-Timestamp` en segundos Unix y `X-Zynko-Signature: v1=<hex>`. Firmar la concatenación `timestamp.event_id.cuerpo_original` mediante HMAC-SHA256 usando el secreto completo `whsec_…`. El reintento conserva el cuerpo y el ID y firma con un timestamp nuevo.
+
+\`\`\`php
+<?php
+function zynkoWebhookValid(string $secret, string $timestamp, string $id, string $signature, string $raw): bool
+{
+    return preg_match('/^[0-9]{10}$/D', $timestamp)
+        && abs(time() - (int)$timestamp) <= 300
+        && preg_match('/^[a-f0-9]{64}$/D', $id)
+        && hash_equals('v1='.hash_hmac('sha256', $timestamp.'.'.$id.'.'.$raw, $secret), $signature);
+}
+// Vector reproducible. El cuerpo utilizado es literalmente "{}".
+$timestamp = (string) time();
+$id = str_repeat('a', 64);
+$secret = 'whsec_solo_ejemplo_local';
+$signature = 'v1='.hash_hmac('sha256', $timestamp.'.'.$id.'.{}', $secret);
+assert(zynkoWebhookValid($secret, $timestamp, $id, $signature, '{}'));
+\`\`\`
+
+Limitar el tamaño de entrada. Tras verificar la firma en los bytes originales, comprobar formato, versión, evento, igualdad del ID de cabecera y cuerpo, y el vínculo configurado de empresa, integración y canal. Rechazar firma inválida o vencida con 401. Persistir el ID del evento con restricción única y aplicar los efectos dentro de la misma transacción, o guardar una tarea duradera identificada por ese ID. Responder 204 solo después de confirmar la persistencia. Un duplicado legítimo ya persistido también recibe 204. El receptor debe tolerar entregas fuera de orden.
+
+ZYNKO acepta cualquier 2xx. Reintenta errores de transporte, 408, 425, 429 y 5xx hasta 12 intentos, con espera inicial de 60 segundos que se duplica hasta 6 horas, sujeta al Cron. Otros 3xx/4xx quedan como fallos para revisión. El monitor vuelve a validar DNS y fija la IP pública antes de conectar. No sigue redirecciones. Los intentos y el último resultado quedan registrados en ZYNKO. El propietario puede pausar, reanudar y reintentar fallos desde Integraciones. Después de una interrupción, recorrer los pendientes propios con `GET v1/requests/status` usando la operación, canal e idempotencia originales y el Bearer vigente. Nunca interpretar un acuse como entrega al destinatario.
 
 ## Consulta por identificador de solicitud
 
@@ -103,12 +164,12 @@ Enviar `Idempotency-Key` estable, de hasta 150 caracteres, y guardar el cuerpo e
 
 Mantener ambos recorridos separados. El asistente interno necesita identidad delegada por el backend del consumidor, alcance efectivo por usuario, empresa e instalación, y una conversación que sobreviva al cambio de pantalla dentro de ese contexto. El propietario de los datos valida cada herramienta y registro. El catálogo inicial debe ser de solo lectura, con esquemas cerrados, límites, auditoría y rechazo de instrucciones provenientes del texto o de resultados de herramientas. No reinterpretar `v1/nivo/context`, `v1/messages/receive` o el widget público como una API privada de conversaciones.
 
-Para Web Chat, crear una instalación en **Canales → NIVO Web Chat**, verificar empresa, dominio y clave del sitio, aplicar la identidad oficial de NIVO y el horario/transferencia previstos. Instalar el fragmento documentado con `nivo-widget.js` y `data-zynko-key`. Verificar inicio en el origen autorizado, rechazo en otro origen, conversación y transferencia a Bandeja desde un entorno aislado. Para facturas, pedidos, citas y resultados, dirigir al portal autenticado del propietario. [Guía NIVO Web Chat](NIVO_WEB_CHAT.md)
+Para Web Chat, crear una instalación en **NIVO Web Chat → Sitios autorizados**, verificar empresa, dominio y clave del sitio, aplicar la identidad oficial de NIVO y el horario/transferencia previstos. Instalar el fragmento documentado con `nivo-widget.js` y `data-zynko-key`. Verificar inicio en el origen autorizado, rechazo en otro origen, conversación y transferencia a Bandeja desde un entorno aislado. Para facturas, pedidos, citas y resultados, dirigir al portal autenticado del propietario. [Guía NIVO Web Chat](NIVO_WEB_CHAT.md)
 
 ## Plan priorizado y pruebas de aceptación
 
 1. **P0 · Vínculo y recuperación en los consumidores.** La lectura autenticada y el aislamiento pasaron en el proveedor QA. Corregir el vínculo de empresa, integración y canal en cada consumidor y repetir la aceptación con su conexión Local y perfiles autorizados antes de habilitar envíos.
-2. **P1 · Mensajería y Offline.** Consumir la identidad y consulta ya disponibles, vincular el catálogo de plantillas disponible y definir vigencia y cancelación antes del despacho. Ensayar canal, plantilla, PDF sintético, desconexión, concurrencia, rotación y pérdida de acuse. Definir evento autenticado con ID, timestamp, protección contra repetición, reintentos y reconciliación por consulta.
+2. **P1 · Mensajería y Offline.** Consumir la identidad y consulta ya disponibles, vincular el catálogo de plantillas disponible y definir vigencia y cancelación antes del despacho. Ensayar canal, plantilla, PDF sintético, desconexión, concurrencia, rotación y pérdida de acuse. Integrar el receptor firmado y la reconciliación definidos en este contrato.
 3. **P2 · NIVO privado.** Extraer la pieza reutilizable del piloto IZZY y acordar identidad, continuidad, límites y catálogo firmado o autenticado por aplicación. Probar referencias a turnos anteriores, cambio de módulo, cambio de identidad, falla de proveedor y entradas hostiles. Iniciar CAMI con ayuda operativa y navegación autorizada.
 4. **P3 · Web Chat y aceptación conjunta.** Configurar sitios de QA por marca y empresa. Probar separación entre visitante y sesión privada, transferencia, indisponibilidad y permisos. El propietario autoriza cualquier prueba posterior contra Meta y los consumidores.
 5. **Cierre de cada fase.** Preflight con candidato y base aislada, evidencia sanitizada, actualización del contrato y regresiones aplicables. Mantener sin cambios las bases habituales y WEB01 durante esta etapa.
@@ -117,3 +178,6 @@ La revisión inicial ejecutó `tests/api-policy-inputs-smoke.php`, `tests/api-po
 
 [Perfil IZZY](CONTRATO_INTEGRACION_IZZY.md) · [Perfil CAMI](CONTRATO_INTEGRACION_CAMI.md)
 
+## Email API
+
+Consulte los scopes, remitentes, adjuntos, estados y recuperación Offline en el [contrato de Email API](CONTRATO_EMAIL_API.md). Su aplicación puede conservar SMTP o Microsoft Graph propios.

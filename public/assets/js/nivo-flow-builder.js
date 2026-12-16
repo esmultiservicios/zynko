@@ -1806,6 +1806,17 @@
     else if(workingView){layoutWorkMap();drawMinimap();}
     else{updateLayout();draw();}
   }).observe(viewport);
+  const openRequestedView=()=>{
+    if(location.hash!=='#conversation-flows'||catalog.error)return;
+    const view=new URL(location.href).searchParams.get('flow_view');
+    if(view==='presets')run(choosePreset);
+    if(view==='simulation'&&(flow||catalog.initial)){
+      if(!flow)newDraft('',catalog.initial);
+      simulate();
+    }
+  };
+  openRequestedView();
+  window.addEventListener('hashchange',openRequestedView);
   if(catalog.error)updateStatus(catalog.error,true);
   else for(const row of list.rows)bindDirectoryRow(row);
 })();

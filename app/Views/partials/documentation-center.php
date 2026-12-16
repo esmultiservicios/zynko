@@ -16,7 +16,7 @@ $docProducts=[
 $docFaq=[
     ['¿Qué significa HTTP 401?','What does HTTP 401 mean?','El servicio rechazó la autenticación. Comprueba que la credencial siga vigente y pertenezca a la empresa correcta.','The service rejected authentication. Check that the credential is valid and belongs to the correct company.'],
     ['¿Por qué recibo HTTP 403?','Why am I receiving HTTP 403?','Comprueba el permiso solicitado, el canal y la instalación autorizada.','Check the requested scope, channel and authorized installation.'],
-    ['¿Cómo compruebo mi conexión?','How do I check my connection?','Abre Canales → Integraciones → Conexiones y elige Acciones → Probar conexión.','Open Channels → Integrations → Connections and select Actions → Test connection.'],
+    ['¿Cómo compruebo mi conexión?','How do I check my connection?','Abre APIs e Integraciones → Aplicaciones y conexiones y elige Acciones → Probar conexión.','Open APIs and Integrations → Applications and connections and select Actions → Test connection.'],
 ];
 ?>
 <link rel="stylesheet" href="assets/css/documentation-center.css?v=<?=filemtime($root.'/public/assets/css/documentation-center.css')?>">
@@ -73,8 +73,9 @@ $docFaq=[
                     <?php
                     $waDocRoot=$apiPublicRoot;$waDocPublic=$docPublic;$waDocSkipOwnNumber=true;require __DIR__.'/whatsapp_api_docs.php';
                     ?></details>
-                <?php elseif($id==='canales-whatsapp'):
-                    require __DIR__.'/whatsapp_own_number_help.php';?>
+                <?php elseif($id==='email-api'):require __DIR__.'/email-api-help.php';
+                elseif($id==='canales-whatsapp'):
+                    $waDocPublic=$docPublic;require __DIR__.'/whatsapp_own_number_help.php';?>
                     <details class="doc-faq"><summary>Messenger · <?=$docText('Vincular una página','Link a Page')?></summary>
                     <ol><li><?=$docText('En Canales, abra Vincular canal y elija Vincular Messenger. Se requiere un administrador o propietario con acceso a la página.','In Channels, open Link channel and choose Link Messenger. An administrator or owner with Page access is required.')?></li>
                     <li><?=$docText('Autorice en Facebook, vuelva a ZYNKO, seleccione la página y pulse Confirmar vinculación. No comparta contraseñas ni tokens.','Authorize on Facebook, return to ZYNKO, choose the Page and confirm. Never share passwords or tokens.')?></li>

@@ -95,6 +95,12 @@ $factorField=static function() use ($inputGroup,$tr):void {
 };
 ?>
 <section class="welcome"><div><h1><?=$tr('Centro de seguridad','Security center')?></h1><p><?=$tr('Protege tu cuenta y administra tus accesos.','Protect your account and manage access.')?></p></div></section>
+<section id="account-profile" class="panel spaced" aria-label="<?=$tr('Perfil','Profile')?>">
+    <div class="panel-head premium-card-head">
+        <span class="premium-card-head-icon" aria-hidden="true"><i class="fa-solid fa-user"></i></span>
+        <div><b><?=$h($_SESSION['user']['name']??'')?></b><small><?=$h($_SESSION['user']['email']??'')?></small></div>
+    </div>
+</section>
 <?php if($notice!==''):?><div class="notice" role="status" data-security-notice hidden><?=$h(zynkoSecuritySettingsText($notice))?></div><?php endif?>
 
 <section class="security-summary" aria-label="<?=$tr('Resumen de seguridad','Security summary')?>">

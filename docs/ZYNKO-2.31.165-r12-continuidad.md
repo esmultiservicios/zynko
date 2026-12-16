@@ -1,3 +1,79 @@
+## 2026-12-15 · v2.31.198 · Cierre técnico y documental de Fase 1
+
+**Implementado.** El catálogo ES/EN de guías de comunicación se comparte entre Ayuda pública, Ayuda administrativa y el cargador de fuentes aprobadas de NIVO. Se actualizaron las rutas de navegación y ayudas contextuales de integraciones, canales, Threads, WhatsApp, Email API, SMTP, Graph, remitentes, plantillas, adjuntos, eventos y diagnóstico. Las guías públicas describen permisos y requisitos sin leer configuraciones ni revelar datos de la empresa.
+
+**Probado.** PHP 8.5.13 y MariaDB 10.11.20 en Laragon aislado. Pasaron preflight, actualización desde el esquema versionado, reejecución del delta y manifiesto, y la suite HTTPS dirigida de Email API con despacho controlado. Se incluyeron concurrencia, adjuntos, conciliación, rotación, aislamiento y HMAC. Las pruebas HTTP de Ayuda validaron contenido y anclas públicos y autenticados en ES/EN. El motor local de NIVO respondió en ambos idiomas, conservó el tema de identidades al continuar, respetó la denegación de conocimiento y omitió fuentes ajenas. Reejecutar la sincronización conserva aprobaciones revisadas por la empresa.
+
+**Pendiente de aceptación.** Aplicar la sincronización de fuentes para cada empresa autorizada tras publicar. Aceptar proveedores y activos reales de Meta y SMTP/Graph, receptores de eventos y colas Offline de IZZY, CAMI, MoniSys y terceros. **Bloqueado para validación productiva** hasta que los responsables autoricen activos y pruebas. El ensayo local usó datos sintéticos. Los pendientes históricos se conservan abajo.
+
+**Traslado documental.** Todos reciben CONTRATO_INTEGRACION_APLICACIONES.md y CONTRATO_EMAIL_API.md. Añadir, según el consumidor, CONTRATO_INTEGRACION_IZZY.md, CONTRATO_INTEGRACION_CAMI.md, CONTRATO_INTEGRACION_MONISYS.md o CONTRATO_INTEGRACION_TERCEROS.md. El código de los consumidores permanece en sus propios proyectos.
+
+[Publicación y fuentes aprobadas](CPANEL_GIT_DEPLOYMENT.md#cierre-de-fase-1--email-api-ayuda-y-fuentes-aprobadas) · [Plan Maestro](PLAN_MAESTRO_ZYNKO.md) · [Contrato común](CONTRATO_INTEGRACION_APLICACIONES.md)
+
+## 2026-12-15 · v2.31.198 · Fase 1.5 de Email API
+
+Se agregó un servicio REST de correo para credenciales de integración sin canal de mensajería. Reutiliza transportes, remitentes verificados, permisos de aplicación y ambiente, y la identidad persistente de integración. Acepta HTML o texto, To, CC, CCO, Reply-To autorizado y adjuntos privados con MIME validado. Las plantillas son editables por API y cada edición crea una nueva versión. El cliente puede consultar el estado con el identificador o recuperar su solicitud usando la clave de idempotencia original.
+
+La cola distingue aceptación por el proveedor, fallo, vencimiento y acuse incierto. Los reintentos automáticos se reservan para resultados transitorios que no admitieron el mensaje. Para un acuse incierto se requiere una decisión documentada y la misma solicitud persistida. Los eventos de correo reutilizan las firmas HMAC-SHA256 y la cola de webhooks existente. No incluyen contenido, destinatarios ni adjuntos. El historial administrativo muestra solicitudes de la empresa actual.
+
+Aplicar el delta consolidado `database/upgrade-omnichannel.sql` en el candidato siguiendo el procedimiento de publicación. Verificar con `php bin/security-preflight.php` antes de activar el código. El Cron existente de `bin/service-monitor.php` consume la cola y los eventos. Conservar el proveedor principal, la configuración privada y las claves de cifrado.
+
+QA dirigido con PHP 8.5.13, MySQL 8.0.30 y MariaDB 11.4.14, usando proxy HTTPS local, dos procesos PHP, empresas y credenciales sintéticas y resultados de transporte controlados. Se ensayaron el esquema nuevo y la actualización desde el esquema versionado con dos ejecuciones del delta. Pasaron ámbito de empresa y ambiente, remitentes, plantillas, adjuntos inválidos, concurrencia de admisión, reintento, acuse incierto, conciliación, rotación, deduplicación de eventos y HMAC. La integración con SMTP y Graph productivos, la confirmación de entrega y los rebotes requieren aceptación externa. No hubo correos reales.
+
+Edge autenticado confirmó que los controles medidos de política de NIVO IA y de opciones avanzadas de NIVO Web Chat caben en el viewport móvil de 390 px. El ajuste comparte el patrón de ancho flexible y texto envolvente de los switches. Las capturas por pantalla quedaron en `storage/qa-evidence/email-api`. La validación del manifiesto y del delta aditivo quedó aprobada en el candidato local.
+
+[Contrato común e instrucciones para IZZY, CAMI, MoniSys y terceros](CONTRATO_EMAIL_API.md) · [Plan Maestro](PLAN_MAESTRO_ZYNKO.md)
+
+## 2026-12-15 · v2.31.198 · Fases 1.2 y 1.3
+
+El desbordamiento de NIVO IA provenía de los campos de selección de canal posicionados de forma absoluta, con ancho de formulario y sin contenedor local. Web Chat extendía el ancho mediante los campos nativos ocultos del editor enriquecido. Los controles visibles conservan su formato y foco. APIs e Integraciones incorpora una navegación local por sus secciones en la ruta vigente.
+
+En Comunicaciones → Correo electrónico, el proveedor principal y sus configuraciones de recepción, remitentes institucionales, historial y avisos conservan sus recorridos actuales. Se pueden registrar transportes adicionales SMTP y Graph, probar remitentes en el correo del administrador autenticado y asignarlos a aplicaciones con credencial activa. La prueba reutiliza NotificationService y registra el resultado en Historial. SMTP adicional usa TLS y limita la conexión a una IP pública validada en el puerto 465 o 587. Verificado significa que el proveedor aceptó la prueba, sin certificar entrega.
+
+La configuración usa los almacenes existentes, sin delta SQL. El centro lista las plantillas institucionales. Las plantillas editables y versionadas por aplicación, el envío por API, adjuntos privados, cola con deduplicación, consulta de estados y eventos de correo quedan para Email API. Los grants nuevos quedan registrados para ese contrato y no alteran la selección del proveedor principal.
+
+QA dirigido: `python -X utf8 -B tests/inbox-http.py --php <PHP-8.5.13> --mysql <cliente> --port <puerto-aislado> --mail-center --edge <msedge.exe> --evidence storage/qa-evidence/mail-center`. El preflight obligatorio pasó en PHP 8.5.13 y MySQL 8.0.30. Edge autenticado validó guardado por HTTP y recarga, rechazo de solicitudes sin CSRF y del agente, cuatro pantallas a 1440 y 390 px, y el modal de remitente en oscuro. El ensayo de persistencia comprobó cifrado, dos transportes, verificación mediante respuesta controlada, un único predeterminado por ámbito, invalidación tras rotar una credencial y rechazo de recursos de otra empresa. No se enviaron correos externos ni se probaron credenciales reales.
+
+NIVO IA pasó de 2621 px de ancho de documento a 1431 px en el viewport de 1440 px. Web Chat quedó en 1431 px. A 390 px ambos documentos quedaron en 390 px. La medición de cajas todavía señaló algunos descendientes fuera del borde en las configuraciones móviles de NIVO. La tabla de historial API conserva su desplazamiento interno. Las 15 capturas individuales quedan en `storage/qa-evidence/mail-center`.
+
+## 2026-12-15 · v2.31.198 · Disponibilidad de Threads en el catálogo
+
+El código servido en QA identifica v2.31.198. El catálogo heredado registraba Threads como en desarrollo. OAuth y la vista de vinculación calculaban su disponibilidad a partir de la configuración externa e ignoraban el permiso persistido. El arranque ahora reconoce el conector implementado conservando los valores de Mostrar canal y Permitir vincular. OAuth comprueba ese permiso antes de iniciar o intercambiar un código, y la vinculación manual usa la misma regla.
+
+Para vincular, un administrador de plataforma guarda Threads visible y con vinculación permitida en Comunicaciones → Canales → Administrar catálogo. Se requiere el plan autorizado con Threads y Bandeja, cupo y un titular o administrador de la empresa. La configuración externa requiere `THREADS_APP_ID`, `THREADS_APP_SECRET` y una `APP_URL` HTTPS válida. La cuenta queda conectada tras verificar la autorización del proveedor. La revisión y la aceptación de Meta siguen siendo externas. La marca técnica se actualiza al arrancar, sin un delta SQL adicional.
+
+En los conectores registrados, los tres indicadores de disponibilidad del catálogo siguen aplicándose. X añade sus requisitos OAuth y Correo su validación entrante. NIVO Web Chat conserva el trato de canal integrado y el arranque vuelve a establecer sus indicadores. Las autorizaciones por proveedor y los planes conservan sus reglas propias.
+
+QA específico: `python -X utf8 -B tests/inbox-http.py --php <PHP-8.5.13> --mysql <cliente> --port <puerto-aislado> --threads-catalog --edge <msedge.exe> --evidence storage/qa-evidence/threads-catalog`. Usa la aplicación autenticada, credenciales sintéticas y transporte de Meta simulado. El ensayo no publica contenido. Pasó con PHP 8.5.13, MySQL 8.0.30 y Edge autenticado a 1440 px. Verificó habilitar, ocultar, deshabilitar, volver a cargar, vinculación manual, callback OAuth y denegación por permiso de plataforma, plan y empresa ajena. Captura local: `storage/qa-evidence/threads-catalog/threads-catalogo-1440.png`.
+
+## 2026-12-15 · v2.31.198 · Fase 1.1 de navegación
+
+La barra lateral organiza los 13 módulos aprobados. Los submenús, el buscador y el indicador de sección activa reutilizan el catálogo de destinos filtrado por rol y plan. Los enlaces conservan las rutas existentes y siguen funcionando con Atrás y Adelante. El menú Mi cuenta reúne Perfil, Seguridad, Preferencias y Notificaciones.
+
+Directorio de clientes usa la búsqueda de la Bandeja. Cliente 360° y Actividades abren sus componentes existentes. Plantillas por canal lleva a la selección del canal correspondiente. Catálogo y Conexiones abren sus pestañas respectivas en Integraciones. El acceso directo al simulador puede iniciar un borrador en memoria si todavía no se ha abierto un flujo. Ayuda conserva la variante pública o autenticada de su guía de WhatsApp al abrirla directamente.
+
+Reproducir con `python -X utf8 -B tests/inbox-http.py --php <PHP-8.5.13> --mysql <cliente> --port <puerto-aislado> --navigation-only --edge <msedge.exe> --evidence storage/qa-evidence/navigation-1.1`. Usar una instancia de QA independiente. Las capturas individuales se guardan en esa carpeta excluida de Git y publicación. Esta fase no requiere SQL, cambios de configuración, Cron ni recarga de servicios.
+
+QA aprobado en Edge autenticado con PHP 8.5.13 y MySQL 8.0.30, usando datos sintéticos. Se verificaron orden y navegación de los 13 módulos a 1440 y 390 px, submenú táctil, teclado, barra contraída, Atrás/Adelante, ES/EN, buscador en modo oscuro, Mi cuenta y enlaces directos a Cliente 360°, Conexiones, plantillas de flujo y simulador. El agente y la cuenta con plan API recibieron HTTP 403 en las rutas restringidas probadas. El preflight superó los requisitos obligatorios. La revisión final de PHP y consola pasó. El entorno aislado dejó el monitor y NTP sin verificar.
+
+La medición de ancho del documento señaló elementos fuera del área visible en NIVO IA y NIVO Web Chat a 1440 px. Las capturas del recorrido muestran el contenido principal dentro del viewport. Se conserva esta observación para una revisión específica de ambas pantallas.
+
+[Plan Maestro](PLAN_MAESTRO_ZYNKO.md) · [Inventario de partida](INVENTARIO_REESTRUCTURACION_ZYNKO.md).
+
+## v2.31.198 · Inventario para aprobación de reestructuración
+
+El inventario relaciona la navegación vigente con la propuesta y documenta los permisos, componentes, capacidades de correo y brechas. El Plan Maestro incorpora Email API con adopción opcional para IZZY, CAMI y MoniSys. Los planes históricos siguen como referencia de sus áreas. [Inventario](INVENTARIO_REESTRUCTURACION_ZYNKO.md) · [Plan Maestro](PLAN_MAESTRO_ZYNKO.md).
+
+## 2026-12-15 · v2.31.198 · Eventos salientes autenticados
+
+Las suscripciones de Integraciones están vinculadas a empresa, integración y canal. El Service Monitor existente proyecta solicitudes y estados de mensajes REST y conserva cada entrega con su identificador, intentos y último resultado. El receptor autentica los bytes originales mediante HMAC-SHA256, valida la vigencia y deduplica por ID. Los acuses REST incluyen `request_id` para reconciliar pendientes. El envío valida DNS y fija la IP con TLS y sin redirecciones. El administrador puede pausar, reanudar y reintentar entregas terminales.
+
+QA aislado dentro de Laragon con PHP 8.5.13, MySQL 8.0.30 y MariaDB 10.11.20. El preflight y HTTPS autenticado pasaron con datos sintéticos. Se aplicó dos veces el delta sobre el esquema anterior y se ensayó instalación limpia con MariaDB. Se comprobó firma en el receptor HTTPS local, pérdida temporal de acuse con 503 y reintento al mismo ID, deduplicación, vencimiento, continuidad del vínculo con credencial sucesora, conciliación REST y rechazo por CSRF, permiso, empresa, ámbito de integración y DNS con IP privada. Edge autenticado verificó el modal, el selector de clave y el foco inicial a 1440, 820 y 390 px en claro y oscuro. Se usó una respuesta DNS sintética y un pin TLS de QA para el receptor. Los mensajes permanecieron en la cola local con cero intentos de proveedor.
+
+Reproducir mediante `python -X utf8 -B tests/inbox-http.py --php <PHP-8.5.13> --mysql <cliente> --port <puerto-aislado> --baseline e3d23fa --api-rotation <openssl> --outgoing-events`. Omitir `--baseline` para instalación limpia. Para revisar el modal agregar `--edge <msedge.exe>`. Aplicar el bloque `Authenticated integration events` y verificar preflight en el candidato antes de activar el código. El Cron de Service Monitor sigue siendo el consumidor programado.
+
+Queda pendiente aceptar los receptores de los consumidores y su reconciliación Offline en sus entornos de QA. [Contrato y ejemplos](CONTRATO_INTEGRACION_APLICACIONES.md#eventos-salientes-autenticados) · [IZZY](CONTRATO_INTEGRACION_IZZY.md#eventos-firmados-y-recuperación-offline) · [CAMI](CONTRATO_INTEGRACION_CAMI.md#eventos-firmados-y-recuperación-offline).
+
 ## 2026-12-15 · v2.31.198 · Catálogo REST de plantillas de WhatsApp
 
 `GET v1/whatsapp/templates` usa la consulta de plantillas por WABA de la administración existente. El scope `whatsapp:templates:read` permite descubrir los canales autorizados, consultar páginas de plantillas aprobadas y obtener el orden de los valores de texto del cuerpo que usa el envío. Las plantillas que requieren parámetros especiales se muestran con `send_supported=false`. La respuesta omite secretos, URLs de paginación del proveedor y ejemplos de parámetros.

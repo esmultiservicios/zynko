@@ -135,6 +135,7 @@ main>section+section,main>.panel+.panel,main>.channel-cards+.panel,main>.panel+.
 #integrationModal .field{width:100%!important;min-width:0!important;gap:8px!important}
 #integrationModal .field>label:first-child{width:auto!important;max-width:none!important;white-space:normal!important;word-break:normal!important;overflow:visible!important}
 #integrationModal .field input[type="text"],#integrationModal .field input[type="url"]{width:100%!important;min-width:0!important;max-width:100%!important;min-height:44px!important}
+.integration-webhook-actions{grid-column:2/-1;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 #integrationModal .integration-events{display:grid!important;gap:8px!important}
 #integrationModal .integration-events>.field-help{display:block!important;margin:0 0 4px!important;white-space:normal!important;overflow:visible!important}
 #integrationModal .check-grid{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:12px!important;width:100%!important;min-width:0!important}
@@ -2533,7 +2534,7 @@ body:has(.inbox-premium-toolbar) .conversation{user-select:none}
 @media (max-width:720px){.zynko-context-menu{width:min(300px,calc(100vw - 20px));border-radius:14px}.zynko-context-menu button{padding:10px}}
 
 /* ZYNKO V2.31.7 · NIVO Web Chat + NIVO IA advanced controls */
-.webchat-advanced-box,.nivo-omnichannel-box{border:1px solid color-mix(in srgb,var(--accent) 24%,var(--line));border-radius:16px;background:color-mix(in srgb,var(--accent) 4%,var(--surface));padding:16px!important}.webchat-advanced-head,.nivo-omnichannel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:14px}.webchat-advanced-head b,.nivo-omnichannel-head b{display:block;font-size:14px}.webchat-advanced-head small,.nivo-omnichannel-head small{display:block;color:var(--muted);margin-top:4px;line-height:1.45}.webchat-advanced-grid,.nivo-policy-numbers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.webchat-advanced-grid>.field.full{grid-column:1/-1}.webchat-toggle-grid,.nivo-policy-grid{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.input-suffix{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}.input-suffix input{border-radius:11px 0 0 11px!important}.input-suffix span{height:42px;display:flex;align-items:center;padding:0 11px;border:1px solid var(--line);border-left:0;border-radius:0 11px 11px 0;background:var(--surface2);color:var(--muted);font-size:11px;font-weight:800}.nivo-channel-pills{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.nivo-channel-pills label{cursor:pointer}.nivo-channel-pills input{position:absolute;opacity:0;pointer-events:none}.nivo-channel-pills span{display:inline-flex;align-items:center;min-height:34px;padding:0 11px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:11px;font-weight:800;color:var(--muted);transition:.18s ease}.nivo-channel-pills input:checked+span{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 9%,var(--surface));color:var(--accent)}.nivo-policy-numbers{grid-column:1/-1;margin-top:12px}.dashboard-head-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.dashboard-public-link{white-space:nowrap}
+.webchat-advanced-box,.nivo-omnichannel-box{border:1px solid color-mix(in srgb,var(--accent) 24%,var(--line));border-radius:16px;background:color-mix(in srgb,var(--accent) 4%,var(--surface));padding:16px!important}.webchat-advanced-head,.nivo-omnichannel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:14px}.webchat-advanced-head b,.nivo-omnichannel-head b{display:block;font-size:14px}.webchat-advanced-head small,.nivo-omnichannel-head small{display:block;color:var(--muted);margin-top:4px;line-height:1.45}.webchat-advanced-grid,.nivo-policy-numbers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.webchat-advanced-grid>.field.full{grid-column:1/-1}.webchat-toggle-grid,.nivo-policy-grid{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.input-suffix{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}.input-suffix input{border-radius:11px 0 0 11px!important}.input-suffix span{height:42px;display:flex;align-items:center;padding:0 11px;border:1px solid var(--line);border-left:0;border-radius:0 11px 11px 0;background:var(--surface2);color:var(--muted);font-size:11px;font-weight:800}.nivo-channel-pills{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}.nivo-channel-pills label{position:relative;cursor:pointer}.nivo-channel-pills input{position:absolute;inset-block-start:0;inset-inline-start:0;width:1px;height:1px;opacity:0;pointer-events:none}.nivo-channel-pills input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}.nivo-channel-pills span{display:inline-flex;align-items:center;min-height:34px;padding:0 11px;border:1px solid var(--line);border-radius:999px;background:var(--surface);font-size:11px;font-weight:800;color:var(--muted);transition:.18s ease}.nivo-channel-pills input:checked+span{border-color:color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 9%,var(--surface));color:var(--accent)}.nivo-policy-numbers{grid-column:1/-1;margin-top:12px}.dashboard-head-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.dashboard-public-link{white-space:nowrap}
 @media(max-width:1100px){.webchat-advanced-grid,.nivo-policy-numbers{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.webchat-advanced-grid,.nivo-policy-numbers,.webchat-toggle-grid,.nivo-policy-grid{grid-template-columns:1fr}.webchat-advanced-head,.nivo-omnichannel-head{flex-direction:column}.dashboard-head-actions{width:100%}.dashboard-head-actions>*{flex:1 1 auto;justify-content:center}.nivo-channel-pills{gap:6px}.nivo-channel-pills span{font-size:10px;padding:0 9px}}
 
@@ -9323,3 +9324,50 @@ body .channel-premium-form .field .select2-selection__arrow{height:calc(var(--ch
 #threads-activity nav {display:flex;gap:8px;flex-wrap:wrap}
 .threads-public-context {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0;padding:8px 12px}
 .threads-public-items .channel-tile-actions > :is(a, button) {width:auto;flex:0 1 auto}
+
+/* Native rich-text backing fields stay available to their form without extending the document. */
+.zynko-rte-native{inset:0 auto auto 0!important;clip-path:inset(50%)}
+.mail-center-nav{display:flex;flex-wrap:wrap;gap:8px;margin-block:12px}
+.mail-center-nav a{min-width:0;white-space:normal}
+[data-mail-method][hidden]{display:none!important}
+
+.mail-center-nav a{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border-radius:8px;background:var(--surface);color:var(--text);border:1px solid var(--line);text-decoration:none}
+.mail-center-nav a:hover,.mail-center-nav a:focus-visible{border-color:var(--accent)}
+:is(#mail-identities,#mail-applications) .ic-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 0;border-bottom:1px solid var(--line)}
+:is(#mail-identities,#mail-applications) .ic-item{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+:is(#mail-identities,#mail-applications) .ic-item small{color:var(--muted)}
+:is(#mail-overview,#mail-transports,#mail-identities,#mail-applications,#mail-templates,#mail-diagnostics,#mail-history){scroll-margin-top:90px}
+
+@media(max-width:760px){
+  #behavior :is(.nivo-omnichannel-box,.nivo-policy-grid,.nivo-policy-numbers,.switch-line),
+  .nivo-webchat-page #webchatWidgetForm :is(.webchat-advanced-grid,.webchat-toggle-grid,.field){
+    min-inline-size:0;max-inline-size:100%;overflow-wrap:anywhere
+  }
+  #behavior .nivo-policy-grid,.nivo-webchat-page #webchatWidgetForm .webchat-advanced-grid{
+    grid-template-columns:minmax(0,1fr)!important
+  }
+  #behavior .nivo-omnichannel-head{flex-wrap:wrap}
+}
+
+@media(max-width:760px){
+  #behavior :is(.nivo-omnichannel-head,.nivo-hours-head,.nivo-hours-copy),
+  .nivo-webchat-page #webchatWidgetForm .webchat-toggle-grid>.switch-line{
+    min-inline-size:0!important;max-inline-size:100%!important;white-space:normal!important;overflow-wrap:anywhere
+  }
+  :is(#behavior,.nivo-webchat-page #webchatWidgetForm) .switch-label-text{
+    min-inline-size:0;white-space:normal!important;overflow-wrap:anywhere
+  }
+}
+#mail-api-history .ic-item{min-width:0;overflow-wrap:anywhere;display:grid}
+
+@media(max-width:760px){
+  :is(#behavior .nivo-policy-grid,.nivo-webchat-page #webchatWidgetForm .webchat-toggle-grid){
+    min-width:0!important;width:100%!important;max-width:100%!important;grid-template-columns:minmax(0,1fr)!important
+  }
+  :is(#behavior .nivo-policy-grid,.nivo-webchat-page #webchatWidgetForm .webchat-toggle-grid) > label.switch-line{
+    display:flex!important;min-width:0!important;width:100%!important;max-width:100%!important
+  }
+  :is(#behavior .nivo-policy-grid,.nivo-webchat-page #webchatWidgetForm .webchat-toggle-grid) > label.switch-line > .switch-label-text{
+    display:block!important;flex:1 1 0!important;min-width:0!important;max-width:100%!important;white-space:normal!important
+  }
+}

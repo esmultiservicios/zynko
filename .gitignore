@@ -50,6 +50,7 @@ storage/*.lock
 storage/*.pid
 storage/*.marker
 storage/tmp/*
+storage/qa-*/
 storage/monitor/*
 temp/
 *.tmp

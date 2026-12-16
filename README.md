@@ -2,6 +2,8 @@
 
 **Actualización desde v2.31.197.** Aplicar los bloques de contexto comercial, Threads e identidad de integración API del SQL consolidado durante mantenimiento. Ejecutar el preflight antes de activar el candidato. Mantener el consumidor de seguimientos por minuto. [Publicación y validación de canales](docs/CPANEL_GIT_DEPLOYMENT.md).
 
+Los webhooks salientes autenticados vinculan empresa, integración y canal y usan el Service Monitor existente. Aplicar el bloque SQL `Authenticated integration events` antes de activar el código. [Contrato y operación](docs/CONTRATO_INTEGRACION_APLICACIONES.md#eventos-salientes-autenticados).
+
 El catálogo REST `GET v1/whatsapp/templates` permite vincular plantillas aprobadas por canal con el permiso `whatsapp:templates:read`. [Contrato de integración](docs/CONTRATO_INTEGRACION_APLICACIONES.md#catálogo-de-plantillas-aprobadas).
 
 La rotación de una clave API conserva los acuses, la idempotencia y el historial de su integración. Obtener el identificador en `v1/health` y conciliar acuses mediante `v1/requests/status`. [Contrato común](docs/CONTRATO_INTEGRACION_APLICACIONES.md).
@@ -700,3 +702,7 @@ Include `storage/uploads` and historical attachments under `public/uploads` in p
 El instalador registra el identificador de la empresa de plataforma en la configuración privada mediante `ZYNKO_PLATFORM_TENANT_ID`. En una instalación anterior donde la empresa principal se creó después de otra empresa, configura esta variable con el ID verificado de la empresa principal antes de activar esta versión.
 
 The installer records the platform tenant identifier in the private deployment configuration as `ZYNKO_PLATFORM_TENANT_ID`. On an existing installation where the platform tenant was created after another tenant, set this variable to the verified platform tenant ID before activation.
+
+### Email API
+
+[Contrato de Email API](docs/CONTRATO_EMAIL_API.md) con identidades verificadas, plantillas versionadas, adjuntos privados, cola y eventos autenticados. Aplicar el delta consolidado y verificar el preflight del candidato. El Service Monitor procesa la cola.

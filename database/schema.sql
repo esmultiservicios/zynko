@@ -1411,3 +1411,55 @@ CREATE TABLE IF NOT EXISTS threads_data_requests (
  completed_utc DATETIME NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 -- End Threads public interactions.
+
+CREATE TABLE IF NOT EXISTS integration_event_sources (
+ message_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+ tenant_id BIGINT UNSIGNED NOT NULL, integration_id BIGINT UNSIGNED NOT NULL, channel_id BIGINT UNSIGNED NOT NULL,
+ operation VARCHAR(40) NOT NULL, receipt_key VARCHAR(72) CHARACTER SET ascii COLLATE ascii_bin NULL, recorded_at DATETIME(6) NOT NULL,
+ KEY idx_event_source_owner(tenant_id,integration_id,channel_id,recorded_at,message_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS outgoing_webhook_bindings (
+ webhook_id BIGINT UNSIGNED NOT NULL PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
+ integration_id BIGINT UNSIGNED NOT NULL, channel_id BIGINT UNSIGNED NOT NULL,
+ starts_at DATETIME(6) NOT NULL, created_by BIGINT UNSIGNED NOT NULL,
+ UNIQUE KEY uq_webhook_binding(tenant_id,integration_id,channel_id),
+ CONSTRAINT fk_webhook_binding FOREIGN KEY(webhook_id) REFERENCES outgoing_webhooks(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS outgoing_webhook_deliveries (
+ id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, webhook_id BIGINT UNSIGNED NOT NULL,
+ event_id CHAR(64) CHARACTER SET ascii NOT NULL, body_json TEXT NOT NULL,
+ state ENUM('queued','delivered','failed','blocked') NOT NULL DEFAULT 'queued',
+ attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0, available_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ last_http SMALLINT UNSIGNED NULL, last_result VARCHAR(30) NULL, finished_at DATETIME NULL,
+ UNIQUE KEY uq_webhook_event(webhook_id,event_id),
+ KEY idx_webhook_due(state,available_at,id),
+ CONSTRAINT fk_webhook_delivery FOREIGN KEY(webhook_id) REFERENCES outgoing_webhook_bindings(webhook_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Email API queue and immutable templates.
+CREATE TABLE IF NOT EXISTS email_api_requests (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+ tenant_id BIGINT UNSIGNED NOT NULL, integration_id BIGINT UNSIGNED NOT NULL,
+ environment VARCHAR(12) NOT NULL, request_id CHAR(64) CHARACTER SET ascii NOT NULL,
+ request_hash CHAR(64) CHARACTER SET ascii NOT NULL,
+ identity_id CHAR(64) CHARACTER SET ascii NOT NULL, purpose VARCHAR(24) NOT NULL,
+ state VARCHAR(24) NOT NULL DEFAULT 'queued', attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+ payload MEDIUMTEXT NULL, available_at DATETIME NOT NULL, expires_at DATETIME NOT NULL,
+ created_at DATETIME NOT NULL, updated_at DATETIME NOT NULL,
+ UNIQUE KEY uq_email_request (tenant_id,integration_id,environment,request_id),
+ KEY idx_email_due (state,available_at,id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS email_api_templates (
+ tenant_id BIGINT UNSIGNED NOT NULL, integration_id BIGINT UNSIGNED NOT NULL,
+ environment VARCHAR(12) NOT NULL, template_key VARCHAR(64) NOT NULL, version INT UNSIGNED NOT NULL,
+ subject VARCHAR(250) NOT NULL, content MEDIUMTEXT NOT NULL, format VARCHAR(8) NOT NULL,
+ PRIMARY KEY (tenant_id,integration_id,environment,template_key,version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS email_api_events (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, request_row_id BIGINT UNSIGNED NOT NULL,
+ state VARCHAR(24) NOT NULL, occurred_at DATETIME(6) NOT NULL, evidence_ciphertext TEXT NULL,
+ KEY idx_email_event_request (request_row_id,id),
+ CONSTRAINT fk_email_event_request FOREIGN KEY (request_row_id) REFERENCES email_api_requests(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

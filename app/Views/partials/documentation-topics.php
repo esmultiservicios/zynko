@@ -1,9 +1,9 @@
 <?php
 // Audience-neutral topics. Restricted operational instructions stay in runtime-help.php.
-return [
+return (require __DIR__.'/communication-doc-topics.php') + [
  'primeros-pasos'=>['rocket','Primeros pasos','Getting started','Vincula un canal, verifica su estado y abre la Bandeja para gestionar sus conversaciones.','Link a channel, check its status, and open Inbox to manage its conversations.','onboarding',[
     ['Revisa los módulos de tu plan.','Review the modules in your plan.'],
-    ['Vincula un canal autorizado desde Canales.','Link an authorized channel under Channels.'],
+    ['Vincula un canal autorizado desde Comunicaciones → Canales.','Link an authorized channel under Communications → Channels.'],
     ['Comprueba el estado en la ficha del canal y abre la Bandeja.','Check the channel card’s status, then open Inbox.']]],
  'bandeja'=>['inbox','Bandeja omnicanal','Omnichannel Inbox','Abre el hilo del canal correspondiente. Consulta el remitente, los adjuntos y el estado de entrega desde la conversación.','Open the correct channel thread. Check its sender, attachments and delivery status in the conversation.','inbox',[
     ['Abre los tres puntos del mensaje para responder cuando el canal lo permita, copiar, reenviar, destacar o consultar su información.','Open the message menu to reply when the channel supports it, copy, forward, star, or see message information.'],
@@ -14,7 +14,7 @@ return [
     ['Si administras canales de la empresa, busca Salud del webhook en el Centro de comandos para revisar la recepción de WhatsApp.','If you manage your company channels, search for Webhook health in the command center to review incoming WhatsApp events.'],
     ['Si figura un hilo de Bandeja, revisa el filtro de canal y la asignación. Si figura un hilo Solo API, revisa el alcance contratado y consulta al administrador.','For an Inbox thread, check the channel filter and assignment. For an API-only thread, review your plan and ask your administrator.']]],
  'guia-integraciones'=>['plug','Integraciones y conexiones','Integrations and connections','Configura una conexión desde el catálogo de tu empresa y verifica la lectura antes de habilitarla.','Configure a connection from your company catalog and verify the functional read before enabling it.','integrations',[
-    ['Abre Canales → Integraciones → Catálogo.','Open Channels → Integrations → Catalog.'],
+    ['Abre APIs e Integraciones → Catálogo de aplicaciones.','Open APIs and Integrations → Application catalog.'],
     ['Abre Ver detalles y revisa Capacidades y Requisitos.','Open View details and review Capabilities and Requirements.'],
     ['Pulsa Configurar y registra la instalación autorizada.','Select Configure and register the authorized installation.'],
     ['En Conexiones, usa Acciones → Probar conexión.','In Connections, use Actions → Test connection.']]],

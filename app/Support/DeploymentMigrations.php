@@ -123,11 +123,36 @@ final class ZynkoDeploymentMigrations
         }
         if(isset($manifest['manual_api_integration_sha256'])){
             $start=strpos($newSql,"\n-- v2.31.198 API integration identity.");
-            $manual=$start===false?'':substr($newSql,$start);
+            $eventsStart=strpos($newSql,"\n-- Authenticated integration events.");
+            $manual=$start===false?'':substr($newSql,$start,$eventsStart===false?null:$eventsStart-$start);
             if(!$manual||hash('sha256',$manual)!==$manifest['manual_api_integration_sha256']){
                 throw new DomainException('Cambió el delta de identidad de integración API.');
             }
             self::verifyApiIntegration($db);
+            $expectedTail.=$manual;
+            if(str_contains($oldSql,$manual))$historicalTail.=$manual;
+            else ++$newSteps;
+        }
+        if(isset($manifest['manual_integration_events_sha256'])){
+            $start=strpos($newSql,"\n-- Authenticated integration events.");
+            $emailStart=strpos($newSql,"\n\n-- Email API queue and immutable templates.");
+            $manual=$start===false?'':substr($newSql,$start,$emailStart===false?null:$emailStart-$start+1);
+            if(!$manual||hash('sha256',$manual)!==$manifest['manual_integration_events_sha256']){
+                throw new DomainException('Cambió el delta de eventos autenticados.');
+            }
+            self::verifyIntegrationEvents($db);
+            $expectedTail.=$manual;
+            if(str_contains($oldSql,$manual))$historicalTail.=$manual;
+            else ++$newSteps;
+        }
+        if(isset($manifest['manual_email_api_sha256'])){
+            $start=strpos($newSql,"\n\n-- Email API queue and immutable templates.");
+            $manual=$start===false?'':substr($newSql,$start+1);
+            if(!$manual||hash('sha256',$manual)!==$manifest['manual_email_api_sha256'])
+                throw new DomainException('Cambió el delta de Email API.');
+            $db->query('SELECT request_id,state,expires_at FROM email_api_requests WHERE 1=0');
+            $db->query('SELECT template_key,version FROM email_api_templates WHERE 1=0');
+            $db->query('SELECT request_row_id,state FROM email_api_events WHERE 1=0');
             $expectedTail.=$manual;
             if(str_contains($oldSql,$manual))$historicalTail.=$manual;
             else ++$newSteps;
@@ -147,6 +172,17 @@ final class ZynkoDeploymentMigrations
             }
         }
         return $pending;
+    }
+
+    public static function verifyIntegrationEvents(PDO $db): void
+    {
+        $db->query('SELECT message_id,receipt_key,recorded_at FROM integration_event_sources LIMIT 0');
+        $db->query('SELECT integration_id,channel_id,starts_at FROM outgoing_webhook_bindings LIMIT 0');
+        $db->query('SELECT event_id,state,available_at,last_result FROM outgoing_webhook_deliveries LIMIT 0');
+        $index=$db->query("SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX)
+            FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+              AND TABLE_NAME='outgoing_webhook_deliveries' AND INDEX_NAME='uq_webhook_event' AND NON_UNIQUE=0")->fetchColumn();
+        if($index!=='webhook_id,event_id')throw new DomainException('Falta el índice de idempotencia de eventos.');
     }
 
     public static function verifyApiIntegration(PDO $db): void

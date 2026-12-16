@@ -1,7 +1,7 @@
 {
     "baseline_sha256": "3e5d99300da19eab5e21c3d2971a0760ca6b0fb16cf5277a629fa346d1827e5a",
-    "upgrade_sha256": "984030c61faafdd4b48d28a1eb5de1c4a826344c89bf0cd57d0d1f7e7771d659",
-    "schema_sha256": "c5d225a16e96fbb171ff820d407db123f6df260a5bf6684f6a53a0df53b8a68c",
+    "upgrade_sha256": "060534553f20a2e8efbd698a8e25764a4714f4224c3eb4ec86465152fe805903",
+    "schema_sha256": "f364383c6c748b57d556798357621c4d9b4e401c84cbfe0824e9309945fd5a4d",
     "steps": [],
     "manual_coexistence_sha256": "285911ced32e51c7dbc46ca0da2059b64871c7835c7c6ca957e44359c7e0be34",
     "manual_inbox_trace_sha256": "ecfb0ac1d7e4283348ec08c778a15bef5f121b87af86279c983ece236381a1e0",
@@ -10,5 +10,7 @@
     "manual_followup_sha256": "7137a8b86156df362ae3037fc50506eb57f1695404a7d70fe849ec4f2074f41c",
     "manual_followup_context_sha256": "c22219f1f5a6a23ed592977708b4f8fbff558105d310c5351e297007f979f729",
     "manual_threads_sha256": "ec8220c38e6d34c6f8d49c64c4555872c29e512340ee5a00af2adc8e46ca64e9",
-    "manual_api_integration_sha256": "19744dc97b4dc26cca113541543e7f19576f895bd928fe2935a80a74ea8c7e78"
+    "manual_api_integration_sha256": "19744dc97b4dc26cca113541543e7f19576f895bd928fe2935a80a74ea8c7e78",
+    "manual_integration_events_sha256": "12775d630c55d42c02263d4a52273b75012274a1a7a849d7e52cdcbb05819b2f",
+    "manual_email_api_sha256": "7ba2b773db1d68bdaf065bef8a08c6653ecad1369a8f0b03b79c0f69b00b72f1"
 }
