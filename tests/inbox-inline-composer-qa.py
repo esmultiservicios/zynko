@@ -43,7 +43,7 @@ def office_bytes():
     return sample.getvalue()
 
 
-def check(origin,sql,password,run_qa,app,edge,evidence,baseline,closing=False,poppler=None):
+def check(origin,sql,password,run_qa,app,edge,evidence,baseline,closing=False,visual=False):
     assert urllib.parse.urlsplit(origin).hostname == "127.0.0.1"
     root = Path(__file__).resolve().parent.parent
     if baseline:
@@ -58,6 +58,33 @@ def check(origin,sql,password,run_qa,app,edge,evidence,baseline,closing=False,po
     office=office_bytes()
     expected=[("Factura.pdf","application/pdf",pdf),("Comprobante.png","image/png",png),
               ("Detalle.xlsx","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",office)]
+    if visual:
+        assert edge,"The visual suite requires Edge"
+        fixtures=[dict(name=("Documento_"*19)+name,mime=mime,data=base64.b64encode(value).decode())
+                  for name,mime,value in expected]
+        fixtures.extend([dict(fixtures[0],name="Factura.pdf"),dict(fixtures[1],name="Comprobante.png")])
+        subprocess.run(["node",str(root/"tests/inbox-edge.mjs"),edge,origin,str(evidence or "")],
+            input=json.dumps(dict(password=password,inlineComposer=fixtures,composerVisual=True)),text=True,check=True,timeout=155)
+        journal=app/"storage/tmp/inbox-uploads"
+        journal.mkdir(parents=True,exist_ok=True)
+        obsolete=journal/("thumb-"+"a"*32+".png")
+        unrelated=journal/"other-module.png"
+        for fixture in [obsolete,unrelated]:
+            fixture.write_bytes(png)
+        import os,time
+        past=time.time()-86410
+        os.utime(obsolete,(past,past))
+        os.utime(unrelated,(past,past))
+        drafts=list(journal.glob("draft-*.json"))
+        assert drafts,"Edge did not prepare a live draft"
+        run_qa("-r","""
+            require 'app/Support/DeploymentHealth.php'; require 'app/Support/InboxSendMedia.php';
+            $env=parse_ini_file(getenv('ZYNKO_ENV_FILE'),false,INI_SCANNER_RAW);
+            InboxSendMedia::cleanUploads(ZynkoDeploymentHealth::database($env),getcwd());
+        """)
+        assert not obsolete.exists() and unrelated.is_file() and all(draft.is_file() for draft in drafts)
+        print("OK maintenance removes retired composer thumbnails and preserves unrelated PNGs",flush=True)
+        return
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
     def request(path,data=None,headers=None):
@@ -79,7 +106,7 @@ def check(origin,sql,password,run_qa,app,edge,evidence,baseline,closing=False,po
     csrf=re.search(rb'id="messageForm".*?name="csrf" value="([^"]+)"',page,re.S)[1].decode()
 
     if closing:
-        close_gaps(fields,request,csrf,pdf,png,sql,app,run_qa,edge,evidence,root,origin,password,poppler)
+        close_gaps(fields,request,csrf,pdf,png,sql,app,run_qa,edge,evidence,root,origin,password)
         return
 
     def send(files,request_id=None,conversation=2,text="QA inline conjunto"):
@@ -166,7 +193,7 @@ def check(origin,sql,password,run_qa,app,edge,evidence,baseline,closing=False,po
             input=json.dumps(dict(password=password,inlineComposer=fixtures)),text=True,check=True,timeout=155)
 
 
-def close_gaps(fields,request,csrf,pdf,png,sql,app,run_qa,edge,evidence,root,origin,password,poppler):
+def close_gaps(fields,request,csrf,pdf,png,sql,app,run_qa,edge,evidence,root,origin,password):
     footer=dict(action="inbox_composer_draft",csrf=csrf,conversation_id=2)
 
     def draft(operation,**values):
@@ -193,14 +220,12 @@ def close_gaps(fields,request,csrf,pdf,png,sql,app,run_qa,edge,evidence,root,ori
     assert draft("file",file_id=asset)[2]==pdf
     assert not json.loads(fields("?page=inbox",dict(footer,operation="read",conversation_id=3))[2])["ok"]
     assert not json.loads(fields("?page=inbox",dict(footer,operation="read",csrf="invalid"))[2])["ok"]
-    status,headers,data=draft("thumbnail",file_id=asset)
-    assert ((status==200 and headers["Content-Type"]=="image/png" and data[:8]==b"\x89PNG\r\n\x1a\n") if poppler else status==204),status
     previous=app/"storage/uploads/chat/1/2"
     assert len(list(previous.iterdir()))==1
     if edge:
         fixture=dict(name="Factura.pdf",mime="application/pdf",data=base64.b64encode(pdf).decode())
         subprocess.run(["node",str(root/"tests/inbox-edge.mjs"),edge,origin,str(evidence or "")],
-            input=json.dumps(dict(password=password,inlineComposer=[fixture],composerClose=True,pdfThumbnail=bool(poppler))),
+            input=json.dumps(dict(password=password,inlineComposer=[fixture],composerClose=True)),
             text=True,check=True,timeout=155)
     # Browser discards the audio and PDF. Restage a fresh fixture to test reference promotion.
     current=json.loads(draft("read")[2])["data"]
@@ -237,7 +262,7 @@ def close_gaps(fields,request,csrf,pdf,png,sql,app,run_qa,edge,evidence,root,ori
         InboxSendMedia::cleanUploads(ZynkoDeploymentHealth::database($env),getcwd());
     """)
     assert len(list(previous.iterdir()))==1 and not list(journal.glob("draft-*.json"))
-    print("OK scoped draft revision, first-page thumbnail/fallback, promotion with no file duplication, selective cleanup",flush=True)
+    print("OK scoped draft revision, promotion with no file duplication, selective cleanup",flush=True)
 
     received=[]
     class Instagram(BaseHTTPRequestHandler):

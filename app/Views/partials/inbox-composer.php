@@ -39,7 +39,8 @@ $hasFiles=(bool)$sendMedia['formats'];
         <?php if($hasNivo):?>
         <button type="button" id="nivoAssist" class="soft <?=$nivoEnabled?'is-active':'is-inactive'?>"
             title="<?=$nivoEnabled?$say('Sugerir respuesta con NIVO IA','Suggest a reply with NIVO AI'):$say('NIVO IA está inactivo','NIVO AI is inactive')?>"
-            data-nivo-enabled="<?=$nivoEnabled?'1':'0'?>"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> <?=$say('Asistente NIVO','NIVO Assistant')?></button>
+            aria-label="<?=$say('Asistente NIVO','NIVO Assistant')?>"
+            data-nivo-enabled="<?=$nivoEnabled?'1':'0'?>"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span class="inbox-compose-label"><?=$say('Asistente NIVO','NIVO Assistant')?></span></button>
         <?php endif?>
     </div>
     <div class="inbox-compose-quote" hidden><small></small>
@@ -62,19 +63,26 @@ $hasFiles=(bool)$sendMedia['formats'];
             <?php if(isset($sendMedia['formats']['audio'])):?>
             <button type="button" class="inbox-record-trigger" data-inbox-record hidden aria-label="<?=$say('Grabar audio','Record audio')?>" title="<?=$say('Grabar audio','Record audio')?>"><i class="fa-solid fa-microphone" aria-hidden="true"></i></button>
             <?php endif?>
-            <button type="button" title="<?=$say('Formato de texto','Text formatting')?>" aria-label="<?=$say('Formato de texto','Text formatting')?>" data-compose-format aria-expanded="false"><i class="fa-solid fa-text-width" aria-hidden="true"></i></button>
+            <button type="button" class="inbox-compose-more" data-compose-more aria-expanded="false" aria-controls="inboxComposeTools"
+                aria-label="<?=$say('Más herramientas','More tools')?>" title="<?=$say('Más herramientas','More tools')?>"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></button>
+            <div class="inbox-compose-tools-extra" id="inboxComposeTools">
+            <button type="button" title="<?=$say('Formato de texto','Text formatting')?>" aria-label="<?=$say('Formato de texto','Text formatting')?>" data-compose-format aria-expanded="false"><i class="fa-solid fa-text-width" aria-hidden="true"></i><span><?=$say('Formato de texto','Text formatting')?></span></button>
             <?php if(in_array($selected['channel_type'],['whatsapp','telegram'],true)): $_SESSION['structured_message_csrf']??=bin2hex(random_bytes(32));?>
-            <button type="button" title="<?=$say('Ubicación, botones o plantilla','Location, buttons or template')?>" aria-label="<?=$say('Ubicación, botones o plantilla','Location, buttons or template')?>" class="structuredMessageBtn" data-channel="<?=$composerText($selected['channel_type'])?>" data-csrf="<?=$composerText($_SESSION['structured_message_csrf'])?>"><i class="fa-solid fa-list-ul" aria-hidden="true"></i></button>
+            <button type="button" title="<?=$say('Ubicación, botones o plantilla','Location, buttons or template')?>" aria-label="<?=$say('Ubicación, botones o plantilla','Location, buttons or template')?>" class="structuredMessageBtn" data-channel="<?=$composerText($selected['channel_type'])?>" data-csrf="<?=$composerText($_SESSION['structured_message_csrf'])?>"><i class="fa-solid fa-list-ul" aria-hidden="true"></i><span><?=$say('Ubicación, botones o plantilla','Location, buttons or template')?></span></button>
             <?php endif?>
-            <button type="button" title="<?=$say('Respuestas rápidas','Quick replies')?>" aria-label="<?=$say('Respuestas rápidas','Quick replies')?>" id="quickReplyBtn"><i class="fa-solid fa-bolt" aria-hidden="true"></i></button>
-            <span class="composer-tip" id="composerKeyHint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> <?=$say('para enviar','to send')?></span>
-            <button type="button" class="composer-enter-mode" title="<?=$say('Configurar tecla Enter','Configure Enter key')?>" aria-label="<?=$say('Configurar tecla Enter','Configure Enter key')?>"><i class="fa-solid fa-keyboard" aria-hidden="true"></i></button>
+            <button type="button" title="<?=$say('Respuestas rápidas','Quick replies')?>" aria-label="<?=$say('Respuestas rápidas','Quick replies')?>" id="quickReplyBtn"><i class="fa-solid fa-bolt" aria-hidden="true"></i><span><?=$say('Respuestas rápidas','Quick replies')?></span></button>
+            <button type="button" class="composer-enter-mode" title="<?=$say('Configurar tecla Enter','Configure Enter key')?>" aria-label="<?=$say('Configurar tecla Enter','Configure Enter key')?>"><i class="fa-solid fa-keyboard" aria-hidden="true"></i><span><?=$say('Configurar tecla Enter','Configure Enter key')?></span></button>
+            </div>
             <input type="file" id="chatFile" multiple hidden>
         </div>
         <button class="primary composer-send-btn" type="submit" <?=$isThreads&&!$threadsCanPublish?'disabled':''?>
+            aria-label="<?=$isThreads?$say('Responder públicamente','Reply publicly'):$say('Enviar mensaje','Send message')?>"
             title="<?=$isThreads?$say('Responder públicamente','Reply publicly'):$say('Enviar mensaje','Send message')?>">
             <i class="fa-solid fa-paper-plane" aria-hidden="true"></i><span><?=$isThreads?$say('Publicar','Publish'):$say('Enviar','Send')?></span>
         </button>
+    </div>
+    <div class="inbox-compose-metrics" data-compose-metrics>
+        <span class="composer-tip" id="composerKeyHint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> <?=$say('para enviar','to send')?></span>
     </div>
     <div class="inbox-compose-upload" data-compose-upload hidden>
         <progress max="1" aria-label="<?=$say('Progreso de carga','Upload progress')?>"></progress>
@@ -84,8 +92,8 @@ $hasFiles=(bool)$sendMedia['formats'];
     <div class="inbox-compose-context">
         <button class="soft" type="button" data-open="client360DetailsModal" data-compose-note><i class="fa-solid fa-note-sticky" aria-hidden="true"></i> <?=$say('Nota interna','Internal note')?></button>
         <div>
-            <?php if($hasNivo):?><button class="soft" type="button" data-compose-summary><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> <?=$say('Resumir conversación','Summarize conversation')?></button><?php endif?>
-            <button class="soft" type="button" data-fold-editor aria-controls="messageForm" aria-expanded="true"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i> <?=$say('Ocultar','Hide')?></button>
+            <?php if($hasNivo):?><button class="soft" type="button" data-compose-summary aria-label="<?=$say('Resumir conversación','Summarize conversation')?>"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span class="inbox-compose-label"><?=$say('Resumir conversación','Summarize conversation')?></span><b class="inbox-summary-short"><?=$say('Resumir','Summarize')?></b></button><?php endif?>
+            <button class="soft" type="button" data-fold-editor aria-label="<?=$say('Ocultar editor','Hide editor')?>" aria-controls="messageForm" aria-expanded="true"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i><span class="inbox-compose-label"><?=$say('Ocultar','Hide')?></span></button>
         </div>
     </div>
 </form>

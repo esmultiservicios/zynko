@@ -2952,7 +2952,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
    if(files.length){
      const clear=document.createElement('button');clear.type='button';clear.className='soft inbox-stage-clear';clear.dataset.composeRemoveAll='';
      clear.innerHTML='<i class="fa-solid fa-trash-can" aria-hidden="true"></i>';
-     clear.append(zynkoUiLang('Quitar archivos agregados','Remove added files'));header.append(clear);
+     clear.append(zynkoUiLang('Quitar todos','Remove all'));header.append(clear);
    }
    const grid=document.createElement('div');grid.className='inbox-stage-grid';
    box.append(header,grid);
@@ -2960,65 +2960,46 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
      const chip=document.createElement('article');chip.className='inbox-stage-card';
      const name=String(f.name||'Adjunto');
      const mime=f.type||f.mime||'',pdf=mime==='application/pdf'||/\.pdf$/i.test(name);
-     const image=manual&&['image/jpeg','image/png','image/webp','image/gif'].includes(mime);
-     const av=manual&&/^(audio|video)\//.test(mime);
+     const image=['image/jpeg','image/png','image/webp','image/gif'].includes(mime);
+     const kind=pdf?'pdf':image?'image':mime.startsWith('video/')?'video':mime.startsWith('audio/')?'audio':
+       /\.(xlsx?|csv)$/i.test(name)?'sheet':/\.docx?$/i.test(name)?'word':'document';
      const recording=manual&&window.ZynkoComposeFiles?.recorded(file.form,f);
-     const text=document.createElement('strong');text.textContent=recording?zynkoUiLang('Nota de voz','Voice note'):name;text.title=name;
-     const details=document.createElement('small');
-     details.textContent=manual?[name.split('.').at(-1)?.toUpperCase(),Math.ceil(f.size/1024)+' KB'].join(' · '):zynkoUiLang('Respuesta rápida','Quick reply');
-     const visual=document.createElement('div');
-     visual.className='inbox-stage-visual';
-     visual.dataset.kind=image?'image':av?mime.split('/')[0]:pdf?'pdf':'document';
-     const url=manual&&(image||av)?URL.createObjectURL(f):null;
-     if(url)previewUrls.push(url);
-     if(image){
-       const img=document.createElement('img');img.src=url;img.alt='';visual.append(img);
-     }else if(av){
-       if(recording&&window.ZynkoPreviewRecording){window.ZynkoPreviewRecording(visual,url);chip.classList.add('is-voice');}
-       else{
-         const player=document.createElement(mime.startsWith('audio/')?'audio':'video');
-         player.src=url;player.controls=true;player.preload='metadata';player.playsInline=true;visual.append(player);
-       }
-     }else{
-       const icon=document.createElement('i');
-       icon.className='fa-solid '+(pdf?'fa-file-pdf':/\.xlsx?$/i.test(name)?'fa-file-excel':/\.docx?$/i.test(name)?'fa-file-word':'fa-file-lines');
-       icon.setAttribute('aria-hidden','true');visual.append(icon);
-       if(manual&&pdf)window.ZynkoComposeFiles?.thumbnail(file.form,f)?.then(blob=>{
-         if(!blob||!visual.isConnected)return;
-         const thumb=URL.createObjectURL(blob);previewUrls.push(thumb);
-         const img=document.createElement('img');img.src=thumb;
-         img.alt=zynkoUiLang('Primera página del PDF','First page of the PDF');
-         visual.replaceChildren(img);
-       });
+     const text=document.createElement('strong');text.className='inbox-stage-name';text.title=name;
+     const extension=recording?'':name.match(/\.[a-z0-9]{1,12}$/i)?.[0]||'';
+     const stem=document.createElement('b');
+     stem.textContent=recording?zynkoUiLang('Nota de voz','Voice note'):extension?name.slice(0,-extension.length):name;
+     text.append(stem,extension);
+     const icon=document.createElement('i');icon.dataset.kind=kind;
+     const icons={pdf:'fa-file-pdf',image:'fa-image',video:'fa-file-video',audio:recording?'fa-microphone':'fa-file-audio',
+       sheet:'fa-file-excel',word:'fa-file-word',document:'fa-file-lines'};
+     icon.className='fa-regular inbox-stage-type '+icons[kind];
+     if(recording)icon.classList.replace('fa-regular','fa-solid');
+     icon.setAttribute('aria-hidden','true');
+     if(recording&&window.ZynkoPreviewRecording){
+       const player=document.createElement('div');player.className='inbox-stage-recording';
+       const url=URL.createObjectURL(f);previewUrls.push(url);
+       window.ZynkoPreviewRecording(player,url);chip.classList.add('is-voice');chip.append(player);
      }
      const actions=document.createElement('div');actions.className='inbox-stage-actions';
-     const status=document.createElement('small');status.className='inbox-stage-status';
-     status.innerHTML='<i class="fa-regular fa-circle-check" aria-hidden="true"></i> ';
-     status.title=zynkoUiLang('Listo para enviar','Ready to send');
-     status.append(zynkoUiLang('Listo','Ready'));actions.append(status);
-     if(manual&&(pdf||image||mime.startsWith('video/'))){
+     if(manual&&!recording&&['pdf','image','video','audio'].includes(kind)){
        const show=document.createElement('button');show.type='button';show.className='soft';
        show.title=zynkoUiLang('Ver archivo','View attachment');
        show.setAttribute('aria-label',show.title+' '+name);
        show.innerHTML='<i class="fa-regular fa-eye" aria-hidden="true"></i>';
-       show.addEventListener('click',()=>void viewDraft(f,pdf?'pdf':image?'image':'video',show));
+       show.addEventListener('click',()=>void viewDraft(f,kind,show));
        actions.append(show);
      }
      if(manual){
        const remove=document.createElement('button');remove.type='button';remove.className='soft inbox-pending-file-remove';
        remove.dataset.removeChatFile=String(index);remove.title=zynkoUiLang('Quitar archivo','Remove file');
        remove.setAttribute('aria-label',remove.title+' '+name);
-       remove.innerHTML='<i class="fa-solid fa-trash-can" aria-hidden="true"></i>';
+       remove.innerHTML='<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
        actions.append(remove);
      }
-     chip.append(visual,text,details,actions);grid.append(chip);
+     chip.prepend(icon,text);chip.append(actions);grid.append(chip);
    };
    for(const f of quickMedia)append(f,0,false);
    files.forEach((f,i)=>append(f,i,true));
-   const add=document.createElement('button');add.type='button';add.className='soft inbox-stage-add';
-   add.dataset.composeAddFiles='';
-   add.innerHTML='<i class="fa-solid fa-plus" aria-hidden="true"></i> ';
-   add.append(zynkoUiLang('Agregar más archivos','Add more files'));box.append(add);
  };
  window.ZynkoInboxMedia={html,escape:esc,fileState,quickFiles:rows=>{quickMedia=Array.isArray(rows)?rows:[];fileState()}};
  document.addEventListener('zynko:inbox-conversation-changed',()=>{
@@ -3056,9 +3037,9 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
      }else{
        files.hidden=false;files.textContent=zynkoUiLang('El navegador no tiene visor PDF. Usa Descargar.','The browser has no PDF viewer. Use Download.');
      }
-   }else if(kind==='video'){
-     const video=document.createElement('video');video.src=u;video.controls=true;video.playsInline=true;
-     expanded.append(video);expanded.hidden=false;
+   }else if(kind==='video'||kind==='audio'){
+     const player=document.createElement(kind);player.src=u;player.controls=true;player.playsInline=true;
+     expanded.append(player);expanded.hidden=false;
    }else{img.hidden=false;img.src=u;}
    ZynkoModal.open(modal,el);
  };

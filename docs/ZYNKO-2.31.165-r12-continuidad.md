@@ -1,3 +1,11 @@
+## 2026-12-16 · v2.31.198 · Fase 6A · Ajuste visual del compositor
+
+El compositor presenta archivos mediante icono, nombre, extensión y acciones en una fila compacta. El visor se abre a petición. En pantallas estrechas, el menú Más herramientas reúne las acciones secundarias, y Nota interna y Resumir usan el pie compacto. Borradores, reproducción de voz y progreso reutilizan su implementación existente. Se retiró el conversor PDF exclusivo del compositor y su operación de generación. Service Monitor conserva la limpieza por vencimiento del patrón privado de miniaturas anterior.
+
+QA visual dirigido en Edge autenticado a 320, 360, 390, 412, 820, 1440 y 1920 px, en claro y oscuro. Se probaron cinco archivos con nombres largos, límites horizontales de controles, menú y foco, formato, Expandir/Restaurar, visor bajo demanda y orientación horizontal. Se simularon ambos comportamientos de teclado, reducción del área de diseño y superposición del área visual. Service Monitor retiró una miniatura vencida y conservó el borrador vigente y el PNG ajeno al editor. NIVO comprobó la guía ES/EN, continuidad entre preguntas, permisos y aislamiento. Capturas en `storage/qa-evidence/inbox-composer-visual/`.
+
+La configuración opcional anterior `ZYNKO_PDFTOPPM` puede retirarse del entorno privado al publicar. El procedimiento y el SQL acumulado de v2.31.198 conservan su vigencia. [Guía ES/EN](EDITOR_OMNICANAL.md).
+
 ## 2026-12-16 · v2.31.198 · Fase 6A · Editor omnicanal de Bandeja
 
 **Implementado.** El compositor existente muestra la cuenta vinculada y permite cambiar a otro hilo elegible del mismo contacto. Conserva texto enriquecido, citas, emojis, plantillas, respuestas rápidas y notas internas. Los archivos se preparan en el editor al seleccionar, arrastrar o pegar. La grabación se reproduce y descarta en el compositor. Una acción envía el texto y los archivos en el orden previsto, con progreso de carga, una clave de solicitud estable y acuses individuales cuando el proveedor los entrega.

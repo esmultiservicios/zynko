@@ -42,7 +42,7 @@ def main():
     parser.add_argument("--whatsapp-2fa", action="store_true")
     parser.add_argument("--inline-composer", action="store_true")
     parser.add_argument("--composer-close", action="store_true")
-    parser.add_argument("--pdftoppm")
+    parser.add_argument("--composer-visual", action="store_true")
     parser.add_argument("--phase-one-docs-only", action="store_true")
     parser.add_argument("--email-api-visual-only", action="store_true")
     parser.add_argument("--list-only",action="store_true")
@@ -73,7 +73,7 @@ def main():
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
-    if args.composer_close:
+    if args.composer_close or args.composer_visual:
         args.inline_composer = True
     if args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -271,8 +271,6 @@ def main():
             if args.api_rotation or args.navigation_only or args.email_api or args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
                 with env_file.open("a") as cfg:
                     cfg.write(f'ZYNKO_TOTP_KEY="{secrets.token_hex(32)}"\n')
-                    if args.composer_close and args.pdftoppm:
-                        cfg.write(f'ZYNKO_PDFTOPPM="{Path(args.pdftoppm).resolve().as_posix()}"\n')
             if args.threads:
                 with env_file.open("a") as cfg:
                     cfg.write(f'APP_URL="https://threads-qa.invalid"\nTHREADS_APP_ID="9001"\nTHREADS_APP_SECRET="{secret}"\nTHREADS_WEBHOOK_VERIFY_TOKEN="qa-threads-verify"\n')
@@ -465,7 +463,7 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                             pass
                         elif args.inline_composer:
                             import runpy
-                            runpy.run_path(str(ROOT/"tests/inbox-inline-composer-qa.py"))["check"](origin,sql,password,run_qa,app,args.edge,args.evidence,args.baseline,args.composer_close,args.pdftoppm)
+                            runpy.run_path(str(ROOT/"tests/inbox-inline-composer-qa.py"))["check"](origin,sql,password,run_qa,app,args.edge,args.evidence,args.baseline,args.composer_close,args.composer_visual)
                             print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--inline-composer"),flush=True)
                         elif args.whatsapp_2fa:
                             import runpy

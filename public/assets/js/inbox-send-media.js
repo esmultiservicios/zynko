@@ -75,7 +75,7 @@
   const capabilities = target => JSON.parse(target.dataset.sendMedia||'{}');
   const fileKey = file => JSON.stringify([file.name,file.size,file.lastModified,file.type]);
   const recorded = target => new Set(JSON.parse(target.dataset.recordedFiles||'[]'));
-  const draftStates=new WeakMap(),fileIds=new WeakMap(),thumbnails=new WeakMap();
+  const draftStates=new WeakMap(),fileIds=new WeakMap();
   const draftForm=target=>target?.hasAttribute('data-private-drafts')&&Object.keys(capabilities(target).formats||{}).length;
   function draftRequest(target,operation,data=new FormData()){
     data.set('action','inbox_composer_draft');data.set('operation',operation);
@@ -156,12 +156,9 @@
     const state=draftStates.get(target);
     if(!state)return;
     state.changed=true;
-    const newPdf=[...target.querySelector('#chatFile').files].some(file=>
-      (file.type==='application/pdf'||/\.pdf$/i.test(file.name))&&!state.existing.has(fileIds.get(file)));
     clearTimeout(state.timer);
-    state.timer=setTimeout(()=>{void saveDraft(target).then(()=>{
-      if(newPdf&&target.isConnected)window.ZynkoInboxMedia?.fileState();
-    }).catch(error=>showNotify('warning',t('Borrador sin guardar','Draft not saved'),error.message));},200);
+    state.timer=setTimeout(()=>{void saveDraft(target)
+      .catch(error=>showNotify('warning',t('Borrador sin guardar','Draft not saved'),error.message));},200);
   }
   function kindFor(file,caps) {
     const ext=file.name.split('.').at(-1)?.toLowerCase();
@@ -225,13 +222,6 @@
     dropAll:target=>{target.querySelector('#chatFile').value='';delete target.dataset.recordedFiles;window.ZynkoInboxMedia.fileState();scheduleDraft(target);},
     restoreDraft,scheduleDraft,saveDraft,
     clearDraft:target=>{const state=draftStates.get(target);if(state){clearTimeout(state.timer);state.revision='';state.existing.clear();state.text='';}},
-    thumbnail:(target,file)=>{
-      const id=fileIds.get(file);
-      if(!draftStates.get(target)?.existing.has(id))return;
-      if(!thumbnails.has(file))thumbnails.set(file,draftAsset(target,id,'thumbnail').then(response=>
-        response.ok&&response.headers.get('Content-Type')==='image/png'?response.blob():null).catch(()=>null));
-      return thumbnails.get(file);
-    },
     uploadTransport,
   };
   document.addEventListener('change',event=>{if(event.target.id==='chatFile')scheduleDraft(event.target.form);});
@@ -558,11 +548,21 @@
     }
   }
   document.addEventListener('click',event=>{
+    const more=event.target.closest('[data-compose-more]');
+    const expanded=form()?.querySelector('[data-compose-more][aria-expanded=true]');
+    if(more){
+      const opening=more.getAttribute('aria-expanded')!=='true';
+      more.setAttribute('aria-expanded',String(opening));
+      if(opening)more.nextElementSibling.querySelector('button')?.focus({preventScroll:true});
+      return;
+    }
+    if(expanded&&!expanded.nextElementSibling.contains(event.target))expanded.setAttribute('aria-expanded','false');
     const format=event.target.closest('[data-compose-format]');
     if(format){
       const target=format.form;const opening=!target.classList.contains('compose-format-open');
       target.classList.toggle('compose-format-open',opening);
       format.setAttribute('aria-expanded',String(opening));
+      if(expanded){expanded.setAttribute('aria-expanded','false');expanded.focus({preventScroll:true});}
       return;
     }
     if(event.target.closest('[data-compose-summary]')){document.getElementById('nivoSummaryBtn')?.click();return;}
@@ -574,10 +574,10 @@
       if(form()?.dataset.sending!=='1')window.ZynkoComposeFiles.dropAll(form());
       return;
     }
-    const trigger=event.target.closest('#attachBtn,[data-inbox-record],[data-compose-add-files],[data-compose-image]');
-    if(trigger?.matches('[data-compose-add-files],[data-compose-image]')){
+    const trigger=event.target.closest('#attachBtn,[data-inbox-record],[data-compose-image]');
+    if(trigger?.matches('[data-compose-image]')){
       event.preventDefault();open(trigger);
-      if(trigger.matches('[data-compose-image]')&&active?.caps.formats.image)choose('image');
+      if(active?.caps.formats.image)choose('image');
       return;
     }
     if(trigger){event.preventDefault();if(active?.trigger===trigger&&modal.dataset.presentation==='popover'){close();return;}open(trigger,trigger.hasAttribute('data-inbox-record'));}
@@ -586,6 +586,11 @@
     if(active&&modal.dataset.presentation==='popover'&&!modal.contains(event.target)&&!active.trigger.contains(event.target))close();
   });
   document.addEventListener('keydown',event=>{
+    const more=form()?.querySelector('[data-compose-more][aria-expanded=true]');
+    if(event.key==='Escape'&&more){
+      event.preventDefault();event.stopImmediatePropagation();
+      more.setAttribute('aria-expanded','false');more.focus({preventScroll:true});return;
+    }
     if(event.key!=='Escape'||!active||modal.dataset.presentation!=='popover')return;
     event.preventDefault();event.stopImmediatePropagation();
     const trigger=active.trigger;close();trigger.focus({preventScroll:true});
@@ -593,6 +598,19 @@
   window.addEventListener('resize',()=>{
     if(active&&modal.dataset.presentation==='popover')window.ZynkoPositionComposerPopover(modal,active.trigger);
   });
+  const viewport=window.visualViewport;
+  function fitComposer(){
+    const root=document.documentElement;
+    const editing=document.activeElement?.closest('#messageForm .zynko-rte-editor,#messageForm #messageInput');
+    const constrained=editing&&matchMedia('(max-width:900px)').matches&&viewport?.scale===1
+      &&innerHeight-viewport.height>95;
+    if(constrained)root.style.setProperty('--inbox-visible-height',Math.floor(viewport.height)+'px');
+    else root.style.removeProperty('--inbox-visible-height');
+    root.toggleAttribute('data-inbox-short-viewport',Boolean(constrained&&viewport.height<=540));
+  }
+  viewport?.addEventListener('resize',fitComposer,{passive:true});
+  document.addEventListener('focusin',fitComposer);
+  document.addEventListener('focusout',()=>requestAnimationFrame(fitComposer));
   restoreDraft(form());
   const mic=form()?.querySelector('[data-inbox-record]');
   if(mic)mic.hidden=!recordType(capabilities(form()));

@@ -2732,16 +2732,9 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
     jsonOut(true,'Borrador guardado.',$draft->describe($state,$draftEnv));
    }
    $state=$draft->read();
-   if($operation==='file'||$operation==='thumbnail'){
+   if($operation==='file'){
     $asset=$draft->file($state,(string)($_POST['file_id']??''));
     $path=$draft->path($asset);
-    if($operation==='thumbnail'){
-     require_once $root.'/app/Support/InboxPdfThumbnail.php';
-     $data=$asset['mime']==='application/pdf'?InboxPdfThumbnail::render($path,$draftEnv):null;
-     if($data===null){http_response_code(204);exit;}
-     header('Content-Type: image/png');header('Cache-Control: private, no-store');
-     header('X-Content-Type-Options: nosniff');echo $data;exit;
-    }
     header('Content-Type: '.$asset['mime']);header('Cache-Control: private, no-store');
     header('X-Content-Type-Options: nosniff');header('Content-Disposition: attachment');
     header('Content-Length: '.filesize($path));readfile($path);exit;

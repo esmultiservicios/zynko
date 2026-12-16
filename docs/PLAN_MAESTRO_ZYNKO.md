@@ -2,7 +2,7 @@
 
 ## Fase 6A · Editor y adjuntos de Bandeja
 
-El editor recupera archivos, notas de voz y texto asociado por empresa, usuario, conversación y cuenta durante 24 horas. El envío reutiliza los archivos preparados y registra la posición de cada acuse del proveedor. La ficha PDF incorpora la primera página si el conversor opcional está configurado. Instagram con Facebook Login usa la carga binaria oficial. Queda pendiente la aceptación con proveedores reales y la habilitación operativa del conversor donde se desee. [Guía ES/EN](EDITOR_OMNICANAL.md).
+El editor recupera archivos, notas de voz y texto asociado por empresa, usuario, conversación y cuenta durante 24 horas. El envío reutiliza los archivos preparados y registra la posición de cada acuse. Los adjuntos aparecen compactos y el visor se abre a petición. En pantallas estrechas, Más herramientas agrupa formato, respuestas rápidas y opciones del canal. Instagram con Facebook Login usa la carga binaria oficial. Queda pendiente la aceptación con proveedores reales. [Guía ES/EN](EDITOR_OMNICANAL.md).
 
 ## Fase 5 · Segundo factor por WhatsApp
 

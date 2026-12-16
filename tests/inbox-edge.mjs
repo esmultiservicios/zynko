@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [edge, origin, evidence] = process.argv.slice(2);
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder, channelPremium, threads, threadsCatalog, outgoingEvents, navigationOnly, mailCenter, emailApiVisual, nivoPresence, nivoUniversal, webchatUniversal, clientsCommercial, whatsAppFactor, inlineComposer, composerClose, pdfThumbnail } = JSON.parse(input);
+const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder, channelPremium, threads, threadsCatalog, outgoingEvents, navigationOnly, mailCenter, emailApiVisual, nivoPresence, nivoUniversal, webchatUniversal, clientsCommercial, whatsAppFactor, inlineComposer, composerClose, composerVisual } = JSON.parse(input);
 const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
 const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
     '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
@@ -211,9 +211,97 @@ try {
                 await writeFile(join(evidence,name+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
             }
         };
+        if(composerVisual){
+            await evaluate(addFiles);
+            await waitFor("document.querySelectorAll('.inbox-stage-card').length===5",'five staged files');
+            const bounds=`(()=>{
+                const form=document.querySelector('#messageForm'),errors=[];
+                const check=(child,parent)=>{
+                    const a=child.getBoundingClientRect(),b=parent.getBoundingClientRect();
+                    if(a.width&&a.height&&(a.left<b.left-1||a.right>b.right+1))
+                        errors.push([child.id||child.className||child.tagName,a.left,a.right,b.left,b.right]);
+                };
+                for(const group of form.querySelectorAll('.inbox-compose-head,.inbox-compose-footer,.inbox-compose-metrics,.inbox-compose-context,.inbox-stage-card,.inbox-stage-heading,.zynko-rte-toolbar')) {
+                    check(group,form);for(const control of group.children)check(control,group);
+                }
+                for(const control of form.querySelectorAll('.inbox-stage-actions button,.composer-tools button')) {
+                    if(control.offsetWidth){
+                        const parent=control.closest('.inbox-stage-actions,.inbox-compose-tools-extra,.composer-tools');
+                        check(control,parent.offsetWidth?parent:parent.parentElement);
+                    }
+                }
+                for(const label of form.querySelectorAll('.inbox-stage-name'))for(const node of label.childNodes){
+                    const range=document.createRange();range.selectNodeContents(node);
+                    const text=range.getBoundingClientRect(),area=label.getBoundingClientRect();
+                    if(node.nodeType===3&&text.right>area.right+1)errors.push(['extension',label.textContent]);
+                }
+                if(form.querySelector('#attachmentPreview img,#attachmentPreview video,#attachmentPreview iframe'))
+                    errors.push(['automatic media preview']);
+                const more=form.querySelector('[data-compose-more]');
+                if(innerWidth<=900&&(!more.offsetWidth||!more.querySelector('i').offsetWidth||
+                    getComputedStyle(more.querySelector('i')).visibility!=='visible'))errors.push(['missing more-tools icon']);
+                const line=form.querySelector('.composer-line');
+                if(line.clientWidth-line.firstElementChild.getBoundingClientRect().width>3)errors.push(['editor leaves a horizontal gap']);
+                if(form.getBoundingClientRect().right>innerWidth+1)errors.push(['viewport']);
+                return errors;
+            })()`;
+            const verify=async label=>{
+                const errors=await evaluate(bounds);
+                if(errors.length)throw Error(label+': '+JSON.stringify(errors));
+            };
+            for(const width of [320,360,390,412,820,1440,1920]){
+                await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<=560});
+                await waitFor("innerWidth==="+width,'viewport '+width);
+                for(const theme of ['light','dark']){
+                    await evaluate(`applyZynkoTheme(${JSON.stringify(theme)});true`);
+                    await evaluate("document.querySelector('#messageForm').scrollIntoView({block:'nearest'});true");
+                    await verify(width+' '+theme);
+                    await capture('editor-'+width+'-'+theme);
+                }
+                if(width<=900){
+                    await evaluate("document.querySelector('[data-compose-more]').click();true");
+                    await waitFor("document.activeElement.matches('[data-compose-format]')",'more tools focus');
+                    await verify(width+' tools menu');
+                    if(width===390)await capture('editor-390-herramientas');
+                    await evaluate("document.querySelector('[data-compose-format]').click();true");
+                    await waitFor("document.querySelector('#messageForm').classList.contains('compose-format-open')",'format tools open');
+                    await verify(width+' rich formatting');
+                    await evaluate("document.querySelector('[data-compose-more]').click();document.querySelector('[data-compose-format]').click();true");
+                }
+                await evaluate("document.querySelector('#chatExpandBtn').click();true");
+                await waitFor("document.querySelector('.inbox-layout').classList.contains('chat-expanded')",'expand '+width);
+                await verify(width+' expanded');
+                await evaluate("document.querySelector('#chatExpandBtn').click();true");
+                await waitFor("!document.querySelector('.inbox-layout').classList.contains('chat-expanded')",'restore '+width);
+                if(await evaluate("document.querySelectorAll('.inbox-stage-card').length")!==5)throw Error('Expand changed the draft');
+            }
+            await command('Emulation.setDeviceMetricsOverride',{width:390,height:480,deviceScaleFactor:1,mobile:true});
+            await waitFor("innerWidth===390 && innerHeight===480",'keyboard-sized viewport');
+            await evaluate("document.querySelector('#messageForm .zynko-rte-editor').focus({preventScroll:true});true");
+            await verify('keyboard-sized viewport');
+            const visible=await evaluate("(()=>{const button=document.querySelector('.composer-send-btn').getBoundingClientRect();return button.top>=0&&button.bottom<=innerHeight+1})()");
+            if(!visible)throw Error('Send is outside the keyboard-sized viewport');
+            await capture('editor-390-teclado-simulado');
+            await command('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:true});
+            await waitFor("innerHeight===900",'portrait layout viewport');
+            await evaluate("Object.defineProperty(visualViewport,'height',{configurable:true,value:480});visualViewport.dispatchEvent(new Event('resize'));true");
+            await waitFor("document.documentElement.style.getPropertyValue('--inbox-visible-height')==='480px'",'overlay keyboard fit');
+            if(await evaluate("document.querySelector('.composer-send-btn').getBoundingClientRect().bottom>481"))
+                throw Error('Send is below the simulated overlay keyboard');
+            await evaluate("delete visualViewport.height;visualViewport.dispatchEvent(new Event('resize'));true");
+            await command('Emulation.setDeviceMetricsOverride',{width:820,height:390,deviceScaleFactor:1,mobile:true,
+                screenOrientation:{type:'landscapePrimary',angle:90}});
+            await waitFor("innerWidth===820 && innerHeight===390",'landscape viewport');
+            await verify('landscape viewport');
+            await capture('editor-820-horizontal');
+            await evaluate("document.querySelector('.inbox-stage-card button[aria-label*=\\\"Factura.pdf\\\"]:not([data-remove-chat-file])').click();true");
+            await waitFor("!!document.querySelector('#messageMediaModal.open')",'requested PDF reader');
+            await evaluate("document.querySelector('#messageMediaModal .modal-close').click();true");
+            console.log('OK Edge bounds, 7 widths, 2 themes, 5 files, keyboard simulation, landscape, expansion and optional preview');
+            throw Error('QA_INLINE_COMPOSER_COMPLETE');
+        }
         if(composerClose){
             await waitFor("document.querySelector('#chatFile')?.files.length===1",'recovered PDF');
-            if(pdfThumbnail)await waitFor("document.querySelector('.inbox-stage-visual[data-kind=pdf] img')?.naturalWidth>0",'PDF first-page thumbnail');
             await evaluate("document.querySelector('#messageForm .zynko-rte-editor').focus()");
             await command('Input.insertText',{text:'QA texto recuperado'});
             await evaluate("document.querySelector('[data-inbox-record]').click()");
@@ -231,7 +319,6 @@ try {
             if(saved.exceptionDetails||!saved.result.value)throw Error('Draft retry failed');
             await navigate('?page=inbox&conversation=2');
             await waitFor("document.querySelector('#chatFile')?.files.length===2 && document.querySelector('#messageInput')?.value.includes('QA texto recuperado')",'recovered text, PDF and audio after reload');
-            if(pdfThumbnail)await waitFor("document.querySelector('.inbox-stage-visual[data-kind=pdf] img')?.naturalWidth>0",'recovered first-page thumbnail');
             await evaluate("document.querySelector('.inbox-stage-card.is-voice .av-bar button').click()");
             await waitFor("document.querySelector('.inbox-stage-card.is-voice audio').currentTime>0.1",'recovered audio playback');
             for(const width of [1440,820,390]){

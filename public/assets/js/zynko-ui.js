@@ -496,6 +496,7 @@
   }
   const render=()=>{if(smart){editor.innerHTML=formatted(ta.value);updateCount();return}editor.innerHTML='';const lines=String(ta.value||'').split(/\r?\n/);lines.forEach((line,i)=>{const d=document.createElement('div');if(!line&&i===lines.length-1)d.innerHTML='<br>';else d.textContent=line;editor.appendChild(d)});updateCount()};
   const count=shell.querySelector('.zynko-rte-count');
+  ta.form?.querySelector('[data-compose-metrics]')?.prepend(status);
   const formatter=new Intl.NumberFormat(english?'en-US':'es-HN');
   const updateCount=()=>{
     const length=ta.value.length;
