@@ -37,6 +37,7 @@ try {
             if($test==='failure')throw new DomainException('expected QA failure');
         },static function()use($d){releaseRemove($d.'/pending.json');});
         checkResult($code===match($test){'failure'=>1,'crash'=>75,default=>0} && proc_close($proc)===$code,$test.' terminal result');
+        if ($test==='failure') checkResult(str_contains(releaseRead($d.'/qa.log'),'ZYNKO diagnóstico: expected QA failure'),'signed diagnostic reaches cPanel stdout');
         releaseWrite($d.'/request.json',$original);
         try{$queue->consume($fail,$fail);throw new LogicException('Replay');}
         catch(DomainException $e){checkResult(str_contains($e->getMessage(),'procesada'),'nonce rejected');}
@@ -44,6 +45,8 @@ try {
     releaseWrite($d.'/request.json',str_replace(str_repeat('a',40),str_repeat('b',40),$original));
     try{$queue->consume($fail,$fail);throw new LogicException('Bad signature');}
     catch(DomainException $e){checkResult(str_contains($e->getMessage(),'Firma'),'tamper refused');}
+    checkResult(!str_contains(ReleaseMailbox::diagnostic(new DomainException('Failed /home/account/credentials/.env')), '/home/'),'private path redacted');
+    checkResult(!str_contains(ReleaseMailbox::diagnostic(new RuntimeException('secret value')), 'secret value'),'internal exception redacted');
 } finally {
     foreach(glob($d.'/*') as $file)unlink($file);
     rmdir($d);

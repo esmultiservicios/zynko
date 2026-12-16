@@ -156,3 +156,41 @@ El candidato debe incluir las vistas PHP, los scripts y ambos estilos comunes y 
 4. Con un usuario autorizado comprobar que la página de Bandeja carga las siete referencias con el mismo `v`, que muestra filas compactas y que los descartes se conservan al reabrir la conversación. Este ajuste no agrega un delta SQL. Mantener el procedimiento acumulado de la versión y el Cron de Service Monitor.
 
 The review candidate includes the editor PHP views, scripts and styles. The authenticated page uses a single content-derived `v` value. Run preflight, confirm the approved staging SHA, then use **Update from Remote → Deploy HEAD Commit**. The signed release probe verifies the installed asset set and the deployer compares each public HTTPS response with the installed bytes. If they differ, check the deployed SHA, document root and aliases, disk contents, intermediary caches and the web PHP pool's OPcache revalidation. Finish with an authorized Inbox check of the shared version token, compact rows and draft discard. This change adds no SQL delta.
+## Eliminación controlada y recuperación del publicador WEB01
+
+La versión activa reportada es `21f7e3c6c5682e892667bc8d2313e5d7556baa0a`. El commit rechazado `15aff0a38e128fa3115ee2047949850c3319519a` usa la regla anterior. Publicar el sucesor revisado que incluye este publicador. La unidad existente ejecuta el código de Staging.
+
+1. En **Git Version Control → ZYNKO → Update from Remote**, actualizar Staging. En Terminal de la cuenta cPanel, verificar que HEAD y `origin/main` coincidan con el SHA completo aprobado. El SHA activo debe coincidir con el registrado por el ejecutor. Revisar el diff de eliminaciones y registrar la aprobación para la única eliminación indicada. Ejecutar estos comandos en una sesión Bash de la cuenta cPanel.
+
+   ```bash
+   set -eu
+   cd "$HOME/repositories/zynko"
+   active=21f7e3c6c5682e892667bc8d2313e5d7556baa0a
+   candidate=$(git rev-parse HEAD)
+   test "$candidate" = "$(git rev-parse origin/main)"
+   path=app/Support/InboxPdfThumbnail.php
+   test "$(git diff --name-only --no-renames --diff-filter=D "$active" "$candidate")" = "$path"
+   hash=$(git show "$active:$path" | sha256sum | cut -d ' ' -f 1)
+   test "$hash" = "$(sha256sum "$HOME/public_html/zynkocloud.app/$path" | cut -d ' ' -f 1)"
+   umask 077
+   plans="$HOME/credentials/zynko/deletion-plans"
+   mkdir -p -m 700 "$plans"
+   test ! -L "$plans"
+   test "$(stat -c '%u:%a' "$plans")" = "$(id -u):700"
+   (set -C; printf '{"active":"%s","candidate":"%s","deletions":[{"path":"%s","sha256":"%s","reason":"Retiro aprobado de miniaturas automáticas del editor"}]}\n' \
+     "$active" "$candidate" "$path" "$hash" > "$plans/$candidate.json")
+   ```
+
+2. Respalda y verifica el respaldo de la base. Con los escritores pausados según el procedimiento vigente, aplica en la base ZYNKO únicamente el bloque desde `-- Inbox saved classifications.` hasta el final del delta revisado de esta ventana, con phpMyAdmin de la cuenta o su cliente privado. El siguiente comando imprime el bloque para revisión y ejecución en la base seleccionada. Crea `inbox_saved_views` y agrega `contact_categories.inbox_stage`. Conserva `allow_additive=false` y la configuración privada existente.
+
+   ```bash
+   sed -n '/^-- Inbox saved classifications\.$/,$p' database/upgrade-omnichannel.sql
+   bash bin/cpanel-deploy.sh --check-candidate
+   ```
+
+   Si el preflight indica que `vendor` falta o no coincide con el lock, prepara las dependencias de Staging con `/opt/cpanel/ea-php85/root/usr/bin/php "$HOME/bin/composer" install --no-dev --no-interaction --prefer-dist --no-plugins --no-scripts` y repite el diagnóstico.
+
+3. Una vez aplicado el bloque y aprobado el diagnóstico, cierra la ventana manual siguiendo el procedimiento vigente. Sin cambiar HEAD, pulsa **Deploy HEAD Commit**. El publicador valida entorno y base, guarda los bytes anteriores en el respaldo privado, verifica su huella antes de retirar el archivo y comprueba que no quede en el sitio. Tras activar, compara por HTTPS el conjunto firmado y el contenido de los siete recursos de Bandeja, además de comprobar PHP y WSS. Confirma el mismo SHA en el resultado y **Last Deployed SHA**.
+4. Si se rechaza la solicitud, revisa `ZYNKO diagnóstico` y el ID en la salida de cPanel. Ante un rescate, espera su resultado firmado antes de reintentar. El rescate recupera el archivo retirado y su modo cuando sigue siendo seguro restaurarlo. Conserva el bloque SQL aditivo, los datos posteriores y el respaldo de la ventana. Para cambiar de candidato o de SHA activo, revisa y autoriza un nuevo plan. El plan puede quedar en el directorio privado para auditoría.
+
+**English.** Update staging, compare the new approved HEAD and active commit, and have the cPanel owner create the private SHA-specific plan above. Back up the database, pause writers, apply the official saved-classifications block and run `bash bin/cpanel-deploy.sh --check-candidate`. Close the manual window before clicking **Deploy HEAD Commit**. Check the signed receipt, deployed SHA and HTTPS asset verification. Review the signed launcher diagnostic before retrying any rejected or recovered release.

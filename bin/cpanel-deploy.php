@@ -22,6 +22,12 @@ class ZynkoCpanelDeployment
     private string $dumpBinary;
     private string $tarBinary;
     private ?string $currentJob=null;
+    private string $origin='';
+
+    private function deletionPlans(): string
+    {
+        return releaseTarget($this->home,'credentials/zynko/deletion-plans');
+    }
 
     public function __construct(private string $source,private string $live,private string $home,private array $env,private array $policy)
     {
@@ -96,6 +102,7 @@ class ZynkoCpanelDeployment
             if($onlyRecovery)return;
             [$sha,$from,$to,$origin,$active]=$this->identify();
             if($approved!==null&&!hash_equals($approved,$sha))throw new DomainException('El HEAD de Staging cambió desde la solicitud.');
+            $this->origin=$origin;
             $diagnose=($this->policy['diagnose_only']??false);
             if(!is_bool($diagnose))throw new DomainException('diagnose_only debe ser booleano.');
             $profile=$this->changeProfile($origin,$sha);
@@ -106,7 +113,7 @@ class ZynkoCpanelDeployment
                 $manifest=json_decode(releaseRead($this->jobPath($active).'/release.json'),true,512,JSON_THROW_ON_ERROR);
                 foreach($manifest['entries'] as $path=>$entry){
                     $target=releaseTarget($this->live,$path);
-                    if(!is_file($target)||hash_file('sha256',$target)!==$entry['new'])throw new DomainException('El archivo activo difiere del plan verificado: '.$path);
+                    if(releaseFileHash($target)!==$entry['new'])throw new DomainException('El archivo activo difiere del plan verificado: '.$path);
                 }
                 $this->ready($to,$active['entry'],$active['ws']);
                 if(!$same){
@@ -118,6 +125,8 @@ class ZynkoCpanelDeployment
                 echo "OK $to $sha verificado sin publicar archivos.\n";
                 return;
             }
+            $db=$this->database();
+            $steps=$this->reviewCandidate($db,$sha,$from,$origin);
             $job=$this->private.'/'.gmdate('Ymd-His').'-'.substr($sha,0,12).'-'.bin2hex(random_bytes(3));
             if(!mkdir($job,0700))throw new RuntimeException('Directorio de ventana');
             $this->currentJob=$job;
@@ -129,9 +138,7 @@ class ZynkoCpanelDeployment
             $this->dependencies($job);
             $this->required([PHP_BINARY,$this->source.'/bin/security-preflight.php','--runtime-only'],'preflight de entorno');
             $this->required([PHP_BINARY,$this->live.'/bin/security-preflight.php'],'preflight del sitio actual');
-            $db=$this->database();
             if(ZynkoDeploymentMigrations::setting($db,'crypto_credentials_v2')!=='1')throw new DomainException('El recifrado histórico requiere una ventana especial.');
-            $steps=ZynkoDeploymentMigrations::plan($db,$this->source,$this->live,$from,$this->policy['allow_additive']);
             if(version_compare($to,'2.31.188','>=')){
                 ZynkoDeploymentMigrations::verifyManualInboxTrace($db);
                 $db->exec('SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci');
@@ -252,10 +259,38 @@ class ZynkoCpanelDeployment
         if($origin===null)throw new DomainException('La versión activa no tiene un origen verificable.');
         $origin=trim(releaseGit($this->source,'rev-parse','--verify',$origin.'^{commit}'));
         if(trim(releaseGit($this->source,'merge-base',$origin,$sha))!==$origin)throw new DomainException('El candidato no desciende de la versión activa.');
-        if(trim(releaseGit($this->source,'diff','--name-only','--diff-filter=D','--no-renames',$origin,$sha,'--','app','bin','database','public','routes','websocket','bridge'))!==''){
-            throw new DomainException('La versión contiene eliminaciones de archivos de aplicación que requieren un plan revisado.');
-        }
         return [$sha,$from,$to,$origin,$active];
+    }
+
+    private function reviewCandidate(PDO $db,string $sha,string $from,string $origin): array
+    {
+        $errors=[];$steps=[];
+        try {
+            ReleaseDeletions::review($this->source,$this->live,$this->deletionPlans(),$origin,$sha);
+        } catch (RuntimeException|DomainException $error) {
+            $errors[]=$this->reason($error);
+        }
+        try {
+            $steps=ZynkoDeploymentMigrations::plan($db,$this->source,$this->live,$from,$this->policy['allow_additive']);
+        } catch (RuntimeException|DomainException $error) {
+            $errors[]=$this->reason($error);
+        }
+        if($errors)throw new DomainException(implode(' | ',$errors));
+        if(is_file($this->source.'/app/Support/InboxAssets.php')){
+            $this->required([PHP_BINARY,'-r','require $argv[1]."/app/Support/InboxAssets.php"; InboxAssets::hashes($argv[1]);',
+                $this->source],'recursos de Bandeja del candidato');
+        }
+        return $steps;
+    }
+
+    public function checkCandidate(string $sha): void
+    {
+        [$head,$from,,$origin]=$this->identify();
+        if($sha!==$head)throw new DomainException('El HEAD de Staging cambió desde la verificación.');
+        $this->reviewCandidate($this->database(),$sha,$from,$origin);
+        $this->verifyHandlers($origin);
+        $this->required([PHP_BINARY,$this->source.'/bin/security-preflight.php','--runtime-only'],'preflight de entorno');
+        echo "OK SHA=$sha origen=$origin. Eliminaciones, SQL, handlers y entorno verificados. HTTPS se verifica tras activar.\n";
     }
 
     protected function candidateCommit(): string { return trim(releaseGit($this->source,'rev-parse','HEAD')); }
@@ -555,7 +590,9 @@ class ZynkoCpanelDeployment
     protected function publish(string $phase,string $job,string $sha): void
     {
         $drain=$phase==='rollback'?$this->policy['drain_seconds']:0;
-        $this->required([PHP_BINARY,$this->source.'/bin/cpanel-release.php',$phase,$this->live,$job,$sha,(string)$drain],'publicador '.$phase,180+$drain);
+        $arguments=[PHP_BINARY,$this->source.'/bin/cpanel-release.php',$phase,$this->live,$job,$sha,(string)$drain];
+        if($phase==='prepare')array_push($arguments,$this->origin,$this->deletionPlans());
+        $this->required($arguments,'publicador '.$phase,180+$drain);
     }
 
     private function workerChecks(string $job,string $version,?string $entry): bool
@@ -653,7 +690,11 @@ class ZynkoCpanelDeployment
             $closeCode=proc_close($process);
             $code=$status['exitcode']>=0?$status['exitcode']:$closeCode;
             rewind($errors);
-            $diagnostic=$this->childDiagnostic((string)stream_get_contents($errors,8192));
+            $stderr=(string)stream_get_contents($errors,8192);
+            $diagnostic=$this->childDiagnostic($stderr);
+            if(($args[1]??null)===$this->source.'/bin/cpanel-release.php' && preg_match('/^ERROR (.+)\R?$/D',$stderr,$detail)){
+                $diagnostic=ReleaseMailbox::safeMessage($detail[1]);
+            }
             if($timedOut){
                 $code=124;
                 $diagnostic='tiempo de espera agotado';
@@ -728,7 +769,7 @@ if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;
 
 try{
     $operation=$argv[1]??'--deploy';
-    if(!in_array($operation,['--deploy','--recover','--enroll-writers','--consume','--check-executor'],true))throw new DomainException('Operación de despliegue no válida.');
+    if(!in_array($operation,['--deploy','--recover','--enroll-writers','--consume','--check-executor','--check-candidate'],true))throw new DomainException('Operación de despliegue no válida.');
     if(PHP_OS_FAMILY!=='Linux'||!function_exists('posix_geteuid')||posix_geteuid()===0)throw new DomainException('Ejecuta desde la cuenta cPanel de ZYNKO, sin root.');
     if(PHP_VERSION_ID<80513||PHP_VERSION_ID>=80600||realpath(PHP_BINARY)!==realpath('/opt/cpanel/ea-php85/root/usr/bin/php'))throw new DomainException('WEB01 requiere el PHP 8.5 autorizado de EasyApache.');
     $home=releasePath((string)getenv('HOME'));
@@ -767,6 +808,10 @@ try{
             if(releaseGit($source,'status','--porcelain','--untracked-files=normal')!=='')throw new DomainException('Staging contiene cambios locales.');
             exit($queue->submit($authorizedHead()));
         }
+        if($operation==='--check-candidate'){
+            $deployment->checkCandidate($authorizedHead());
+            exit(0);
+        }
         if($operation==='--check-executor'){
             $authorizedHead();
             (new ZynkoCpanelWriterContract($dir,$source,$live,$env['DB_DATABASE']))->verify($policy['drain_seconds']);
@@ -790,6 +835,7 @@ try{
         },fn()=>$deployment->execute(true,null,false)));
     }
 }catch(Throwable $error){
-    fwrite(STDERR,'ERROR '.(($error instanceof RuntimeException||$error instanceof DomainException)?$error->getMessage():'configuración o publicación no verificable').PHP_EOL);
+    $diagnostic=ReleaseMailbox::diagnostic($error);
+    fwrite(($operation??null)==='--deploy'?STDOUT:STDERR,'ERROR '.$diagnostic.PHP_EOL);
     exit(1);
 }

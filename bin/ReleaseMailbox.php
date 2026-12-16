@@ -43,6 +43,20 @@ final class ReleaseMailbox
         return $data;
     }
 
+    public static function safeMessage(string $message): string
+    {
+        if (strlen($message)>1600 || !preg_match("~^[\\p{L}\\p{N} .,:;_*/()|¿?¡!+'%-]+$~uD",$message)
+            || preg_match('~(?:^|\s)(?:/[\w.]|[a-z]:/)|://|[a-f0-9]{64}|\bBearer\b~i',$message)) {
+            return 'Diagnóstico reservado. Consulta el registro privado del ejecutor.';
+        }
+        return $message;
+    }
+
+    public static function diagnostic(Throwable $error): string
+    {
+        return $error instanceof DomainException ? self::safeMessage($error->getMessage()) : 'Error interno del ejecutor. Consulta su registro privado.';
+    }
+
     public function submit(string $sha): int
     {
         if (!preg_match('/^[a-f0-9]{40}$/D', $sha)) throw new DomainException('SHA inválido.');
@@ -59,11 +73,16 @@ final class ReleaseMailbox
         while (hrtime(true) - $start < 1650e9) {
             clearstatcache();
             if (is_file($receipt)) {
-                [$kind,$original,$code] = $this->read($receipt);
+                $result=$this->read($receipt);
+                [$kind,$original,$code] = $result;
                 if ($kind !== 'result' || $original !== $request || !in_array($code,[0,1,75],true)) {
                     throw new DomainException('Resultado ajeno o inválido.');
                 }
                 echo "ZYNKO SHA=$sha id=$id resultado=$code".PHP_EOL;
+                if ($code!==0) {
+                    $detail=$result[3]??null;
+                    echo 'ZYNKO diagnóstico: '.(is_string($detail)?self::safeMessage($detail):'Consulta el registro privado del ejecutor.').PHP_EOL;
+                }
                 return $code;
             }
             if (time() > $request[3]+65 && is_file($this->dir.'/request.json')) {
@@ -106,17 +125,20 @@ final class ReleaseMailbox
             throw new DomainException('Solicitud ya procesada.');
         }
         $code = 75;
+        $detail='Solicitud interrumpida o vencida. Verifica el estado del ejecutor antes de reintentar.';
         if (!$interrupted && $at <= time() && time()-$at <= 60) {
             try {
                 echo "ZYNKO SHA=$sha id=$id".PHP_EOL;
                 $publish($sha);
                 $code = 0;
+                $detail=null;
             } catch (Throwable $e) {
                 $code = 1;
-                fwrite(STDERR, ($e instanceof DomainException ? $e->getMessage() : 'Error interno del ejecutor').PHP_EOL);
+                $detail=self::diagnostic($e);
+                fwrite(STDERR,$detail.PHP_EOL);
             }
         }
-        $this->write($receipt, ['result',$request,$code]);
+        $this->write($receipt, ['result',$request,$code,$detail]);
         releaseRemove($claim);
         return $code;
     }

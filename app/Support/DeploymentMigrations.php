@@ -181,16 +181,24 @@ final class ZynkoDeploymentMigrations
                 'SELECT attachment_index FROM channel_message_receipts WHERE 1=0',
             ]],
             ['manual_inbox_views_sha256',$viewsStart,false,[
-                'SELECT tenant_id,owner_id,team_id,filters FROM inbox_saved_views WHERE 1=0',
+                'SELECT id,tenant_id,owner_id,team_id,name,visibility,filters,position FROM inbox_saved_views WHERE 1=0',
                 'SELECT inbox_stage FROM contact_categories WHERE 1=0',
             ]],
         ];
+        $missing=[];
         foreach($recentSections as [$key,$start,$end,$checks]){
             if(!isset($manifest[$key]))continue;
             $section=$start===false?'':substr($newSql,$start,$end===false?null:$end-$start);
             if(!$section||!hash_equals($manifest[$key],hash('sha256',$section)))
-                throw new DomainException('Cambió el delta manual de Web Chat, Clientes o autenticación.');
-            foreach($checks as $check)$db->query($check);
+                throw new DomainException('La huella del bloque SQL manual no coincide: '.$key.'.');
+            foreach($checks as $check){
+                try{
+                    $db->query($check);
+                }catch(PDOException $error){
+                    if(!in_array((string)$error->getCode(),['42S02','42S22'],true))throw $error;
+                    $missing[$key]=true;
+                }
+            }
             $expectedTail.=$section;
             if(str_contains($oldSql,$section))$historicalTail.=$section;
             else ++$newSteps;
@@ -201,6 +209,25 @@ final class ZynkoDeploymentMigrations
             ||$newSql!==$base.$expectedTail||$oldSql!==$base.$historicalTail
             ||($oldSchema!==$newSchema&&$newSteps===0)){
             throw new DomainException('El SQL histórico cambió o el esquema no tiene pasos compatibles declarados.');
+        }
+        if($missing){
+            $labels=array_map(static fn(string $key):string=>$key==='manual_inbox_views_sha256'
+                ? 'Inbox saved classifications (inbox_saved_views, contact_categories.inbox_stage)' : $key,array_keys($missing));
+            throw new DomainException('Aplica primero el bloque manual de database/upgrade-omnichannel.sql: '.implode(', ',$labels).'.');
+        }
+        if(isset($manifest['manual_inbox_views_sha256'])){
+            $index=$db->query("SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',')
+                FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='inbox_saved_views'
+                AND INDEX_NAME='idx_inbox_saved_scope'")->fetchColumn();
+            $relations=$db->query("SELECT GROUP_CONCAT(CONCAT(k.COLUMN_NAME, ':', k.REFERENCED_TABLE_NAME, '.', k.REFERENCED_COLUMN_NAME)
+                ORDER BY k.COLUMN_NAME SEPARATOR ',') FROM information_schema.KEY_COLUMN_USAGE k
+                JOIN information_schema.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA=k.CONSTRAINT_SCHEMA
+                AND r.TABLE_NAME=k.TABLE_NAME AND r.CONSTRAINT_NAME=k.CONSTRAINT_NAME
+                WHERE k.TABLE_SCHEMA=DATABASE() AND k.TABLE_NAME='inbox_saved_views'
+                AND k.REFERENCED_TABLE_SCHEMA=DATABASE() AND r.DELETE_RULE='CASCADE'")->fetchColumn();
+            if($index!=='tenant_id,position,id'||$relations!=='owner_id:users.id,team_id:teams.id,tenant_id:tenants.id'){
+                throw new DomainException('Inbox saved classifications: índice o relaciones de inbox_saved_views no coinciden con el SQL oficial.');
+            }
         }
         if($pending){
             if(!$authorized)throw new DomainException('Hay migraciones sin autorización aditiva en la política privada de cPanel.');

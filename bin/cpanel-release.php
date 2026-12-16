@@ -4,6 +4,7 @@ declare(strict_types=1);
 // File publication primitives used by the cPanel orchestrator and recovery.
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 umask(0077);
+require_once __DIR__.'/ReleaseDeletions.php';
 
 function releasePath(string $path): string
 {
@@ -63,6 +64,21 @@ function releaseRead(string $path): string
 
 function releaseGit(string $root, string ...$args): string
 {
+    return releaseGitRun($root, [0], ...$args);
+}
+
+function releaseFileHash(string $path): ?string
+{
+    clearstatcache(true, $path);
+    if (!is_link($path) && !file_exists($path)) return null;
+    if (is_link($path) || !is_file($path) || ($hash = hash_file('sha256', $path)) === false) {
+        throw new RuntimeException('No se pudo verificar un archivo regular: '.basename($path));
+    }
+    return $hash;
+}
+
+function releaseGitRun(string $root, array $accepted, string ...$args): string
+{
     $git='git';
     if(PHP_OS_FAMILY==='Linux'){
         $git='';
@@ -91,7 +107,7 @@ function releaseGit(string $root, string ...$args): string
         }while(true);
         $closed=proc_close($process);
         $code=$status['exitcode']>=0?$status['exitcode']:$closed;
-        if($code!==0||$status['signaled'])throw new RuntimeException('No se pudo verificar Git (estado '.$code.').');
+        if(!in_array($code,$accepted,true)||$status['signaled'])throw new RuntimeException('No se pudo verificar Git (estado '.$code.').');
         rewind($out);
         $result=stream_get_contents($out);
         if($result===false)throw new RuntimeException('No se pudo leer la salida de Git.');
@@ -142,9 +158,9 @@ function releaseErrorDocument(): string
 if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;
 
 try {
-    [$command, $liveInput, $jobInput, $approved, $drainInput] = array_pad(array_slice($argv, 1), 5, '');
+    [$command, $liveInput, $jobInput, $approved, $drainInput, $origin, $plans] = array_pad(array_slice($argv, 1), 7, '');
     if (!in_array($command, ['prepare','freeze','publish','verify','resume','rollback'], true) || $liveInput === '' || $jobInput === '') {
-        throw new RuntimeException('Uso: cpanel-release.php prepare|freeze|publish|verify|resume|rollback DOCUMENTROOT DIRECTORIO_PRIVADO [COMMIT]');
+        throw new RuntimeException('Uso: cpanel-release.php FASE DOCUMENTROOT DIRECTORIO_PRIVADO SHA [DRENAJE [SHA_ACTIVO DIRECTORIO_PLANES]]');
     }
     $source = releasePath(dirname(__DIR__));
     $drain=$drainInput===''?0:filter_var($drainInput,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>180]]);
@@ -172,10 +188,13 @@ try {
     if ($command === 'prepare') {
         if (is_file($statePath) || is_file($maintenance)) throw new RuntimeException('Usa un directorio de respaldo nuevo y un sitio sin ventana activa.');
         $commit = trim(releaseGit($source, 'rev-parse', 'HEAD'));
+        if ($commit !== $approved) throw new DomainException('El HEAD cambió antes de preparar la publicación.');
         if (releaseGit($source, 'status', '--porcelain', '--untracked-files=normal') !== '') throw new RuntimeException('El checkout candidato debe estar limpio.');
         foreach (explode("\0",releaseGit($source,'ls-files','-v','-z')) as $tracked) {
             if ($tracked!=='' && $tracked[0]!=='H') throw new RuntimeException('El checkout tiene archivos excluidos o con estado especial.');
         }
+        $deletions = ReleaseDeletions::review($source, $live, $plans, $origin, $commit);
+        ReleaseDeletions::verifyComposer($source, $deletions);
         $paths = array_filter(explode("\0", releaseGit($source,'ls-files','-z')), static fn(string $path): bool =>
             preg_match('~^(?:app/|bin/|database/|docs/|public/|routes/|websocket/|bridge/whatsapp-qr/|index\.php$|\.htaccess$|composer\.(?:json|lock)$|README\.md$|robots\.txt$|sitemap\.xml$)~D', $path)
             && !preg_match('~(?:^|/)(?:\.env[^/]*|\.user\.ini|php\.ini|uploads|logs|sessions|node_modules|storage|\.git)(?:/|$)~i', $path));
@@ -199,7 +218,15 @@ try {
             releaseWrite(releaseTarget($job,'candidate/'.$path),$bytes);
             if ($original!==null) releaseWrite(releaseTarget($job,'before/'.$path),$original);
         }
-        $state = ['live'=>$live,'commit'=>$commit,'phase'=>'prepared','entries'=>$entries];
+        foreach ($deletions as $path=>$hash) {
+            $target = releaseTarget($live,$path);
+            $original = releaseRead($target);
+            $mode = fileperms($target);
+            if ($mode===false || hash('sha256',$original) !== $hash) throw new DomainException('El archivo a retirar cambió durante la preparación: '.$path);
+            $entries[$path] = ['old'=>$hash,'new'=>null,'mode'=>$mode&0777];
+            releaseWrite(releaseTarget($job,'before/'.$path),$original);
+        }
+        $state = ['live'=>$live,'commit'=>$commit,'origin'=>$origin,'phase'=>'prepared','entries'=>$entries];
     } else {
         $state = json_decode(releaseRead($statePath),true,512,JSON_THROW_ON_ERROR);
         if ($state['live'] !== $live || !hash_equals($state['commit'],$approved)) throw new RuntimeException('Confirma el commit completo del plan aprobado.');
@@ -217,7 +244,7 @@ try {
             $which=$phase==='prepared'?'before':'candidate';
             foreach ($entries as $path=>$entry) {
                 $target=releaseTarget($live,$path);
-                if ((is_file($target)?hash_file('sha256',$target):null) !== $entry[$revision]) throw new RuntimeException('El sitio cambió desde el plan: '.$path);
+                if (releaseFileHash($target) !== $entry[$revision]) throw new RuntimeException('El sitio cambió desde el plan: '.$path);
             }
             // Save the phase first so an interrupted freeze can be rolled back.
             $state['phase']=$phase==='prepared'?'frozen':'refrozen';
@@ -235,8 +262,8 @@ try {
                 throw new RuntimeException('La publicación requiere mantenimiento activo.');
             }
             foreach ($entries as $path=>$entry) {
-                if (hash_file('sha256',releaseTarget($job,'candidate/'.$path))!==$entry['new'] ||
-                    ($entry['old']!==null && hash_file('sha256',releaseTarget($job,'before/'.$path))!==$entry['old'])) {
+                if (releaseFileHash(releaseTarget($job,'candidate/'.$path))!==$entry['new'] ||
+                    ($entry['old']!==null && releaseFileHash(releaseTarget($job,'before/'.$path))!==$entry['old'])) {
                     throw new RuntimeException('El candidato o su respaldo cambió: '.$path);
                 }
             }
@@ -244,9 +271,18 @@ try {
             releaseWrite($statePath,json_encode($state,JSON_THROW_ON_ERROR));
             $publishEntries=array_diff_key($entries,$gates)+array_intersect_key($entries,$gates);
             foreach ($publishEntries as $path=>$entry) {
+                $target=releaseTarget($live,$path);
+                if ($entry['new']===null) {
+                    $current=releaseFileHash($target);
+                    if ($phase==='publishing' && $current===null) continue;
+                    if ($current!==$entry['old']) throw new RuntimeException('Cambió el archivo a retirar: '.$path);
+                    releaseRemove($target);
+                    if (releaseFileHash($target)!==null) throw new RuntimeException('El archivo retirado aún está presente: '.$path);
+                    continue;
+                }
                 $bytes=releaseRead(releaseTarget($job,'candidate/'.$path));
                 if (hash('sha256',$bytes)!==$entry['new']) throw new RuntimeException('Candidato alterado: '.$path);
-                releaseWrite(releaseTarget($live,$path),isset($gates[$path])?$gates[$path].$bytes.$errorDocument:$bytes,$entry['mode'],0755);
+                releaseWrite($target,isset($gates[$path])?$gates[$path].$bytes.$errorDocument:$bytes,$entry['mode'],0755);
             }
             $state['phase']='published';
         } elseif ($command === 'rollback') {
@@ -269,6 +305,9 @@ try {
                     if (isset($gates[$path])) continue;
                     $target=releaseTarget($live,$path);
                     if ($entry['old']===null) { releaseRemove($target); continue; }
+                    if ($entry['new']===null && !in_array(releaseFileHash($target),[null,$entry['old']],true)) {
+                        throw new RuntimeException('Un archivo ajeno ocupa la ruta a restaurar: '.$path);
+                    }
                     $bytes=releaseRead(releaseTarget($job,'before/'.$path));
                     if (hash('sha256',$bytes)!==$entry['old']) throw new RuntimeException('Respaldo alterado: '.$path);
                     releaseWrite($target,$bytes,$entry['mode'],0755);
@@ -281,8 +320,12 @@ try {
             $revision=$phase==='published'?'new':'old';
             foreach ($entries as $path=>$entry) {
                 $target=releaseTarget($live,$path);
+                if (!isset($gates[$path])) {
+                    if (releaseFileHash($target)!==$entry[$revision]) throw new RuntimeException('Archivo publicado o restaurado no coincide: '.$path);
+                    continue;
+                }
                 $current=is_file($target)?releaseRead($target):null;
-                if (isset($gates[$path]) && $current!==null && str_starts_with($current,$gates[$path]) && str_ends_with($current,$errorDocument)) {
+                if ($current!==null && str_starts_with($current,$gates[$path]) && str_ends_with($current,$errorDocument)) {
                     $current=substr($current,strlen($gates[$path]),-strlen($errorDocument));
                 }
                 if (($current===null?null:hash('sha256',$current))!==$entry[$revision]) {

@@ -74,6 +74,7 @@
 - Proteger diagnósticos y operaciones técnicas con autorización de plataforma, CSRF y auditoría. No aceptar comandos arbitrarios o destinos de monitoreo libres desde el navegador.
 - Usar PHP CLI para WebSocket. Verificar PID, propietario y ruta del servicio antes de finalizar procesos. Confirmar la identidad de ZYNKO mediante el handshake del protocolo y distinguir el estado interno de la salud del proxy público.
 - Ejecutar el preflight obligatorio en un candidato separado antes de activar una versión. Preservar los manejadores PHP de cPanel, VirtualHosts, configuración privada y claves. Mantener respaldo verificable y ruta de reversión. No automatizar cambios globales del servidor.
+- Autorizar eliminaciones de código en WEB01 mediante un plan privado por SHA, revisado por el propietario de cPanel. El plan debe coincidir con el SHA activo, el diff y la huella de cada archivo. Verificar referencias de ejecución, respaldo, ausencia en el sitio y restauración. Preservar archivos persistentes y secretos y comprobar previamente los bloques SQL manuales sin modificar `allow_additive`.
 - Mantener la recepción, persistencia e idempotencia de webhooks independientes de WebSocket. Validar el refresco alternativo de la Bandeja.
 - Acotar los monitoreos a destinos autorizados, métricas tipadas y tiempos definidos. Validar firmas, vigencia y aislamiento de agentes. Deduplicar incidencias y alertas por transición. Mantener un supervisor y un canal de alerta independientes para detectar la caída total de WEB01.
 
