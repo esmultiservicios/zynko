@@ -118,6 +118,8 @@ final class ZynkoRuntimeRequirements
                 $expected=['account_authenticators'=>['secret_envelope','last_step'],'account_recovery_codes'=>['consumed_at'],
                     'account_whatsapp_methods'=>['preferred','phone_envelope'],
                     'channel_message_receipts'=>['attachment_index'],
+                    'contact_categories'=>['inbox_stage'],
+                    'inbox_saved_views'=>['tenant_id','owner_id','team_id','visibility','filters','position'],
                     'account_whatsapp_challenges'=>['binding_hash','nonce','digest','target_envelope','expires_at','resend_after','attempts','state'],
                     'account_recognized_devices'=>['token_hash','expires_at'],'channel_webhook_health'=>['last_received_at','last_reason'],'channel_webhook_batches'=>['received_at','details_json'],
                     'password_reset_tokens'=>['token_hash','expires_at','used_at'],

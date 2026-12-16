@@ -1,7 +1,7 @@
 {
     "baseline_sha256": "3e5d99300da19eab5e21c3d2971a0760ca6b0fb16cf5277a629fa346d1827e5a",
-    "upgrade_sha256": "fc2b467cf24d8e9786168b89f030f6eaccbbf0c9082d4866d400c7b5116bef23",
-    "schema_sha256": "6c5222f4cc4d52b660c9fda93287c28af274d3f699ce45d63d01df3c382063ef",
+    "upgrade_sha256": "0a4b87251d3ba90565e17e20fa5ea10c475b418febab36e843117252c6fa1308",
+    "schema_sha256": "77672df1091f9eef50da62b6dc4460782fe121a0e180032ad2921d99f87e29f6",
     "steps": [],
     "manual_coexistence_sha256": "285911ced32e51c7dbc46ca0da2059b64871c7835c7c6ca957e44359c7e0be34",
     "manual_inbox_trace_sha256": "ecfb0ac1d7e4283348ec08c778a15bef5f121b87af86279c983ece236381a1e0",
@@ -16,5 +16,6 @@
     "manual_webchat_universal_sha256": "eb71f53400ad86977d9fcd065e3ab49cf4f32d0ed71025d0b5cb875e56505fd3",
     "manual_client_directory_sha256": "6e60bac2baecd57962c0a1c0c81e8ca2a1ad67102c9ea3f9bca12a8e045b8740",
     "manual_whatsapp_2fa_sha256": "7795726d532055e651afe3e4818874961e272c0410eedea7fb405e50b67486bf",
-    "manual_inbox_composer_sha256": "6ac0df5db70e6062abee8e35fba7ee63622a089863b0eb1c3262265ac3867030"
+    "manual_inbox_composer_sha256": "6ac0df5db70e6062abee8e35fba7ee63622a089863b0eb1c3262265ac3867030",
+    "manual_inbox_views_sha256": "9e23fa4437749d9b500ef8a080d73872cf9d1edf9553661b0286bf31bfdaddba"
 }

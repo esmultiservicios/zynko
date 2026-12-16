@@ -412,7 +412,7 @@ CREATE TABLE IF NOT EXISTS nivo_learning_queue (
 CREATE TABLE nivo_rules (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,name VARCHAR(160) NOT NULL,keywords VARCHAR(500) NOT NULL,response TEXT NOT NULL,priority INT NOT NULL DEFAULT 100,active TINYINT(1) NOT NULL DEFAULT 1,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX idx_nivo_rules_tenant(tenant_id,active,priority)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- CRM ligero de contactos y seguimiento
-CREATE TABLE IF NOT EXISTS contact_categories (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, name VARCHAR(80) NOT NULL, color VARCHAR(20) NULL, active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uq_contact_category(tenant_id,name));
+CREATE TABLE IF NOT EXISTS contact_categories (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, name VARCHAR(80) NOT NULL, color VARCHAR(20) NULL, active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, inbox_stage TINYINT(1) NOT NULL DEFAULT 0, UNIQUE KEY uq_contact_category(tenant_id,name));
 CREATE TABLE IF NOT EXISTS contact_category_map (contact_id BIGINT UNSIGNED NOT NULL, category_id BIGINT UNSIGNED NOT NULL, PRIMARY KEY(contact_id,category_id));
 CREATE TABLE IF NOT EXISTS conversation_category_map (conversation_id BIGINT UNSIGNED NOT NULL, category_id BIGINT UNSIGNED NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(conversation_id,category_id), INDEX idx_conversation_category(category_id,conversation_id));
 CREATE TABLE IF NOT EXISTS conversation_followups (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL, conversation_id BIGINT UNSIGNED NULL, contact_id BIGINT UNSIGNED NULL, scheduled_zone VARCHAR(64) NULL, request_key CHAR(32) CHARACTER SET ascii NULL, replaces_id BIGINT UNSIGNED NULL, follow_up_at DATETIME NOT NULL, status ENUM('pending','done','cancelled') NOT NULL DEFAULT 'pending', note VARCHAR(500) NULL, created_by BIGINT UNSIGNED NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, commercial_context JSON NULL, UNIQUE KEY uq_followup_request(tenant_id,request_key), INDEX idx_followup_contact(tenant_id,contact_id,status,follow_up_at), INDEX(tenant_id,status,follow_up_at));
@@ -1501,3 +1501,14 @@ CREATE TABLE IF NOT EXISTS email_api_events (
  KEY idx_email_event_request (request_row_id,id),
  CONSTRAINT fk_email_event_request FOREIGN KEY (request_row_id) REFERENCES email_api_requests(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS inbox_saved_views (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
+ owner_id BIGINT UNSIGNED NOT NULL, team_id BIGINT UNSIGNED NULL, name VARCHAR(80) NOT NULL,
+ visibility ENUM('personal','team','company') NOT NULL DEFAULT 'personal', filters JSON NOT NULL,
+ position INT UNSIGNED NOT NULL,
+ INDEX idx_inbox_saved_scope(tenant_id,position,id),
+ FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
+ FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE,
+ FOREIGN KEY(team_id) REFERENCES teams(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

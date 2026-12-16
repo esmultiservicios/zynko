@@ -90,7 +90,7 @@ function zynkoNotifyPasswordChanged(int $userId): void {
   }catch(Throwable $e){error_log('ZYNKO: error al procesar aviso de contraseña actualizada.');}
 }
 function jsonOut(bool $ok,string $message,array $data=[]): never {
-  if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && ($_POST['action']??'')!=='inbox_composer_draft'){try{
+  if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && !in_array($_POST['action']??'',['inbox_composer_draft','inbox_view_catalog'],true)){try{
     $action=(string)($_POST['action']??'');
     $auditData=$action==='message_send'?array_intersect_key($data,['message_id'=>true]):$data;
     $auditMessage=$action==='message_send'?($ok?'Envío registrado.':'El envío requiere revisión.'):$message;
@@ -1525,7 +1525,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
   $operationalActions=[
    'channels'=>['threads_oauth_start','threads_sync','threads_insights','threads_publish','channel_save','channel_validate','channel_qr_start','channel_templates_list','channel_template_create','channel_template_update','channel_template_delete','channel_qr_pair','channel_qr_unlink','channel_x_start','channel_metrics','channel_cloud_register','channel_disconnect'],
    'webchat'=>['webchat_widget_save','webchat_preview_save','webchat_preview_reset','webchat_installation_add','webchat_installation_update','webchat_installation_toggle','webchat_installation_delete'],
-   'inbox'=>['inbox_composer_draft','inbox_media_ai','attention_hold','identity_refresh','conversation_create','conversation_assign','conversation_auto_assign','conversation_bulk_action','conversation_mark_state','conversation_note_add','conversation_secure_delete','conversation_snapshot','message_send','inbox_message_retry','inbox_message_info','inbox_message_star','inbox_approved_templates','inbox_forward_targets','contact_update','contact_categories_save','contact_categories_list','category_add','followup_seen','followup_save','quick_reply_save','quick_reply_delete'],
+   'inbox'=>['inbox_view_catalog','inbox_view_change','inbox_composer_draft','inbox_media_ai','attention_hold','identity_refresh','conversation_create','conversation_assign','conversation_auto_assign','conversation_bulk_action','conversation_mark_state','conversation_note_add','conversation_secure_delete','conversation_snapshot','message_send','inbox_message_retry','inbox_message_info','inbox_message_star','inbox_approved_templates','inbox_forward_targets','contact_update','contact_categories_save','contact_categories_list','category_add','followup_seen','followup_save','quick_reply_save','quick_reply_delete'],
   ];foreach($operationalActions as $module=>$actions){if(in_array($action,$actions,true))zynkoPlanRequireModule($planCtx,$module);}
   if (($action === 'settings_save' || in_array($action,$moduleActions['automations'],true)
       || in_array($action,$operationalActions['webchat'],true))
@@ -2604,7 +2604,7 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
   if($action==='quick_reply_delete'){
    $id=max(1,(int)($_POST['quick_reply_id']??0));$q=$pdo->prepare('UPDATE quick_replies SET active=0 WHERE id=? AND tenant_id=?');$q->execute([$id,$tid]);if(!$q->rowCount())throw new RuntimeException('Respuesta rápida no encontrada.');jsonOut(true,'Respuesta rápida desactivada.');
   }
-  if($action==='inbox_preferences_save'){$channel=trim($_POST['channel_type']??'all');$assignment=trim($_POST['assignment_filter']??'all');$priority=trim($_POST['priority_filter']??'all');$category=max(0,(int)($_POST['category_id']??0));$state=trim($_POST['state_filter']??'active');$attention=trim($_POST['attention_filter']??'all');if(!in_array($assignment,['all','mine','unassigned'],true))$assignment='all';if(!in_array($priority,['all','normal','high','urgent'],true))$priority='all';if(!in_array($state,['active','resolved','archived'],true))$state='active';if(!in_array($attention,['all','unread','followup','waiting'],true))$attention='all';$pdo->prepare("INSERT INTO inbox_preferences(user_id,channel_type,assignment_filter,priority_filter,category_id,state_filter,attention_filter) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE channel_type=VALUES(channel_type),assignment_filter=VALUES(assignment_filter),priority_filter=VALUES(priority_filter),category_id=VALUES(category_id),state_filter=VALUES(state_filter),attention_filter=VALUES(attention_filter)")->execute([(int)$_SESSION['user']['id'],$channel,$assignment,$priority,$category,$state,$attention]);jsonOut(true,'Vista de bandeja guardada.');}
+  if($action==='inbox_preferences_save'){$channel=trim($_POST['channel_type']??'all');$assignment=trim($_POST['assignment_filter']??'all');$priority=trim($_POST['priority_filter']??'all');$category=max(0,(int)($_POST['category_id']??0));$state=trim($_POST['state_filter']??'active');$attention=trim($_POST['attention_filter']??'all');if(!in_array($assignment,['all','mine','unassigned'],true))$assignment='all';if(!in_array($priority,['all','normal','high','urgent'],true))$priority='all';if(!in_array($state,['active','resolved','archived'],true))$state='active';if(!in_array($attention,['all','unread','followup','waiting','unanswered'],true))$attention='all';$pdo->prepare("INSERT INTO inbox_preferences(user_id,channel_type,assignment_filter,priority_filter,category_id,state_filter,attention_filter) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE channel_type=VALUES(channel_type),assignment_filter=VALUES(assignment_filter),priority_filter=VALUES(priority_filter),category_id=VALUES(category_id),state_filter=VALUES(state_filter),attention_filter=VALUES(attention_filter)")->execute([(int)$_SESSION['user']['id'],$channel,$assignment,$priority,$category,$state,$attention]);jsonOut(true,'Vista de bandeja guardada.');}
   if($action==='conversation_bulk_action'){$ids=array_values(array_filter(array_unique(array_map('intval',$_POST['conversation_ids']??[]))));$op=$_POST['bulk_action']??'';if(!$ids)throw new RuntimeException('Selecciona al menos una conversación.');$ph=implode(',',array_fill(0,count($ids),'?'));$base=array_merge([$tid],$ids);if($op==='resolve'){$pdo->prepare("UPDATE conversations SET status='resolved' WHERE tenant_id=? AND api_only=0 AND deleted_at IS NULL AND id IN ($ph)")->execute($base);jsonOut(true,'Conversaciones resueltas.');}if($op==='archive'){$pdo->prepare("UPDATE conversations SET archived_at=NOW() WHERE tenant_id=? AND api_only=0 AND deleted_at IS NULL AND id IN ($ph)")->execute($base);jsonOut(true,'Conversaciones archivadas.');}if($op==='assign_me'){$args=array_merge([$uid=(int)$_SESSION['user']['id'],$tid],$ids);$pdo->prepare("UPDATE conversations SET assigned_user_id=?,status='open',archived_at=NULL WHERE tenant_id=? AND api_only=0 AND deleted_at IS NULL AND id IN ($ph)")->execute($args);jsonOut(true,'Conversaciones asignadas a ti.');}throw new RuntimeException('Acción masiva no válida.');}
   if($action==='conversation_create'){
    assertAuthCsrf();$result=InboxConversationService::create($pdo,$tid,$planCtx,$_POST);
@@ -2711,6 +2711,23 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    $old=zynkoRealtimeMessage($pdo,$tid,$mid);if($old)zynkoRealtimePublishSafe($pdo,$tid,'message.status',['conversation_id'=>$cid,'message_id'=>$mid,'message'=>$old],'message',(string)$mid);
    $sent=$gateway->dispatchQueued($tid,$retryId,$cid);$updated=zynkoRealtimeMessage($pdo,$tid,$retryId);
    jsonOut((bool)$sent[0],(string)$sent[1],['message'=>$updated,'original'=>$old]);
+  }
+  if(in_array($action,['inbox_view_catalog','inbox_view_change'],true)){
+   assertAuthCsrf();
+   if($action==='inbox_view_change'&&zynkoIsImpersonating()){http_response_code(403);jsonOut(false,'No autorizado.');}
+   require_once $root.'/app/Support/InboxViews.php';
+   $views=new InboxViews($pdo,$tid,(int)$_SESSION['user']['id']);
+   $q=$pdo->prepare('SELECT id,type,name FROM channels WHERE tenant_id=? ORDER BY type,name,id');$q->execute([$tid]);
+   $allowed=array_values(array_filter($q->fetchAll(PDO::FETCH_ASSOC),static fn(array $row)=>zynkoPlanAllowsChannel($planCtx,$row['type'])));
+   if($action==='inbox_view_change'){
+    $operation=(string)($_POST['operation']??'');
+    if($operation==='stages')$views->stages((array)($_POST['stage_ids']??[]));
+    else $views->mutate($operation,$_POST,array_column($allowed,'id'));
+    jsonOut(true,'Clasificaciones guardadas.');
+   }
+   $en=zynkoUiText('Cerrar')==='Close';
+   $groups=$views->catalog($allowed,InboxMessageTrace::zone($pdo,$tid),static fn($es,$english)=>$en?$english:$es);
+   jsonOut(true,'Clasificaciones.',['groups'=>$groups]);
   }
   if($action==='inbox_composer_draft'){
    assertAuthCsrf();

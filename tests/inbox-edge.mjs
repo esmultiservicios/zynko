@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [edge, origin, evidence] = process.argv.slice(2);
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder, channelPremium, threads, threadsCatalog, outgoingEvents, navigationOnly, mailCenter, emailApiVisual, nivoPresence, nivoUniversal, webchatUniversal, clientsCommercial, whatsAppFactor, inlineComposer, composerClose, composerVisual } = JSON.parse(input);
+const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder, channelPremium, threads, threadsCatalog, outgoingEvents, navigationOnly, mailCenter, emailApiVisual, nivoPresence, nivoUniversal, webchatUniversal, clientsCommercial, whatsAppFactor, inlineComposer, composerClose, composerVisual, inboxViewsVisual } = JSON.parse(input);
 const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
 const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
     '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
@@ -194,6 +194,36 @@ try {
         throw Error('QA_WHATSAPP_FACTOR_COMPLETE');
     }
     await waitFor("location.search.includes('dashboard') && document.readyState === 'complete'", 'authenticated dashboard');
+    if(inboxViewsVisual){
+        await navigate('?page=inbox&conversation=2');
+        await waitFor("!!document.querySelector('#messageForm .zynko-rte-editor')",'inbox composer');
+        await evaluate("document.querySelector('#messageForm .zynko-rte-editor').focus()");
+        await command('Input.insertText',{text:'Borrador QA clasificaciones'});
+        await evaluate("document.querySelector('[data-open=inboxViewsModal]').click()");
+        await waitFor("!!document.querySelector('[data-view-key=mine]')",'classification counts');
+        await evaluate("document.querySelector('[data-view-key=mine]').click()");
+        await waitFor("document.querySelector('a.conversation[data-conversation-id=\"1\"]') && !document.querySelector('a.conversation[data-conversation-id=\"2\"]')",'filtered conversation list');
+        if(!await evaluate("document.querySelector('#messageInput').value==='Borrador QA clasificaciones' && document.querySelector('#messageForm [name=conversation_id]').value==='2'"))throw Error('Classification replaced the active draft');
+        for(const width of [1440,820,390]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width===390});
+            await waitFor('innerWidth==='+width,'viewport '+width);
+            if(!await evaluate("!!document.querySelector('#inboxViewsModal.open')")){
+                if(width===390)await evaluate("document.querySelector('.phone-chat-nav button')?.click()");
+                await evaluate("document.querySelector('[data-open=inboxViewsModal]').click()");
+            }
+            await waitFor("!!document.querySelector('#inboxViewsModal.open [data-view-key=mine]')",'open panel');
+            const fits=await evaluate("(()=>{const r=document.querySelector('#inboxViewsModal .modal-card').getBoundingClientRect();return r.left>=0 && r.right<=innerWidth+1 && r.bottom<=innerHeight+1})()");
+            if(!fits)throw Error('Classification bounds '+width);
+            if(width===820)await evaluate("applyZynkoTheme('dark');true");
+            if(evidence){await mkdir(evidence,{recursive:true});await delay(200);await writeFile(join(evidence,'clasificaciones-'+width+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));}
+        }
+        await evaluate("document.querySelector('[data-inbox-view-new]').click()");
+        await waitFor("document.activeElement.matches('[data-inbox-view-form] [name=name]')",'view name focus');
+        if(evidence){await delay(200);await writeFile(join(evidence,'nueva-bandeja-390.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));}
+        if(errors.length)throw Error(errors.join('\n'));
+        console.log('OK Edge retained active conversation and editor draft while changing classification');
+        throw Error('QA_INLINE_COMPOSER_COMPLETE');
+    }
     if(inlineComposer){
         await command('Network.setBlockedURLs',{urls:['https://*']});
         await navigate('?page=inbox&conversation=2');
@@ -1560,4 +1590,4 @@ try {
     await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
 // Some Edge builds leave the DevTools socket referenced after closing the browser.
-if(nivoPresence||nivoUniversal||webchatUniversal||clientsCommercial||whatsAppFactor||inlineComposer)process.exit(process.exitCode??0);
+if(nivoPresence||nivoUniversal||webchatUniversal||clientsCommercial||whatsAppFactor||inlineComposer||inboxViewsVisual)process.exit(process.exitCode??0);

@@ -1616,11 +1616,14 @@ $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({titl
    if(!fresh||!list)return;
    lastListUrl=url;lastList=html;
    const top=list.scrollTop,active=current().cid;
+   const checked=new Set([...list.querySelectorAll('.bulk-check input:checked')].map(input=>input.closest('[data-conversation-id]')?.dataset.conversationId));
    const focused=list.contains(document.activeElement)?document.activeElement.closest('[data-conversation-id]')?.dataset.conversationId:null;
    for(const row of fresh.querySelectorAll('[data-conversation-id]')){
      const selected=row.dataset.conversationId===String(active);
      row.classList.toggle('active',selected);
      if(selected)row.setAttribute('aria-current','true');
+     const input=row.querySelector('.bulk-check input');
+     if(input&&checked.has(row.dataset.conversationId))input.checked=true;
    }
    delete list.dataset.request;
    Object.assign(list.dataset,fresh.dataset);
@@ -1708,13 +1711,21 @@ const askDeleteAuthorization=async()=>Swal.fire({title:zynkoUiLang("Eliminar con
  const form=document.getElementById('inboxFilters'); if(!form)return;
  const post=async fd=>{const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd});let j={};try{j=await r.json()}catch(_){j={ok:false,message:'El servidor devolvió una respuesta no válida.'}}return j};
  const savePrefs=async()=>{const fd=new FormData();fd.append('action','inbox_preferences_save');fd.append('channel_type',form.channel?.value||'all');fd.append('assignment_filter',form.assignment?.value||'all');fd.append('priority_filter',form.priority?.value||'all');fd.append('category_id',form.category?.value||'0');fd.append('state_filter',form.state?.value||'active');fd.append('attention_filter',form.attention?.value||'all');try{await post(fd)}catch(_){}};
- form.querySelectorAll('.inbox-filter').forEach(el=>el.addEventListener('change',async()=>{await savePrefs();form.submit()}));
- document.querySelector('.clear-inbox-filters')?.addEventListener('click',async()=>{if(form.channel)form.channel.value='all';if(form.assignment)form.assignment.value='all';if(form.priority)form.priority.value='all';if(form.category)form.category.value='0';if(form.state)form.state.value='active';if(form.attention)form.attention.value='all';await savePrefs();location.href='?page=inbox'});
+ form.querySelectorAll('.inbox-filter').forEach(el=>el.addEventListener('change',()=>{
+   document.dispatchEvent(new CustomEvent('zynko:inbox-apply-filters',{detail:Object.fromEntries(new FormData(form))}));
+   void savePrefs();
+ }));
+ document.querySelector('.clear-inbox-filters')?.addEventListener('click',()=>{
+   document.dispatchEvent(new CustomEvent('zynko:inbox-apply-filters',{detail:{channel:'all',state:'active'}}));
+   void savePrefs();
+ });
  const toggle=document.getElementById('bulkToggle'),bar=document.getElementById('bulkBar'),count=document.getElementById('bulkCount'),list=document.querySelector('.conv-list');
  const selected=()=>[...document.querySelectorAll('.conversation .bulk-check input:checked')].map(x=>x.closest('.conversation')?.dataset.conversationId).filter(Boolean);
  const update=()=>{if(count)count.textContent=selected().length};
  toggle?.addEventListener('click',()=>{const on=!list.classList.contains('bulk-mode');list.classList.toggle('bulk-mode',on);if(bar)bar.hidden=!on;if(!on)document.querySelectorAll('.bulk-check input').forEach(x=>x.checked=false);update()});
- document.querySelectorAll('.bulk-check input').forEach(x=>{x.addEventListener('click',e=>e.stopPropagation());x.addEventListener('change',update)});
+ list?.addEventListener('click',event=>{if(event.target.closest('.bulk-check'))event.stopPropagation();});
+ list?.addEventListener('change',event=>{if(event.target.matches('.bulk-check input'))update();});
+ document.addEventListener('zynko:conversation-list-updated',update);
  const bulk=async action=>{const ids=selected();if(!ids.length){showNotify('warning','Sin selección','Selecciona al menos una conversación.');return}const title=action==='resolve'?'Resolver conversaciones':action==='archive'?'Archivar conversaciones':'Asignarme conversaciones';const ask=await Swal.fire({title,text:`Se aplicará a ${ids.length} conversación(es).`,icon:'question',showCancelButton:true,confirmButtonText:zynkoUiLang("Continuar","Continue"),cancelButtonText:zynkoUiLang("Cancelar","Cancel"),allowOutsideClick:false});if(!ask.isConfirmed)return;const fd=new FormData();fd.append('action','conversation_bulk_action');fd.append('bulk_action',action);ids.forEach(id=>fd.append('conversation_ids[]',id));const j=await post(fd);showNotify(j.ok?'success':'error',j.ok?'Actualizado':'Error',j.message);if(j.ok)setTimeout(()=>location.reload(),300)};
  document.getElementById('bulkAssign')?.addEventListener('click',()=>bulk('assign_me'));
  document.getElementById('bulkResolve')?.addEventListener('click',()=>bulk('resolve'));
@@ -1740,6 +1751,180 @@ const askDeleteAuthorization=async()=>Swal.fire({title:zynkoUiLang("Eliminar con
 })();
 
 // ZYNKO Premium: inbox filters always expose Select2 search; larger selects remain searchable automatically.
+(()=>{
+ const modal=document.getElementById('inboxViewsModal');
+ if(!modal)return;
+ const t=zynkoUiLang, mount=modal.querySelector('[data-inbox-view-groups]');
+ const editor=modal.querySelector('[data-inbox-view-form]'), stages=modal.querySelector('[data-inbox-stage-form]');
+ const footer=modal.querySelector('[data-inbox-view-footer]');
+ const editorFooter=modal.querySelector('[data-inbox-editor-footer]');
+ const key='zynko.inbox.views.'+modal.dataset.pref;
+ const fields=['channel','assignment','priority','category','state','attention','accounts','team','agent','stage','opportunity','follow','board'];
+ const defaults={channel:'all',assignment:'all',priority:'all',category:'0',state:'active',attention:'all'};
+ const labels={main:['Conversaciones','Conversations'],channels:['Canales y cuentas','Channels and accounts'],stages:['Ciclo comercial','Commercial cycle'],
+   teams:['Equipos','Teams'],agents:['Responsables','Assignees'],follow:['Seguimientos','Follow-ups'],priority:['Prioridades','Priorities'],custom:['Bandejas personalizadas','Custom views']};
+ let groups={}, loaded=0, pending;
+ function preferences(){
+   try{return JSON.parse(localStorage.getItem(key)||'{}')||{};}catch{return {};}
+ }
+ function remember(values){try{localStorage.setItem(key,JSON.stringify({...preferences(),...values}));}catch{}}
+ function queryFilters(){
+   const params=new URL(location.href).searchParams;
+   return Object.fromEntries(fields.filter(key=>params.has(key)).map(key=>[key,params.get(key)]));
+ }
+ function apply(filters,display=filters){
+   const url=new URL(location.href);
+   for(const field of fields){
+     url.searchParams.delete(field);
+     const value=filters[field]??defaults[field];
+     if(value&&(!Array.isArray(value)||value.length))url.searchParams.set(field,value);
+   }
+   const active=document.querySelector('.chat')?.dataset.currentConversation;
+   if(active)url.searchParams.set('conversation',active);
+   history.replaceState(history.state,'',url);
+   remember({filters});
+   const toolbar=document.getElementById('inboxFilters');
+   for(const [name,fallback] of Object.entries(defaults)){
+     toolbar.elements[name].value=display[name]??fallback;
+     if(window.jQuery)jQuery(toolbar.elements[name]).trigger('change.select2');
+   }
+   const scroll=document.querySelector('.conversation-scroll');
+   if(scroll){scroll.dataset.request='1';scroll.scrollTop=0;}
+   document.dispatchEvent(new Event('zynko:page-request'));
+ }
+ document.addEventListener('zynko:inbox-apply-filters',event=>apply(event.detail));
+ const stored=preferences().filters;
+ if(stored&&Object.keys(stored).length&&!Object.keys(queryFilters()).length)queueMicrotask(()=>apply(stored));
+ async function post(action,form=new FormData(),operation=''){
+   form.set('action',action);
+   form.set('csrf',document.querySelector('meta[name="zynko-identity-csrf"]')?.content||'');
+   if(operation)form.set('operation',operation);
+   const response=await zynkoAuthenticatedFetch('?page=inbox',{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:form});
+   const result=await response.json();
+   if(!result.ok)throw Error(result.message||t('Operación no disponible','Operation unavailable'));
+   return result.data;
+ }
+ function button(text,icon,click,iconOnly=false){
+   const node=document.createElement('button');node.type='button';node.title=text;
+   node.setAttribute('aria-label',text);
+   const glyph=document.createElement('i');glyph.className=icon;glyph.setAttribute('aria-hidden','true');node.append(glyph);
+   if(!iconOnly){const caption=document.createElement('span');caption.textContent=text;node.append(caption);}
+   node.addEventListener('click',click);return node;
+ }
+ function show(target){
+   for(const node of [mount,editor,stages].filter(Boolean))node.hidden=node!==target;
+   footer.hidden=target!==mount;
+   if(editorFooter){
+     editorFooter.hidden=target===mount;
+     for(const button of editorFooter.querySelectorAll('button[form]'))button.hidden=button.form!==target;
+   }
+   modal.querySelector('.inbox-views-scroll').scrollTop=0;
+ }
+ async function change(operation,form){
+   try{
+     await post('inbox_view_change',form,operation);
+     if(operation==='delete'&&String(form.get('view_id'))===queryFilters().board)apply({state:'active'});
+     if(operation==='stages')syncStages();
+     show(mount);await load(true);
+   }catch(error){showNotify('error',t('Clasificaciones','Classifications'),error.message);}
+ }
+ function render(){
+   mount.replaceChildren();
+   for(const [group,label] of Object.entries(labels)){
+     const section=document.createElement('details');
+     section.open=preferences().open?.[group]??group==='main';
+     const title=document.createElement('summary');title.textContent=t(...label);section.append(title);
+     const rows=groups[group]||[];
+     if(!rows.length){
+       const empty=document.createElement('small');empty.textContent=t('Sin elementos','No items');section.append(empty);
+     }
+     for(const row of rows){
+       const line=document.createElement('div');line.className='inbox-view-row';
+       const choice=button(row.name,row.icon,()=>{
+         apply(row.view?{board:row.view.id}:row.filters,row.filters);
+         ZynkoModal.close(modal);
+       });
+       choice.className='inbox-view-choice';choice.dataset.viewKey=row.key;
+       if(queryFilters().board&&String(row.view?.id)===queryFilters().board)choice.setAttribute('aria-current','true');
+       const count=document.createElement('small');count.textContent=String(row.count);choice.append(count);line.append(choice);
+       if(editor&&row.view?.editable){
+         const actions=document.createElement('details');actions.className='inbox-view-menu';
+         const summary=document.createElement('summary');summary.title=t('Acciones','Actions');
+         summary.setAttribute('aria-label',summary.title);summary.innerHTML='<i class="fa-solid fa-ellipsis" aria-hidden="true"></i>';
+         actions.append(summary);
+         actions.append(button(t('Editar','Edit'),'fa-solid fa-pen',()=>edit(row.view)));
+         for(const [direction,text,icon] of [['up',t('Subir','Move up'),'fa-arrow-up'],['down',t('Bajar','Move down'),'fa-arrow-down']]){
+           actions.append(button(text,'fa-solid '+icon,()=>mutateRow('move',row.view.id,direction)));
+         }
+         actions.append(button(t('Eliminar','Delete'),'fa-solid fa-trash',async()=>{
+           const result=await Swal.fire({title:t('Eliminar bandeja','Delete view'),text:row.name,icon:'warning',
+             showCancelButton:true,confirmButtonText:t('Eliminar','Delete'),cancelButtonText:t('Cancelar','Cancel'),allowOutsideClick:false});
+           if(result.isConfirmed)await mutateRow('delete',row.view.id);
+         }));
+         line.append(actions);
+       }
+       section.append(line);
+     }
+     section.addEventListener('toggle',()=>remember({open:{...preferences().open,[group]:section.open}}));
+     mount.append(section);
+   }
+ }
+ async function load(force=false){
+   if(pending)return pending;
+   if(!force&&Date.now()-loaded<10000){render();return;}
+   if(!loaded)mount.textContent=t('Cargando clasificaciones…','Loading classifications…');
+   pending=post('inbox_view_catalog').then(result=>{groups=result.groups;loaded=Date.now();render();})
+     .catch(error=>{mount.textContent=error.message;}).finally(()=>{pending=null;});
+   return pending;
+ }
+ async function mutateRow(operation,id,direction=''){
+   const form=new FormData();form.set('view_id',id);form.set('direction',direction);
+   await change(operation,form);
+ }
+ function edit(view){
+   const filters=view?.filters||(groups.custom||[]).find(row=>String(row.view.id)===queryFilters().board)?.filters||queryFilters();
+   editor.reset();
+   editor.elements.view_id.value=view?.id||'';
+   const byName=name=>editor.elements.namedItem(name);
+   for(const [name,value] of Object.entries(filters)){
+     if(name==='accounts'){
+       const ids=(Array.isArray(value)?value:String(value).split(',')).map(String);
+       for(const option of byName('accounts[]').options)option.selected=ids.includes(option.value);
+     }else if(byName(name))byName(name).value=value;
+   }
+   const visibility=editor.querySelector('[name=visibility][value="'+(view?.visibility||'personal')+'"]');
+   if(visibility)visibility.checked=true;
+   byName('name').value=view?.name||'';
+   editor.querySelector('[data-inbox-view-editor-title]').textContent=view?t('Editar bandeja','Edit view'):t('Nueva bandeja personalizada','New custom view');
+   if(window.jQuery)jQuery(editor).find('select').trigger('change.select2');
+   show(editor);byName('name').focus({preventScroll:true});
+ }
+ function syncStages(){
+   const select=editor.elements.stage;
+   for(const option of select.querySelectorAll('[data-stage-option]'))option.remove();
+   for(const checked of stages.querySelectorAll('input:checked')){
+     const option=new Option(checked.parentElement.textContent.trim(),checked.value);
+     option.dataset.stageOption='';select.add(option);
+   }
+   if(window.jQuery)jQuery(select).trigger('change.select2');
+ }
+ for(const trigger of document.querySelectorAll('[data-open=inboxViewsModal]'))trigger.addEventListener('click',()=>{show(mount);void load();});
+ modal.querySelector('[data-inbox-view-new]')?.addEventListener('click',()=>edit(null));
+ modal.querySelector('[data-inbox-stage-edit]')?.addEventListener('click',()=>{
+   show(stages);stages.querySelector('input,button')?.focus({preventScroll:true});
+ });
+ for(const button of modal.querySelectorAll('[data-inbox-view-back]'))button.addEventListener('click',()=>show(mount));
+ for(const [form,operation] of [[editor,'save'],[stages,'stages']])form?.addEventListener('submit',async event=>{
+   event.preventDefault();if(form.dataset.saving)return;form.dataset.saving='1';event.submitter.disabled=true;
+   try{await change(operation,new FormData(form));}finally{delete form.dataset.saving;event.submitter.disabled=false;}
+ });
+ if(window.jQuery?.fn.select2)jQuery(modal).find('select').each(function(){
+   const control=jQuery(this);
+   if(control.hasClass('select2-hidden-accessible'))control.select2('destroy');
+   control.select2({dropdownParent:jQuery(modal),width:'100%',minimumResultsForSearch:0});
+ });
+})();
+
 if(window.jQuery&&jQuery.fn.select2){
   jQuery('.inbox-filter').each(function(){
     const $el=jQuery(this);

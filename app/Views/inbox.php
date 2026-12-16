@@ -8,6 +8,7 @@ if(!$zynkoInboxList){
  if($zynkoInboxFragment){ob_end_clean();header('Cache-Control: no-store');}
 }else header('Cache-Control: no-store, private');
 require_once dirname(__DIR__).'/Support/InboxContact.php';
+require_once dirname(__DIR__).'/Support/InboxViews.php';
 $pdo=appDb(); $tid=(int)$_SESSION['user']['tenant_id']; $uid=(int)$_SESSION['user']['id'];
 $tr=static fn($es,$eng)=>zynkoUiText('Cerrar')==='Close'?$eng:$es;
 $convs=[];$agents=[];$channels=[];$categories=[];$selected=null;$messages=[];$selectedCategories=[];$followup=null;$notes=[];$survey=null;$quickReplies=[];$nivoEnabled=false;$nivoMemory=[];$nivoProspect=[];$nivoFollowupSuggestion=[];
@@ -21,16 +22,17 @@ $canDelete=in_array((string)($_SESSION['user']['role']??''),['owner','admin'],tr
   $pdo->exec("CREATE TABLE IF NOT EXISTS webchat_security_events (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,widget_id BIGINT UNSIGNED NOT NULL,installation_id BIGINT UNSIGNED NULL,visitor_id BIGINT UNSIGNED NULL,conversation_id BIGINT UNSIGNED NULL,origin_domain VARCHAR(255) NULL,ip_hash CHAR(64) NULL,user_agent VARCHAR(500) NULL,body_hash CHAR(64) NULL,score SMALLINT UNSIGNED NOT NULL DEFAULT 0,verdict ENUM('clean','suspicious','blocked') NOT NULL DEFAULT 'clean',reasons_json JSON NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,INDEX idx_wc_security_tenant_created(tenant_id,created_at),INDEX idx_wc_security_verdict(tenant_id,verdict,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
   $pdo->exec("CREATE TABLE IF NOT EXISTS webchat_conversation_security (tenant_id BIGINT UNSIGNED NOT NULL,conversation_id BIGINT UNSIGNED NOT NULL,origin_domain VARCHAR(255) NULL,ip_hash CHAR(64) NULL,user_agent VARCHAR(500) NULL,risk_score SMALLINT UNSIGNED NOT NULL DEFAULT 0,verdict ENUM('clean','suspicious','blocked') NOT NULL DEFAULT 'clean',blocked_events INT UNSIGNED NOT NULL DEFAULT 0,last_reason VARCHAR(500) NULL,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,PRIMARY KEY(tenant_id,conversation_id),INDEX idx_wc_conversation_security_verdict(tenant_id,verdict,risk_score)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
  }catch(Throwable $ignoreSecurity){}
- if($channelFilter===''&&$assignmentFilter===''&&$priorityFilter===''&&!$categoryFilter&&$stateFilter===''&&$attentionFilter===''){
+ if($channelFilter===''&&$assignmentFilter===''&&$priorityFilter===''&&!$categoryFilter&&$stateFilter===''&&$attentionFilter===''
+    &&!array_intersect(array_keys($_GET),[...InboxViews::EXTRA,'board'])){
   try{$q=$pdo->prepare('SELECT channel_type,assignment_filter,priority_filter,category_id,state_filter,attention_filter FROM inbox_preferences WHERE user_id=?');$q->execute([$uid]);if($pr=$q->fetch()){$channelFilter=$pr['channel_type'];$assignmentFilter=$pr['assignment_filter'];$priorityFilter=$pr['priority_filter'];$categoryFilter=(int)($pr['category_id']??0);$stateFilter=$pr['state_filter']??'active';$attentionFilter=$pr['attention_filter']??'all';}}catch(Throwable $e){}
  }
  $channelFilter=$channelFilter?:'all';$assignmentFilter=$assignmentFilter?:'all';$priorityFilter=$priorityFilter?:'all';$stateFilter=$stateFilter?:'active';$attentionFilter=$attentionFilter?:'all';
  if(!in_array($stateFilter,['active','resolved','archived'],true))$stateFilter='active';
- if(!in_array($attentionFilter,['all','unread','followup','waiting'],true))$attentionFilter='all';
+ if(!in_array($attentionFilter,InboxViews::CHOICES['attention'],true))$attentionFilter='all';
  $q=$pdo->prepare("SELECT id,name,type,status FROM channels WHERE tenant_id=? ORDER BY type,name");$q->execute([$tid]);$inboxPlan=zynkoPlanContext($pdo,$tid);$hasNivo=zynkoPlanAllowsModule($inboxPlan,'chatbot');$channels=array_values(array_filter($q->fetchAll(),fn($r)=>zynkoPlanAllowsChannel($inboxPlan,$r['type'])));
  if(!$zynkoInboxList){
  $q=$pdo->prepare("SELECT u.id,u.name,tu.role_code,tu.is_owner FROM users u JOIN tenant_users tu ON tu.user_id=u.id WHERE tu.tenant_id=? AND u.status='active' ORDER BY u.name");$q->execute([$tid]);$agents=$q->fetchAll();
- $q=$pdo->prepare('SELECT id,name,color FROM contact_categories WHERE tenant_id=? AND active=1 ORDER BY name');$q->execute([$tid]);$categories=$q->fetchAll();
+ $q=$pdo->prepare('SELECT id,name,color,inbox_stage FROM contact_categories WHERE tenant_id=? AND active=1 ORDER BY name');$q->execute([$tid]);$categories=$q->fetchAll();
  try{
   if(!$zynkoInboxFragment){$pdo->exec("CREATE TABLE IF NOT EXISTS quick_replies (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id BIGINT UNSIGNED NOT NULL,shortcut VARCHAR(80) NOT NULL,title VARCHAR(120) NOT NULL,body TEXT NOT NULL,media_json JSON NULL,team_id BIGINT UNSIGNED NULL,active TINYINT(1) DEFAULT 1,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,UNIQUE KEY uq_qr(tenant_id,shortcut),INDEX idx_qr_tenant(tenant_id,active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
   try{if(!$pdo->query("SHOW COLUMNS FROM quick_replies LIKE 'media_json'")->fetch())$pdo->exec("ALTER TABLE quick_replies ADD media_json JSON NULL AFTER body");}catch(Throwable $ignore){}
@@ -46,17 +48,19 @@ $canDelete=in_array((string)($_SESSION['user']['role']??''),['owner','admin'],tr
  $categoriesSql="(SELECT GROUP_CONCAT(cc.name ORDER BY cc.name SEPARATOR ' · ')
  FROM conversation_category_map ccm JOIN contact_categories cc ON cc.id=ccm.category_id AND cc.tenant_id=c.tenant_id
  WHERE ccm.conversation_id=c.id AND cc.active=1)";
- // Channel IDs already belong to this tenant and have passed the plan check.
- $visibleChannels=$channelFilter==='all'?$channels:array_filter($channels,fn($ch)=>$ch['type']===$channelFilter);
- $scope.=' AND c.channel_id IN ('.(implode(',',array_map('intval',array_column($visibleChannels,'id')))?:'0').')';
- if($stateFilter==='active')$scope.=" AND c.archived_at IS NULL AND c.status IN ('open','pending')";
- elseif($stateFilter==='resolved')$scope.=" AND c.archived_at IS NULL AND c.status IN ('resolved','closed')";
- else $scope.=" AND c.archived_at IS NOT NULL";
- if($assignmentFilter==='mine'){$scope.=' AND c.assigned_user_id=?';$params[]=$uid;}elseif($assignmentFilter==='unassigned')$scope.=' AND c.assigned_user_id IS NULL';
- if(in_array($priorityFilter,['low','normal','high','urgent'],true)){$scope.=' AND c.priority=?';$params[]=$priorityFilter;}
- if($categoryFilter>0){$scope.=' AND EXISTS(SELECT 1 FROM conversation_category_map ccmf JOIN contact_categories ccf ON ccf.id=ccmf.category_id WHERE ccmf.conversation_id=c.id AND ccf.tenant_id=? AND ccf.active=1 AND ccf.id=?)';$params[]=$tid;$params[]=$categoryFilter;}
- if($attentionFilter==='unread')$scope.=' AND c.unread_count>0';
- elseif($attentionFilter==='followup')$scope.=" AND EXISTS(SELECT 1 FROM conversation_followups cf WHERE cf.tenant_id=c.tenant_id AND cf.conversation_id=c.id AND cf.status='pending')";
+ $extraFilters=InboxViews::normalize($_GET);
+ $board=(int)($_GET['board']??0);
+ $viewStore=(!$zynkoInboxList&&!$zynkoInboxFragment)||$board?new InboxViews($pdo,$tid,$uid):null;
+ $savedViews=$viewStore?->visible()??[];
+ $selectedBoard=$board?(array_column($savedViews,null,'id')[$board]??null):null;
+ $selectedFilters=$extraFilters;
+ foreach(['channel'=>$channelFilter,'assignment'=>$assignmentFilter,'priority'=>$priorityFilter,'category'=>$categoryFilter,'state'=>$stateFilter,'attention'=>$attentionFilter] as $key=>$value)$selectedFilters[$key]=$value;
+ if($board)$selectedFilters=$selectedBoard?$selectedBoard['filters']:['channel'=>'unavailable'];
+ if($selectedBoard){
+  ['channel'=>$channelFilter,'assignment'=>$assignmentFilter,'priority'=>$priorityFilter,'category'=>$categoryFilter,'state'=>$stateFilter,'attention'=>$attentionFilter]=InboxViews::normalize($selectedFilters);
+ }
+ $zone=InboxMessageTrace::zone($pdo,$tid);
+ $scope.=' AND '.InboxViews::predicate($selectedFilters,$channels,$uid,$zone);
  if(!$zynkoInboxFragment){
     $pref=$tid.':'.$uid;
     $listSize=(int)($_SERVER['HTTP_X_ZYNKO_SIZE']??$_SESSION['inbox_size'][$pref]??10);
@@ -65,24 +69,10 @@ $canDelete=in_array((string)($_SESSION['user']['role']??''),['owner','admin'],tr
     // A slow list refresh must not hold the operator's session lock while they send or transfer.
     if($zynkoInboxList&&session_status()===PHP_SESSION_ACTIVE)session_write_close();
     $term=mb_substr(trim(rawurldecode($_SERVER['HTTP_X_ZYNKO_SEARCH']??'')),0,120);
-    $zone=InboxMessageTrace::zone($pdo,$tid);
-    // Use PHP's IANA data to keep SQL independent of the server's timezone tables.
-    $offsets=$zone->getTransitions(0,4102444800)?:[];
-    $civilUtc=static function(string $civil)use($offsets,$zone):string{
-        $offset=$zone->getOffset(new DateTimeImmutable('@0'));
-        $cases=[];
-        foreach(array_reverse($offsets) as $entry){
-            $boundary=gmdate('Y-m-d H:i:s',$entry['ts']+$entry['offset']);
-            $cases[]="WHEN $civil>='$boundary' THEN ".(int)$entry['offset'];
-        }
-        $seconds=$cases?'CASE '.implode(' ',$cases)." ELSE $offset END":(string)$offset;
-        return "TIMESTAMPADD(SECOND,-($seconds),$civil)";
-    };
-    // Rank compact keys only. Non-greetings win, then canonical time and message ID.
-    // Neither the payload nor JSON participates in a filesort.
-    $instant="COALESCE(tr.sent_utc,".$civilUtc('m.sent_at').")";
-    $fallback=$civilUtc('COALESCE(c.last_message_at,c.created_at)');
-    $needsMessage=$term!==''||$attentionFilter==='waiting';
+    // Rank compact keys without sorting the message payload.
+    $instant="COALESCE(tr.sent_utc,".InboxViews::civilUtc($zone,'m.sent_at').")";
+    $fallback=InboxViews::civilUtc($zone,'COALESCE(c.last_message_at,c.created_at)');
+    $needsMessage=$term!=='';
     $joins=" LEFT JOIN messages m FORCE INDEX(idx_inbox_rank) ON m.tenant_id=c.tenant_id AND m.conversation_id=c.id
         LEFT JOIN inbox_message_trace tr FORCE INDEX(PRIMARY) ON tr.tenant_id=c.tenant_id AND tr.message_id=m.id";
     $filtered=$params;
@@ -99,7 +89,6 @@ $canDelete=in_array((string)($_SESSION['user']['role']??''),['owner','admin'],tr
             // This placeholder is in SELECT, before the tenant and filter bindings.
             array_unshift($filtered,$term);
         }
-        if($attentionFilter==='waiting')$match.=" AND m.direction='in' AND $instant<=UTC_TIMESTAMP()-INTERVAL 15 MINUTE";
         // One flag on the winning key, so earlier matching messages cannot qualify a thread.
         $sort="MAX(CAST(CONCAT(IF(m.type<>'greeting',1,0),COALESCE($instant,$fallback),
             LPAD(COALESCE(m.id,0),20,'0'),IF($match,1,0)) AS BINARY))";
@@ -212,7 +201,9 @@ function inboxDocument(array $message, array $assets): ?array {
 }
 
 require_once dirname(__DIR__).'/Support/ChannelIcons.php';
-$filterQuery='&channel='.urlencode($channelFilter).'&assignment='.urlencode($assignmentFilter).'&priority='.urlencode($priorityFilter).'&category='.(int)$categoryFilter.'&state='.urlencode($stateFilter).'&attention='.urlencode($attentionFilter);
+$queryFilters=$board?['board'=>$board]:array_filter($selectedFilters,static fn($value)=>$value!==''&&$value!==0&&$value!==[]);
+if(isset($queryFilters['accounts']))$queryFilters['accounts']=implode(',',$queryFilters['accounts']);
+$filterQuery='&'.http_build_query($queryFilters);
 ?>
 <?php if(!$zynkoInboxList):?>
 <div class="inbox-premium-toolbar">
@@ -227,7 +218,7 @@ $filterQuery='&channel='.urlencode($channelFilter).'&assignment='.urlencode($ass
   <label><span><?=zynkoUiText('Prioridad')?></span><select name="priority" class="select2 inbox-filter"><option value="all" <?=$priorityFilter==='all'?'selected':''?>><?=zynkoUiText('Todas')?></option><option value="low" <?=$priorityFilter==='low'?'selected':''?>><?=zynkoUiText('Baja')?></option><option value="normal" <?=$priorityFilter==='normal'?'selected':''?>>Normal</option><option value="high" <?=$priorityFilter==='high'?'selected':''?>><?=zynkoUiText('Alta')?></option><option value="urgent" <?=$priorityFilter==='urgent'?'selected':''?>><?=zynkoUiText('Urgente')?></option></select></label>
   <label><span><?=zynkoUiText('Categoría')?></span><select name="category" class="select2 inbox-filter category-filter"><option value="0"><?=zynkoUiText('Todas las categorías')?></option><?php foreach($categories as $cat):?><option value="<?=$cat['id']?>" <?=$categoryFilter===(int)$cat['id']?'selected':''?>><?=htmlspecialchars($cat['name'])?></option><?php endforeach?></select></label>
   <label><span><?=zynkoUiText('Vista')?></span><select name="state" class="select2 inbox-filter"><option value="active" <?=$stateFilter==='active'?'selected':''?>><?=zynkoUiText('Activas')?></option><option value="resolved" <?=$stateFilter==='resolved'?'selected':''?>><?=zynkoUiText('Resueltas')?></option><option value="archived" <?=$stateFilter==='archived'?'selected':''?>><?=zynkoUiText('Archivadas')?></option></select></label>
-  <label><span><?=zynkoUiText('Atención')?></span><select name="attention" class="select2 inbox-filter"><option value="all" <?=$attentionFilter==='all'?'selected':''?>><?=zynkoUiText('Todas')?></option><option value="unread" <?=$attentionFilter==='unread'?'selected':''?>><?=zynkoUiText('Sin leer')?></option><option value="followup" <?=$attentionFilter==='followup'?'selected':''?>><?=zynkoUiText('Con seguimiento')?></option><option value="waiting" <?=$attentionFilter==='waiting'?'selected':''?>><?=zynkoUiText('Esperando +15 min')?></option></select></label>
+  <label><span><?=zynkoUiText('Atención')?></span><select name="attention" class="select2 inbox-filter"><option value="all" <?=$attentionFilter==='all'?'selected':''?>><?=zynkoUiText('Todas')?></option><option value="unread" <?=$attentionFilter==='unread'?'selected':''?>><?=zynkoUiText('Sin leer')?></option><option value="unanswered" <?=$attentionFilter==='unanswered'?'selected':''?>><?=$tr('Sin responder','Unanswered')?></option><option value="followup" <?=$attentionFilter==='followup'?'selected':''?>><?=zynkoUiText('Con seguimiento')?></option><option value="waiting" <?=$attentionFilter==='waiting'?'selected':''?>><?=zynkoUiText('Esperando +15 min')?></option></select></label>
   <div class="inbox-reset-field"><span class="inbox-filter-label-spacer" aria-hidden="true">&nbsp;</span><button class="soft clear-inbox-filters" type="button" title="<?=htmlspecialchars(zynkoUiText('Limpiar filtros'),ENT_QUOTES,'UTF-8')?>"><i class="fa-solid fa-rotate-left"></i><span><?=zynkoUiText('Restablecer')?></span></button></div>
  </form>
 </div>
@@ -237,7 +228,9 @@ $filterQuery='&channel='.urlencode($channelFilter).'&assignment='.urlencode($ass
 <section class="panel conv-list">
  <div class="panel-head"><div><b><?=zynkoUiText('Conversaciones')?></b><small><?=zynkoUiText('Vista guardada automáticamente')?></small></div><div class="head-actions"><button class="soft" data-open="newConversationModal"><i class="fa-solid fa-plus"></i> <?=zynkoUiText('Nueva')?></button><button class="soft" id="bulkToggle"><i class="fa-solid fa-list-check"></i> <?=zynkoUiText('Seleccionar')?></button></div></div>
  <div class="search-wrap inbox-search"><i class="fa-solid fa-magnifying-glass"></i><input id="contact-directory" class="list-search" placeholder="<?=htmlspecialchars(zynkoUiText('Buscar cliente, teléfono, mensaje o categoría'),ENT_QUOTES,'UTF-8')?>"><button class="clear-search" hidden><i class="fa-solid fa-xmark"></i></button></div>
- <div class="bulk-bar" id="bulkBar" hidden><b><span id="bulkCount">0</span> seleccionadas</b><div class="bulk-actions"><button class="soft" id="bulkAssign" type="button"><i class="fa-solid fa-user-check"></i> <?=zynkoUiText('Asignarme')?></button><button class="soft" id="bulkResolve" type="button"><i class="fa-solid fa-check"></i> <?=zynkoUiText('Resolver')?></button><button class="soft" id="bulkArchive" type="button"><i class="fa-solid fa-box-archive"></i> <?=zynkoUiText('Archivar')?></button></div></div>
+ <button class="soft inbox-classification-toggle" type="button" data-open="inboxViewsModal"><i class="fa-solid fa-filter" aria-hidden="true"></i> <?=$tr('Clasificaciones','Classifications')?></button>
+<?php require __DIR__.'/partials/inbox-views.php'; ?>
+<div class="bulk-bar" id="bulkBar" hidden><b><span id="bulkCount">0</span> seleccionadas</b><div class="bulk-actions"><button class="soft" id="bulkAssign" type="button"><i class="fa-solid fa-user-check"></i> <?=zynkoUiText('Asignarme')?></button><button class="soft" id="bulkResolve" type="button"><i class="fa-solid fa-check"></i> <?=zynkoUiText('Resolver')?></button><button class="soft" id="bulkArchive" type="button"><i class="fa-solid fa-box-archive"></i> <?=zynkoUiText('Archivar')?></button></div></div>
 <?php else:?><span class="view-count"><?=$listTotal?> <?=zynkoUiText($listTotal===1?"conversación":"conversaciones")?></span><?php endif?>
  <div class="conversation-scroll" data-total="<?=$listTotal?>" data-page="<?=$listPage?>" data-size="<?=$listSize?>">
  <?php if(!$convs):?>

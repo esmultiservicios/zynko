@@ -1,5 +1,9 @@
 # Plan Maestro de ZYNKO
 
+## Fase 6B · Clasificaciones y bandejas personalizadas
+
+Clasificaciones reutiliza las cuentas de canal, asignaciones, categorías, oportunidades y agenda comercial. Las vistas guardan filtros y visibilidad, y su aplicación conserva el hilo y borrador. Los contadores se consultan al abrir Clasificaciones, y el filtrado usa la lista paginada existente. [Guía ES/EN](CLASIFICACIONES_BANDEJA.md).
+
 ## Fase 6A · Editor y adjuntos de Bandeja
 
 El editor recupera archivos, notas de voz y texto asociado por empresa, usuario, conversación y cuenta durante 24 horas. El envío reutiliza los archivos preparados y registra la posición de cada acuse. Los adjuntos aparecen compactos y el visor se abre a petición. En pantallas estrechas, Más herramientas agrupa formato, respuestas rápidas y opciones del canal. Instagram con Facebook Login usa la carga binaria oficial. Queda pendiente la aceptación con proveedores reales. [Guía ES/EN](EDITOR_OMNICANAL.md).

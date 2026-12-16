@@ -91,6 +91,13 @@ return [
     ['Para usar una plantilla, indique su versión y variables. Los adjuntos en línea admiten PDF, PNG, JPG y TXT, hasta cinco archivos y 1.5 MB en total.','To use a template, provide its version and variables. Inline attachments support PDF, PNG, JPG and TXT, up to five files and 1.5 MB total.'],
     ['Use la misma Idempotency-Key si se pierde el acuse. Ante estado incierto, concilie con evidencia del proveedor antes de reenviar.','Keep the same Idempotency-Key after a lost acknowledgement. For an uncertain status, reconcile using provider evidence before retrying.'],
  ]],
+ 'clasificaciones-bandeja'=>['filter','Clasificaciones y bandejas personalizadas','Inbox classifications and custom views',
+    'Usa Clasificaciones en Bandeja para organizar conversaciones por cuenta, etapa comercial, equipo, responsable, seguimiento o prioridad.',
+    'Use Inbox Classifications to organize conversations by account, commercial stage, team, assignee, follow-up, or priority.','inbox',[
+    ['Abre Clasificaciones junto al buscador y elige un grupo. Sin responder identifica conversaciones cuyo último mensaje es entrante. Cambiar el filtro conserva la conversación y el borrador abiertos.','Open Classifications next to search and choose a group. Unanswered finds conversations whose latest message is inbound. Changing the filter keeps the open conversation and draft.'],
+    ['Si administras la empresa, usa Configurar etapas y marca las categorías existentes que representen etapas comerciales. Las oportunidades conservan sus estados en Cliente 360°.','Company administrators can use Configure stages and select the existing categories that represent commercial stages. Opportunity states remain in Client 360.'],
+    ['Pulsa Nueva bandeja, selecciona filtros, elige la visibilidad y guarda. Usa Acciones para editar, ordenar o eliminar. Mi equipo requiere pertenecer a un equipo activo y Empresa requiere administración.','Select New view, choose filters and visibility, then save. Use Actions to edit, reorder, or delete. My team requires active membership, and Company requires an administrator.'],
+ ]],
  'editor-omnicanal'=>['paperclip','Editor omnicanal, archivos y notas de voz','Omnichannel composer, files and voice notes',
     'En Bandeja puedes preparar archivos y grabar audio junto con tu mensaje. El selector cambia a un hilo autorizado del mismo contacto y conserva el borrador de cada conversación.',
     'In Inbox you can prepare files and record audio alongside your message. The account picker switches to an authorized thread for the same contact and keeps each conversation draft.','inbox',[

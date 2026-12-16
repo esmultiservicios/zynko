@@ -161,6 +161,7 @@ final class ZynkoDeploymentMigrations
         $commercialStart=strpos($newSql,"\n-- Cliente 360 y agenda comercial");
         $otpStart=strpos($newSql,"\n-- Account authentication by WhatsApp.");
         $composerStart=strpos($newSql,"\n-- Inbox composer attachment receipts.");
+        $viewsStart=strpos($newSql,"\n-- Inbox saved classifications.");
         $recentSections=[
             ['manual_webchat_universal_sha256',$webchatStart??false,$commercialStart,[
                 'SELECT application_code,profile_json FROM webchat_installations WHERE 1=0',
@@ -176,8 +177,12 @@ final class ZynkoDeploymentMigrations
                 'SELECT tenant_id,user_id,preferred,phone_envelope FROM account_whatsapp_methods WHERE 1=0',
                 'SELECT binding_hash,nonce,digest,target_envelope,expires_at,resend_after,attempts,state FROM account_whatsapp_challenges WHERE 1=0',
             ]],
-            ['manual_inbox_composer_sha256',$composerStart,false,[
+            ['manual_inbox_composer_sha256',$composerStart,$viewsStart,[
                 'SELECT attachment_index FROM channel_message_receipts WHERE 1=0',
+            ]],
+            ['manual_inbox_views_sha256',$viewsStart,false,[
+                'SELECT tenant_id,owner_id,team_id,filters FROM inbox_saved_views WHERE 1=0',
+                'SELECT inbox_stage FROM contact_categories WHERE 1=0',
             ]],
         ];
         foreach($recentSections as [$key,$start,$end,$checks]){

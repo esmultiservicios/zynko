@@ -1,3 +1,11 @@
+## 2026-12-16 · v2.31.198 · Fase 6B · Clasificaciones de Bandeja
+
+**Implementado.** Clasificaciones reúne las conversaciones propias, todas, sin asignar y sin responder, las cuentas de canales, las etapas comerciales, equipos, responsables, seguimientos y prioridades. Administración selecciona las categorías existentes que se muestran como etapas. Cliente 360° conserva el estado de cada oportunidad. Las bandejas personalizadas guardan filtros y visibilidad personal, por equipo o empresa. Cambiar de vista actualiza la lista paginada y conserva el hilo y el editor abiertos.
+
+**QA local.** PHP 8.5.13 con MySQL 8.0.30 y MariaDB 10.11.20 aislados. Instalación nueva, delta consolidado reejecutado, manifiesto, conteo y lista, persistencia, orden, permisos y aislamiento de equipos y empresas. Edge autenticado comprobó el borrador y el hilo activo al cambiar de clasificación, con capturas a 1440, 820 y 390 px en `storage/qa-evidence/inbox-views/`. NIVO respondió en ES/EN, incluidas preguntas de seguimiento y pruebas de autorización y aislamiento. NTP y ejecución del monitor quedan por verificar en destino.
+
+**Publicación.** Aplicar el bloque **Inbox saved classifications** del SQL oficial y verificar preflight antes de activar el candidato. Se reutiliza el Cron vigente. [Guía de Clasificaciones ES/EN](CLASIFICACIONES_BANDEJA.md).
+
 ## 2026-12-16 · v2.31.198 · Regresión de publicación de Bandeja
 
 El HEAD de GitHub y el HEAD local apuntaban a `2bddffd`. Producción sirvió `app.js`, `zynko-ui.js`, `inbox-send-media.js` e `inbox-composer.css` con los bytes de `21f7e3c`, incluso con una consulta inédita y petición de revalidación. La hoja compartida `zynko-ui.css` es idéntica en ambas revisiones. La sonda firmada y la configuración de WEB01 quedan reservadas al operador, por lo que el estado interno de Staging, el DocumentRoot, el historial del orquestador y OPcache no se atribuyen sin evidencia.

@@ -1495,3 +1495,18 @@ CREATE TABLE IF NOT EXISTS account_whatsapp_challenges (
 SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='channel_message_receipts' AND COLUMN_NAME='attachment_index'),
  'SELECT 1','ALTER TABLE channel_message_receipts ADD COLUMN attachment_index SMALLINT UNSIGNED NULL');
 PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+
+-- Inbox saved classifications.
+SET @zynko_ddl = IF(EXISTS(SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='contact_categories' AND COLUMN_NAME='inbox_stage'),
+ 'SELECT 1','ALTER TABLE contact_categories ADD COLUMN inbox_stage TINYINT(1) NOT NULL DEFAULT 0');
+PREPARE zynko_stmt FROM @zynko_ddl; EXECUTE zynko_stmt; DEALLOCATE PREPARE zynko_stmt;
+CREATE TABLE IF NOT EXISTS inbox_saved_views (
+ id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, tenant_id BIGINT UNSIGNED NOT NULL,
+ owner_id BIGINT UNSIGNED NOT NULL, team_id BIGINT UNSIGNED NULL, name VARCHAR(80) NOT NULL,
+ visibility ENUM('personal','team','company') NOT NULL DEFAULT 'personal', filters JSON NOT NULL,
+ position INT UNSIGNED NOT NULL,
+ INDEX idx_inbox_saved_scope(tenant_id,position,id),
+ FOREIGN KEY(tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
+ FOREIGN KEY(owner_id) REFERENCES users(id) ON DELETE CASCADE,
+ FOREIGN KEY(team_id) REFERENCES teams(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

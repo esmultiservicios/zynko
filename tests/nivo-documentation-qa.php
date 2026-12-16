@@ -18,6 +18,19 @@ $expected=count(require 'app/Views/partials/communication-doc-topics.php')*2;
 $check($first['inserted']===$expected&&$again['unchanged']===$expected,'fuentes bilingües reejecutables');
 $ask=static fn(string $question, int $tenant=1, bool $english=false,string $previous='',bool $allowed=true)=>NivoEngine::approvedKnowledge(
     $db,$tenant,$question,'ES MULTISERVICIOS',['min_confidence'=>'medium'],previousTopic:$previous,allowed:$allowed,english:$english);
+if(in_array('--inbox-views',$argv,true)){
+    foreach([
+        ['¿Cómo creo bandejas personalizadas y configuro sus clasificaciones?',false,'Clasificaciones y bandejas personalizadas','¿Cómo funciona?'],
+        ['How do I create custom views and configure Inbox classifications?',true,'Inbox classifications and custom views','Tell me more'],
+    ] as [$question,$english,$title,$followQuestion]){
+        $answer=$ask($question,english:$english);
+        $check(($answer['sources'][0]['name']??null)===$title,'guía de clasificaciones '.($english?'EN':'ES'));
+        $check(($ask($followQuestion,english:$english,previous:$answer['topic'])['sources'][0]['name']??null)===$title,'seguimiento de clasificaciones');
+        $check($ask($question,tenant:2,english:$english)['sources']===[],'guía aislada por empresa');
+        $check($ask($question,english:$english,allowed:false)['status']==='forbidden','guía exige autorización');
+    }
+    exit(0);
+}
 if(in_array('--inline-composer',$argv,true)){
     foreach([
         ['¿Cómo recupero adjuntos PDF y notas de voz al recargar el editor omnicanal?',false,'Editor omnicanal, archivos y notas de voz','¿Cómo funciona?'],

@@ -1,5 +1,7 @@
 # ZYNKO v2.31.198 · Bandeja omnicanal
 
+**Clasificaciones de Bandeja.** Organiza las conversaciones por cuenta, equipo, etapa y seguimiento. Guarda vistas personales, de equipo o de empresa según permisos. [Guía ES/EN](docs/CLASIFICACIONES_BANDEJA.md).
+
 **Editor de Bandeja.** Recupera archivos, notas de voz y texto asociado al reabrir el mismo hilo. Los archivos preparados aparecen en filas compactas y los visores se abren a petición. Instagram con Facebook Login transmite adjuntos privados por Graph API. Información del mensaje muestra los acuses por adjunto. [Editor y publicación ES/EN](docs/EDITOR_OMNICANAL.md).
 
 **Verificación en dos pasos.** Mi cuenta → Seguridad permite registrar un número de WhatsApp verificado y elegir el método preferido cuando la empresa autoriza Cloud API y una plantilla Authentication. El autenticador y los códigos de recuperación siguen disponibles. [Guía ES/EN y publicación](docs/SEGURIDAD_2FA.md).
