@@ -211,7 +211,48 @@ try {
                 await writeFile(join(evidence,name+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
             }
         };
+        if(composerVisual==='before'){
+            await evaluate(addFiles);
+            await waitFor("document.querySelectorAll('.inbox-stage-card').length===5 && !!document.querySelector('#attachmentPreview img')",'legacy images and cards');
+            for(const width of [360,390,412,820,1440]){
+                await command('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<600});
+                await waitFor("innerWidth==="+width,'legacy viewport '+width);
+                await evaluate("document.querySelector('#messageForm').scrollIntoView({block:'nearest'});true");
+                await capture('antes-'+width);
+                await evaluate("document.querySelector('#chatExpandBtn').click();true");
+                await waitFor("document.querySelector('.inbox-layout').classList.contains('chat-expanded')",'legacy expanded');
+                await capture('antes-'+width+'-expandida');
+                await evaluate("document.querySelector('#chatExpandBtn').click();true");
+            }
+            console.log('OK captured the reproduced legacy editor');
+            throw Error('QA_INLINE_COMPOSER_COMPLETE');
+        }
         if(composerVisual){
+            const recovering=composerVisual==='recovery';
+            if(recovering){
+                const resources=await evaluate(`[...document.querySelectorAll('link[href],script[src]')].map(e=>e.href||e.src)
+                    .filter(value=>/assets\\/(?:css\\/(?:app|zynko-ui|inbox-composer)\\.css|js\\/(?:app|zynko-ui|inbox-media|inbox-send-media)\\.js)\\?/.test(value))
+                    .map(value=>new URL(value).searchParams.get('v'))`);
+                if(resources.length!==7||new Set(resources).size!==1||!(/^[0-9a-f]{64}$/).test(resources[0]))throw Error('Mixed Inbox bundle');
+                await waitFor("document.querySelectorAll('.inbox-stage-card').length===3",'recover legacy draft');
+                if(await evaluate("!!document.querySelector('#attachmentPreview img')"))throw Error('Legacy draft still has thumbnails');
+                await evaluate("document.querySelector('[data-remove-chat-file]').click();location.reload();true");
+                await waitFor("!document.querySelector('#messageForm')?.dataset.recoveringAttachments && document.querySelectorAll('.inbox-stage-card').length===2",'immediate reload after individual removal');
+                await evaluate("document.querySelector('[data-compose-remove-all]').click();location.assign('about:blank');true");
+                await waitFor("location.href==='about:blank'",'left the conversation');
+                await navigate('?page=inbox&conversation=2');
+                await waitFor("window.ZynkoComposeFiles && !document.querySelector('#messageForm')?.dataset.recoveringAttachments && !!document.querySelector('#chatFile')",'reopened conversation');
+                if(await evaluate("document.querySelector('#chatFile').files.length"))throw Error('Discarded attachments returned after leaving');
+                await evaluate(addFiles);
+                await waitFor("document.querySelectorAll('.inbox-stage-card').length===5",'new draft after discarding previous files');
+                await evaluate("document.querySelector('#messageForm .zynko-rte-editor').focus()");
+                await command('Input.insertText',{text:'Texto para descartar'});
+                const saved=await command('Runtime.evaluate',{expression:"window.ZynkoComposeFiles.saveDraft(document.querySelector('#messageForm'))",awaitPromise:true,returnByValue:true});
+                if(!saved.result.value)throw Error('New draft not saved');
+                await evaluate("document.querySelector('[data-compose-discard]').click();location.reload();true");
+                await waitFor("window.ZynkoComposeFiles && !document.querySelector('#messageForm')?.dataset.recoveringAttachments && !!document.querySelector('#chatFile')",'reopen discarded draft');
+                if(await evaluate("document.querySelector('#chatFile').files.length||document.querySelector('#messageInput').value"))throw Error('Discarded draft returned');
+            }
             await evaluate(addFiles);
             await waitFor("document.querySelectorAll('.inbox-stage-card').length===5",'five staged files');
             const bounds=`(()=>{
@@ -256,7 +297,7 @@ try {
                     await evaluate(`applyZynkoTheme(${JSON.stringify(theme)});true`);
                     await evaluate("document.querySelector('#messageForm').scrollIntoView({block:'nearest'});true");
                     await verify(width+' '+theme);
-                    await capture('editor-'+width+'-'+theme);
+                    await capture((recovering?'despues-':'editor-')+width+'-'+theme);
                 }
                 if(width<=900){
                     await evaluate("document.querySelector('[data-compose-more]').click();true");
@@ -271,6 +312,7 @@ try {
                 await evaluate("document.querySelector('#chatExpandBtn').click();true");
                 await waitFor("document.querySelector('.inbox-layout').classList.contains('chat-expanded')",'expand '+width);
                 await verify(width+' expanded');
+                if(recovering)await capture('despues-'+width+'-expandida');
                 await evaluate("document.querySelector('#chatExpandBtn').click();true");
                 await waitFor("!document.querySelector('.inbox-layout').classList.contains('chat-expanded')",'restore '+width);
                 if(await evaluate("document.querySelectorAll('.inbox-stage-card').length")!==5)throw Error('Expand changed the draft');
@@ -297,6 +339,48 @@ try {
             await evaluate("document.querySelector('.inbox-stage-card button[aria-label*=\\\"Factura.pdf\\\"]:not([data-remove-chat-file])').click();true");
             await waitFor("!!document.querySelector('#messageMediaModal.open')",'requested PDF reader');
             await evaluate("document.querySelector('#messageMediaModal .modal-close').click();true");
+            if(recovering){
+                const saves=await command('Runtime.evaluate',{expression:"window.ZynkoComposeFiles.saveDraft(document.querySelector('#messageForm'))",awaitPromise:true,returnByValue:true});
+                if(!saves.result.value)throw Error('No saved draft to test tab closure');
+                const debug='http://127.0.0.1:'+port;
+                const next=await fetch(debug+'/json/new?about:blank',{method:'PUT'}).then(r=>r.json());
+                const replacement=new WebSocket(next.webSocketDebuggerUrl);
+                await new Promise((resolve,reject)=>{replacement.addEventListener('open',resolve,{once:true});replacement.addEventListener('error',reject,{once:true});});
+                let number=0;
+                const onNewTab=(method,params)=>new Promise((resolve,reject)=>{
+                    const id=++number;
+                    const receive=event=>{
+                        const message=JSON.parse(event.data);
+                        if(message.id!==id)return;
+                        replacement.removeEventListener('message',receive);
+                        if(message.error)reject(Error(message.error.message));else resolve(message.result);
+                    };
+                    replacement.addEventListener('message',receive);
+                    replacement.send(JSON.stringify({id,method,params}));
+                });
+                await evaluate("document.querySelector('[data-compose-discard]').click();true");
+                const closed=await fetch(debug+'/json/close/'+targets.find(target=>target.type==='page').id);
+                if(!closed.ok)throw Error('Could not close the original tab');
+                await onNewTab('Page.navigate',{url:origin+'?page=inbox&conversation=2'});
+                try{
+                    await until(async()=>{
+                        const result=await onNewTab('Runtime.evaluate',{expression:`(() => {
+                            const form=document.querySelector('#messageForm');
+                            if(!form||!window.ZynkoComposeFiles||form.dataset.recoveringAttachments)return false;
+                            if(form.querySelector('#chatFile').files.length||form.querySelector('#messageInput').value)
+                                throw Error('Discarded draft returned in a new tab');
+                            return true;
+                        })()`,returnByValue:true});
+                        if(result.exceptionDetails)throw Error('Discarded draft returned in a new tab');
+                        return result.result.value;
+                    },'verified discard after closing the original tab');
+                }finally{
+                    await Promise.race([onNewTab('Browser.close').catch(()=>{}),
+                        new Promise(resolve=>replacement.addEventListener('close',resolve,{once:true})),delay(2000)]);
+                    replacement.close();
+                }
+                console.log('OK legacy recovery, individual and total discard, immediate reload and actual tab closure');
+            }
             console.log('OK Edge bounds, 7 widths, 2 themes, 5 files, keyboard simulation, landscape, expansion and optional preview');
             throw Error('QA_INLINE_COMPOSER_COMPLETE');
         }

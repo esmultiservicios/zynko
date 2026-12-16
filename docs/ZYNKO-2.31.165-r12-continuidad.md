@@ -1,3 +1,11 @@
+## 2026-12-16 · v2.31.198 · Regresión de publicación de Bandeja
+
+El HEAD de GitHub y el HEAD local apuntaban a `2bddffd`. Producción sirvió `app.js`, `zynko-ui.js`, `inbox-send-media.js` e `inbox-composer.css` con los bytes de `21f7e3c`, incluso con una consulta inédita y petición de revalidación. La hoja compartida `zynko-ui.css` es idéntica en ambas revisiones. La sonda firmada y la configuración de WEB01 quedan reservadas al operador, por lo que el estado interno de Staging, el DocumentRoot, el historial del orquestador y OPcache no se atribuyen sin evidencia.
+
+El HTML autenticado de Bandeja usa una huella común derivada del contenido de siete recursos. El publicador verifica la huella en la sonda PHP y comprueba cada recurso por HTTPS contra el disco instalado. Los descartes usan una mutación idempotente con comprobación de empresa, usuario y conversación. Se inician al pulsar la acción, sobreviven a la navegación y se reconcilian antes de recuperar el borrador si el navegador no recibió respuesta. La depuración existente retira los archivos que quedan sin referencia.
+
+Comparativa local de la revisión anterior y el candidato en `storage/qa-evidence/inbox-composer-release/`. El candidato reutiliza el delta oficial de v2.31.198. El operador debe comprobar el SHA de Staging, la sonda firmada y los hashes servidos antes de dar por válida la publicación. [Procedimiento de cPanel](CPANEL_GIT_DEPLOYMENT.md).
+
 ## 2026-12-16 · v2.31.198 · Fase 6A · Ajuste visual del compositor
 
 El compositor presenta archivos mediante icono, nombre, extensión y acciones en una fila compacta. El visor se abre a petición. En pantallas estrechas, el menú Más herramientas reúne las acciones secundarias, y Nota interna y Resumir usan el pie compacto. Borradores, reproducción de voz y progreso reutilizan su implementación existente. Se retiró el conversor PDF exclusivo del compositor y su operación de generación. Service Monitor conserva la limpieza por vencimiento del patrón privado de miniaturas anterior.

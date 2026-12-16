@@ -352,7 +352,6 @@ $filterQuery='&channel='.urlencode($channelFilter).'&assignment='.urlencode($ass
  <?php if(!empty($threadsTarget['permalink'])):?><a href="<?=htmlspecialchars($threadsTarget['permalink'],ENT_QUOTES,'UTF-8')?>" target="_blank" rel="noopener noreferrer"><?=$tr('Ver publicación','View post')?></a><?php endif;?>
  </p>
  <?php endif;?>
- <link rel="stylesheet" href="assets/css/inbox-composer.css?v=<?=filemtime(dirname(__DIR__,2).'/public/assets/css/inbox-composer.css')?>">
  <?php require __DIR__.'/partials/inbox-composer.php'; ?>
 <?php endif?>
 </section>

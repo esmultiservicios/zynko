@@ -12,7 +12,7 @@ $scm=channelMeta($selected['channel_type']);
 $hasFiles=(bool)$sendMedia['formats'];
 ?>
 <form class="composer pro-composer inbox-premium-compose" id="messageForm" <?=$isThreads?'data-threads-public':''?>
-    <?=zynkoIsImpersonating()?'':'data-private-drafts'?>
+    <?=zynkoIsImpersonating()?'':'data-private-drafts data-draft-scope="'.hash('sha256',$tid.':'.$uid.':'.$selected['id']).'"'?>
     data-send-media="<?=$composerText(json_encode($sendMedia,JSON_THROW_ON_ERROR))?>">
     <input type="hidden" name="action" value="message_send">
     <input type="hidden" name="csrf" value="<?=$composerText($inboxCsrf)?>">
@@ -93,6 +93,7 @@ $hasFiles=(bool)$sendMedia['formats'];
         <button class="soft" type="button" data-open="client360DetailsModal" data-compose-note><i class="fa-solid fa-note-sticky" aria-hidden="true"></i> <?=$say('Nota interna','Internal note')?></button>
         <div>
             <?php if($hasNivo):?><button class="soft" type="button" data-compose-summary aria-label="<?=$say('Resumir conversación','Summarize conversation')?>"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span class="inbox-compose-label"><?=$say('Resumir conversación','Summarize conversation')?></span><b class="inbox-summary-short"><?=$say('Resumir','Summarize')?></b></button><?php endif?>
+            <button class="soft" type="button" data-compose-discard aria-label="<?=$say('Descartar borrador','Discard draft')?>" title="<?=$say('Descartar borrador','Discard draft')?>"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
             <button class="soft" type="button" data-fold-editor aria-label="<?=$say('Ocultar editor','Hide editor')?>" aria-controls="messageForm" aria-expanded="true"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i><span class="inbox-compose-label"><?=$say('Ocultar','Hide')?></span></button>
         </div>
     </div>

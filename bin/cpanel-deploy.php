@@ -504,7 +504,22 @@ class ZynkoCpanelDeployment
                 [$code]=$this->http('/');
                 $ok=$code===200&&ZynkoDeploymentHealth::version($this->live)===$version;
             }
-            if($ok){if($socket)$this->verifySocket(true);return;}
+            if($ok){
+                $assetHelper=$this->live.'/app/Support/InboxAssets.php';
+                if(is_file($assetHelper)){
+                    require_once $assetHelper;
+                    $versionHash=InboxAssets::version($this->live);
+                    if(($data['inbox_assets']??null)!==$versionHash)
+                        throw new RuntimeException('La sonda HTTPS de PHP no confirma el conjunto instalado de Bandeja.');
+                    foreach(InboxAssets::hashes($this->live) as $path=>$hash){
+                        [$status,$bytes]=$this->http('/'.$path.'?v='.$versionHash);
+                        if($status!==200||!hash_equals($hash,hash('sha256',$bytes)))
+                            throw new RuntimeException('El dominio sirve un recurso de Bandeja distinto al instalado: '.$path);
+                    }
+                }
+                if($socket)$this->verifySocket(true);
+                return;
+            }
             if($attempt<2)sleep(2);
         }
         if($requiresInbox&&!$inboxVerified)throw new RuntimeException('no se confirmó la lectura funcional de Bandeja por HTTPS');

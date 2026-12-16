@@ -44,6 +44,7 @@ final class InboxComposerDraft
 
     public function describe(array $draft,array $env): array
     {
+        unset($draft['discards']);
         if(isset($draft['text']))$draft['text']=ZynkoSecrets::open($draft['text'],$env,'inbox-draft:'.$this->key());
         $draft['files']=array_map(static function(array $entry):array{
             unset($entry['url']);return $entry;
@@ -71,9 +72,9 @@ final class InboxComposerDraft
             $files[$id]=null;
         }
         if(!$files){
-            $this->clear();
+            $draft=$this->write([], $text===''?'':ZynkoSecrets::seal(mb_strcut($text,0,40000,'UTF-8'),$env,'inbox-draft:'.$this->key()),$current['discards']??[]);
             $this->retire($current['files'],[]);
-            return ['revision'=>'','files'=>[]];
+            return $draft;
         }
         $created=[];$markers=[];
         try{
@@ -90,11 +91,7 @@ final class InboxComposerDraft
                 if(!is_file($marker)||file_put_contents($marker,$entry['url']."\n".$this->lockName(),LOCK_EX)===false)
                     throw new RuntimeException('El adjunto preparado ya no está disponible.');
             }
-            $draft=['revision'=>bin2hex(random_bytes(16)),'files'=>$files,
-                'text'=>$text===''?'':ZynkoSecrets::seal(mb_strcut($text,0,40000,'UTF-8'),$env,'inbox-draft:'.$this->key())];
-            $file=$this->manifest();$temp=$file.'.writing';
-            if(file_put_contents($temp,json_encode($draft,JSON_THROW_ON_ERROR),LOCK_EX)===false||!rename($temp,$file))
-                throw new RuntimeException('No se pudo guardar el borrador.');
+            $draft=$this->write($files,$text===''?'':ZynkoSecrets::seal(mb_strcut($text,0,40000,'UTF-8'),$env,'inbox-draft:'.$this->key()),$current['discards']??[]);
             $this->retire($current['files'],$ids);
             return $draft;
         }catch(Throwable $error){
@@ -102,6 +99,32 @@ final class InboxComposerDraft
             InboxSendMedia::forgetUploads($markers);
             throw $error;
         }
+    }
+
+    private function write(array $files,string $text,array $discards): array
+    {
+        $draft=['revision'=>bin2hex(random_bytes(16)),'files'=>$files,'text'=>$text,'discards'=>$discards];
+        $file=$this->manifest();$temp=$file.'.writing';
+        if(!is_dir(dirname($file))&&!mkdir(dirname($file),0700,true)&&!is_dir(dirname($file)))
+            throw new RuntimeException('No se pudo preparar el borrador.');
+        if(file_put_contents($temp,json_encode($draft,JSON_THROW_ON_ERROR),LOCK_EX)===false||!rename($temp,$file))
+            throw new RuntimeException('No se pudo guardar el borrador.');
+        return $draft;
+    }
+
+    public function discard(string $operation,string $id): array
+    {
+        if(!preg_match('/^[0-9a-f]{32}$/D',$id)||!preg_match('/^(?:all|draft|[0-9a-f]{32})$/D',$operation))
+            throw new RuntimeException('Descarte inválido.');
+        $current=$this->read();
+        $discards=$current['discards']??[];
+        if(in_array($id,$discards,true))return $current;
+        $files=array_values(array_filter($current['files'],static fn(array $entry):bool=>
+            $operation!=='all'&&$operation!=='draft'&&$operation!==$entry['id']));
+        $discards[]=$id;
+        $draft=$this->write($files,$operation==='draft'?'':($current['text']??''),array_slice($discards,-64));
+        $this->retire($current['files'],array_column($files,'id'));
+        return $draft;
     }
 
     public function file(array $draft,string $id): array
@@ -151,7 +174,7 @@ final class InboxComposerDraft
     public function forSend(array $channel,string $revision,int $otherFiles): array
     {
         $draft=$this->read();
-        if($revision===''||!hash_equals($draft['revision'],$revision)||!$draft['files']
+        if($revision===''||!hash_equals($draft['revision'],$revision)
             ||count($draft['files'])+$otherFiles>InboxSendMedia::MAX_FILES)
             throw new RuntimeException('El borrador cambió o venció. Revise los archivos antes de enviar.');
         $this->eligible($draft['files'],$channel);
@@ -173,6 +196,8 @@ final class InboxComposerDraft
 
     public function clear(): void
     {
+        $discards=$this->read()['discards']??[];
+        if($discards){$this->write([],'',$discards);return;}
         $file=$this->manifest();
         if(is_file($file))unlink($file);
     }

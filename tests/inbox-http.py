@@ -43,6 +43,7 @@ def main():
     parser.add_argument("--inline-composer", action="store_true")
     parser.add_argument("--composer-close", action="store_true")
     parser.add_argument("--composer-visual", action="store_true")
+    parser.add_argument("--composer-regression", action="store_true")
     parser.add_argument("--phase-one-docs-only", action="store_true")
     parser.add_argument("--email-api-visual-only", action="store_true")
     parser.add_argument("--list-only",action="store_true")
@@ -73,7 +74,7 @@ def main():
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
-    if args.composer_close or args.composer_visual:
+    if args.composer_close or args.composer_visual or args.composer_regression:
         args.inline_composer = True
     if args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
         sys.stdout.reconfigure(encoding="utf-8")
@@ -463,7 +464,8 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                             pass
                         elif args.inline_composer:
                             import runpy
-                            runpy.run_path(str(ROOT/"tests/inbox-inline-composer-qa.py"))["check"](origin,sql,password,run_qa,app,args.edge,args.evidence,args.baseline,args.composer_close,args.composer_visual)
+                            visual="before" if args.composer_regression and args.revision else "recovery" if args.composer_regression else args.composer_visual
+                            runpy.run_path(str(ROOT/"tests/inbox-inline-composer-qa.py"))["check"](origin,sql,password,run_qa,app,args.edge,args.evidence,args.baseline,args.composer_close,visual)
                             print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--inline-composer"),flush=True)
                         elif args.whatsapp_2fa:
                             import runpy

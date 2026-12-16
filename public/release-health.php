@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../app/Support/Environment.php';
 require_once __DIR__.'/../app/Support/ZynkoTransport.php';
 require_once __DIR__.'/../app/Support/DeploymentHealth.php';
+require_once __DIR__.'/../app/Support/InboxAssets.php';
 header('Cache-Control: private, no-store');
 header('Content-Type: application/json; charset=utf-8');
 $root=dirname(__DIR__);
@@ -23,7 +24,8 @@ try{
     $db->exec('SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci');
     $inbox=ZynkoDeploymentHealth::inbox($db);
     echo json_encode(['version'=>ZynkoDeploymentHealth::version($root),'php'=>PHP_VERSION,
-        'entry'=>hash_file('sha256',$root.'/public/index.php'),'inbox'=>$inbox],JSON_THROW_ON_ERROR);
+        'entry'=>hash_file('sha256',$root.'/public/index.php'),'inbox'=>$inbox,
+        'inbox_assets'=>InboxAssets::version($root)],JSON_THROW_ON_ERROR);
 }catch(Throwable $error){
     http_response_code(503);
 }

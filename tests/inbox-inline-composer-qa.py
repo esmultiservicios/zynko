@@ -1,5 +1,6 @@
 """Directed QA for private attachment preparation, streaming and provider receipts."""
 import base64
+import hashlib
 import http.cookiejar
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -63,8 +64,23 @@ def check(origin,sql,password,run_qa,app,edge,evidence,baseline,closing=False,vi
         fixtures=[dict(name=("Documento_"*19)+name,mime=mime,data=base64.b64encode(value).decode())
                   for name,mime,value in expected]
         fixtures.extend([dict(fixtures[0],name="Factura.pdf"),dict(fixtures[1],name="Comprobante.png")])
+        if visual=="recovery":
+            folder=app/"storage/uploads/chat/1/2"
+            journal=app/"storage/tmp/inbox-uploads"
+            folder.mkdir(parents=True,exist_ok=True);journal.mkdir(parents=True,exist_ok=True)
+            files=[]
+            scope=hashlib.sha256(b"1:1:2:2").hexdigest()
+            for name,mime,data in expected:
+                file=secrets.token_hex(16)+Path(name).suffix
+                (folder/file).write_bytes(data)
+                url="uploads/chat/1/2/"+file
+                (journal/(file+".pending")).write_text(url+"\nzynko_draft_"+scope[:48],encoding="ascii")
+                files.append(dict(id=secrets.token_hex(16),name=name,mime=mime,size=len(data),recorded=False,url=url))
+            (journal/f"draft-{scope}.json").write_text(json.dumps(dict(revision=secrets.token_hex(16),files=files)),encoding="ascii")
         subprocess.run(["node",str(root/"tests/inbox-edge.mjs"),edge,origin,str(evidence or "")],
-            input=json.dumps(dict(password=password,inlineComposer=fixtures,composerVisual=True)),text=True,check=True,timeout=155)
+            input=json.dumps(dict(password=password,inlineComposer=fixtures,composerVisual=visual)),text=True,check=True,timeout=155)
+        if visual=="before":
+            return
         journal=app/"storage/tmp/inbox-uploads"
         journal.mkdir(parents=True,exist_ok=True)
         obsolete=journal/("thumb-"+"a"*32+".png")

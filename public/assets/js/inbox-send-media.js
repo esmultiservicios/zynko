@@ -81,13 +81,38 @@
     data.set('action','inbox_composer_draft');data.set('operation',operation);
     data.set('conversation_id',target.elements.conversation_id.value);data.set('csrf',target.elements.csrf.value);
     const loadingFiles=operation==='save'&&[...data.keys()].some(key=>key.startsWith('draft_files['));
-    return zynkoAuthenticatedFetch('?page=inbox',{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:data},
+    return zynkoAuthenticatedFetch('?page=inbox',{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:data,keepalive:operation==='discard'},
       loadingFiles?uploadTransport(target,true):undefined);
   }
   async function readDraft(target,operation,data){
     const response=await draftRequest(target,operation,data),result=await response.json();
     if(!result.ok)throw Error(result.message);
     return result.data;
+  }
+  const discardKey=target=>'zynko.inbox.discard.'+target.dataset.draftScope;
+  function queuedDiscards(target){
+    try{
+      return (JSON.parse(localStorage.getItem(discardKey(target))||'[]')||[])
+        .filter(item=>item.until>Date.now());
+    }catch{return [];}
+  }
+  function updateDiscard(target,mutation,remove=false){
+    try{
+      const queue=queuedDiscards(target).filter(item=>item.id!==mutation.id);
+      if(!remove)queue.push(mutation);
+      if(queue.length)localStorage.setItem(discardKey(target),JSON.stringify(queue));
+      else localStorage.removeItem(discardKey(target));
+    }catch{}
+  }
+  async function transmitDiscard(target,mutation){
+    const data=new FormData();
+    data.set('discard',mutation.operation);data.set('mutation_id',mutation.id);
+    const draft=await readDraft(target,'discard',data);
+    updateDiscard(target,mutation,true);
+    return draft;
+  }
+  function applyDraftState(state,draft){
+    state.revision=draft.revision;state.existing=new Set(draft.files.map(asset=>asset.id));state.text=draft.text||'';
   }
   function draftAsset(target,id,operation){
     const data=new FormData();data.set('file_id',id);
@@ -98,9 +123,14 @@
     const state={revision:'',existing:new Set(),timer:0};
     draftStates.set(target,state);
     target.dataset.recoveringAttachments='1';
-    state.chain=readDraft(target,'read').then(async draft=>{
-      state.revision=draft.revision;state.existing=new Set(draft.files.map(asset=>asset.id));state.text=draft.text||'';
-      if(!draft.files.length||state.changed||!target.isConnected)return;
+    state.chain=(async()=>{
+      for(const mutation of queuedDiscards(target))await transmitDiscard(target,mutation);
+      const draft=await readDraft(target,'read');
+      applyDraftState(state,draft);
+      if(state.changed||!target.isConnected)return;
+      const field=target.querySelector('#messageInput');
+      if(!field.value&&state.text){field.value=state.text;field.zynkoRender?.();}
+      if(!draft.files.length)return;
       const entries=await Promise.all(draft.files.map(async asset=>{
         const response=await draftAsset(target,asset.id,'file');
         if(!response.ok||response.headers.get('Content-Type')!==asset.mime)throw Error();
@@ -115,12 +145,32 @@
       // DataTransfer may expose a different File wrapper after assignment.
       [...input.files].forEach((file,index)=>fileIds.set(file,draft.files[index].id));
       target.dataset.recordedFiles=JSON.stringify(voices);
-      const field=target.querySelector('#messageInput');
-      if(!field.value&&state.text){field.value=state.text;field.zynkoRender?.();}
       window.ZynkoInboxMedia?.fileState();
-    }).catch(()=>{
+    })().catch(()=>{
       state.unavailable=true;
     }).finally(()=>{delete target.dataset.recoveringAttachments;});
+  }
+  function discardDraft(target,operation){
+    restoreDraft(target);
+    const state=draftStates.get(target);
+    if(!state)return;
+    state.changed=true;
+    clearTimeout(state.timer);
+    if(!operation)return;
+    const mutation={id:crypto.randomUUID().replaceAll('-',''),operation,until:Date.now()+86400000};
+    updateDiscard(target,mutation);
+    // Start immediately so navigating or closing cannot cancel the mutation.
+    const request=transmitDiscard(target,mutation).then(draft=>({draft}),error=>({error}));
+    state.chain=state.chain.catch(()=>{}).then(async()=>{
+      const result=await request;
+      if(result.error){
+        state.unavailable=true;
+        showNotify('warning',t('Descarte pendiente','Discard pending'),t('ZYNKO volverá a intentar el descarte al abrir el hilo.','ZYNKO will retry the discard when the thread opens.'));
+      }else{
+        state.unavailable=false;
+        applyDraftState(state,result.draft);
+      }
+    });
   }
   function saveDraft(target){
     restoreDraft(target);
@@ -145,7 +195,7 @@
       data.set('draft_text',draftText);
       files.forEach((file,index)=>{if(!state.existing.has(ids[index]))data.set('draft_files['+index+']',file);});
       const saved=await readDraft(target,'save',data);
-      state.revision=saved.revision;state.existing=new Set(saved.files.map(asset=>asset.id));state.text=saved.text||'';
+      applyDraftState(state,saved);
       return state.revision;
     });
     state.chain=task;
@@ -218,16 +268,21 @@
   }
   window.ZynkoComposeFiles={
     kindFor,recorded:(target,file)=>recorded(target).has(fileKey(file)),
-    removeVoice:(target,file)=>{if(!file)return;const voices=recorded(target);voices.delete(fileKey(file));target.dataset.recordedFiles=JSON.stringify([...voices]);},
-    dropAll:target=>{target.querySelector('#chatFile').value='';delete target.dataset.recordedFiles;window.ZynkoInboxMedia.fileState();scheduleDraft(target);},
+    removeVoice:(target,file)=>{if(!file)return;const voices=recorded(target);voices.delete(fileKey(file));target.dataset.recordedFiles=JSON.stringify([...voices]);discardDraft(target,fileIds.get(file));},
+    dropAll:(target,operation='all')=>{target.querySelector('#chatFile').value='';delete target.dataset.recordedFiles;window.ZynkoInboxMedia.fileState();discardDraft(target,operation);},
+    hasDraft:target=>Boolean(draftStates.get(target)?.revision),
     restoreDraft,scheduleDraft,saveDraft,
-    clearDraft:target=>{const state=draftStates.get(target);if(state){clearTimeout(state.timer);state.revision='';state.existing.clear();state.text='';}},
+    retainIds:(target,files)=>[...target.querySelector('#chatFile').files].forEach((file,index)=>{
+      const id=fileIds.get(files[index]);if(id)fileIds.set(file,id);
+    }),
+    clearDraft:target=>{const state=draftStates.get(target);if(state){clearTimeout(state.timer);draftStates.delete(target);}},
     uploadTransport,
   };
   document.addEventListener('change',event=>{if(event.target.id==='chatFile')scheduleDraft(event.target.form);});
   document.addEventListener('input',event=>{
     const target=event.target.closest?.('#messageForm');
-    if(target?.querySelector('#chatFile')?.files.length&&event.target.closest('#messageInput,.zynko-rte-editor'))scheduleDraft(target);
+    if(target&&(target.querySelector('#chatFile')?.files.length||draftStates.get(target)?.revision)
+      &&event.target.closest('#messageInput,.zynko-rte-editor'))scheduleDraft(target);
   });
   document.addEventListener('paste',event=>{
     const target=event.target.closest?.('#messageForm');
@@ -572,6 +627,16 @@
     if(active?.inline&&event.target.closest('[data-fold-editor]')){close();return;}
     if(event.target.closest('[data-compose-remove-all]')){
       if(form()?.dataset.sending!=='1')window.ZynkoComposeFiles.dropAll(form());
+      return;
+    }
+    const discard=event.target.closest('[data-compose-discard]');
+    if(discard&&discard.form.dataset.sending!=='1'){
+      const target=discard.form,field=target.querySelector('#messageInput');
+      field.value='';field.zynkoRender?.();
+      target.querySelector('#quickReplyId').value='';
+      window.ZynkoInboxQuote?.('','');
+      window.ZynkoComposeFiles.dropAll(target,'draft');
+      window.ZynkoFocusInboxEditor?.({form:target});
       return;
     }
     const trigger=event.target.closest('#attachBtn,[data-inbox-record],[data-compose-image]');

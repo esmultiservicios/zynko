@@ -2726,6 +2726,10 @@ $settings['meta_app_id']=$appId;$settings['business_id']=$waba;$settings['embedd
    header('Cache-Control: private, no-store');
    $operation=$_POST['operation']??'read';
    $draftEnv=envConfig(zynkoEnvFile($root));
+   if($operation==='discard'){
+    $state=$draft->discard((string)($_POST['discard']??''),(string)($_POST['mutation_id']??''));
+    jsonOut(true,'Borrador actualizado.',$draft->describe($state,$draftEnv));
+   }
    if($operation==='save'){
     $state=$draft->save($channel,(array)($_POST['file_ids']??[]),$_FILES['draft_files']??[],
         (array)($_POST['recorded_indexes']??[]),(string)($_POST['revision']??''),(string)($_POST['draft_text']??''),$draftEnv);
