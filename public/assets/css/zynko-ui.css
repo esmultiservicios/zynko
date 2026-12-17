@@ -7021,7 +7021,7 @@ body.page-inbox .chat-head .inbox-more-search button.inbox-more-search-clear[hid
     max-height:0!important;margin:0!important;padding:0!important;border:0!important;
     flex:0 0 0!important;gap:0!important;
   }
-  body.zynko-phone.page-inbox .chat-head .chat-actions > :not(.inbox-more-menu){display:none!important}
+  body.zynko-phone.page-inbox .chat-head .chat-actions > :not(.inbox-more-menu,.chat-communications){display:none!important}
   body.zynko-phone.page-inbox .chat-head .chat-actions > .inbox-more-menu{
     display:block!important;position:static!important;width:0!important;height:0!important;
     min-width:0!important;min-height:0!important;margin:0!important;padding:0!important;
@@ -8828,9 +8828,7 @@ body.page-inbox #messages .inbox-message-meta time{margin-inline-start:auto}
 
 #messageForm[hidden],#composerClosed[hidden]{display:none!important}
 #composerClosed{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;font-size:12px}
-body.page-inbox #messageForm .composer-tools button[data-fold-editor],#composerClosed button[data-fold-editor]{display:inline-flex!important;align-items:center;justify-content:center;gap:6px;width:auto!important;min-width:max-content;padding:6px 10px!important;color:white!important;background:#115467!important;font-size:12px!important;flex:none}
-#messageForm .composer-tools:has([data-fold-editor]){flex-wrap:wrap!important}
-#composerClosed button[data-fold-editor]{white-space:nowrap}
+#composerClosed button[data-fold-editor]{white-space:nowrap;min-height:32px}
 .aside-company-card .aside-institutional-note{display:flex;align-items:center;gap:7px;margin-top:10px;color:#c2e8e8;font-size:11px}
 .aside-institutional-note i{color:#5edaca}
 
@@ -9226,9 +9224,7 @@ body.page-inbox .chat-head button.chat-communication,body.page-inbox .chat-head 
   display:grid!important;place-items:center;flex:none;width:34px!important;height:34px!important;min-width:34px!important;min-height:34px!important;padding:0!important;margin:0;border-radius:8px!important
 }
 button.chat-communication[aria-disabled=true]{cursor:default;opacity:1}
-body.page-inbox .chat-head button.chat-communication--voice{background:#d8f3e5!important;color:#087f49!important}
-body.page-inbox .chat-head button.chat-communication--video{background:#ebe2fc!important;color:#7442bf!important}
-body.page-inbox .chat-head button.chat-communication--screen{background:#dce9ff!important;color:#1b62cd!important}
+.app .chat-head button.chat-communication[aria-disabled=true]:is(:hover,:active){filter:none!important}
 .chat-menu-heading{font-size:.75rem;padding:7px;color:var(--muted)}
 .chat-menu-divider{width:100%;border:0;border-top:1px solid var(--line);margin:4px 0}
 body.page-inbox .chat-head .inbox-more-menu .inbox-more-options{background:var(--surface)!important;border-color:var(--line)!important}
@@ -9247,7 +9243,6 @@ body.page-inbox .inbox-more-options .inbox-menu-option[data-menu-tone]>i{backgro
   body.zynko-phone.page-inbox .chat-head .chat-actions>.inbox-more-menu>summary{display:grid!important}
 }
 
-body.zynko-phone.page-inbox .chat-head .chat-actions>button.chat-communication{display:grid!important}
 .followup-sender[hidden],.followup-alerts [hidden]{display:none!important}
 
 /* Channel forms share one control height and one modal scroll region. */

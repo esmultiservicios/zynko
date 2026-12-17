@@ -50,6 +50,7 @@ def main():
     parser.add_argument("--inbox-views", action="store_true")
     parser.add_argument("--premium-layout", action="store_true")
     parser.add_argument("--premium-consumers", action="store_true", help="Only shared menus, catalog, filters and channel diagnostics")
+    parser.add_argument("--premium-panels", action="store_true", help="Only Inbox panel geometry, editor folding and shared tooltips")
     parser.add_argument("--phase-one-docs-only", action="store_true")
     parser.add_argument("--email-api-visual-only", action="store_true")
     parser.add_argument("--list-only",action="store_true")
@@ -80,7 +81,7 @@ def main():
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
-    args.premium_layout |= args.premium_consumers
+    args.premium_layout |= args.premium_consumers or args.premium_panels
     if args.composer_close or args.composer_visual or args.composer_regression or args.inbox_views or args.premium_layout:
         args.inline_composer = True
     if args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
@@ -484,6 +485,12 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                             if args.premium_layout:
                                 if not args.edge:
                                     parser.error("--premium-layout requires --edge")
+                                if args.premium_panels:
+                                    subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+                                        input=json.dumps({"password":password,"premiumLayout":"panels","inlineComposer":True}),
+                                        text=True,check=True,timeout=180)
+                                    print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--inbox-views"),flush=True)
+                                    return
                                 sql("""INSERT INTO channels(id,tenant_id,uuid,type,name,status,external_account_id,external_phone_id,settings_json)
                                     VALUES(4,1,UUID(),'whatsapp','Coexistence QA','disconnected','100000003','100000004',JSON_OBJECT('provider_mode','meta_coexistence'));
                                     UPDATE conversations SET assigned_user_id=1 WHERE id=1 AND tenant_id=1;

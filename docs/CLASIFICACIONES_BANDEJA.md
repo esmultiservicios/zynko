@@ -7,6 +7,7 @@
 3. Selecciona **Nueva bandeja**, combina cuentas de canales, asignación, equipo, responsable, etapa, oportunidad, seguimiento, prioridad, categoría o estado, y selecciona **Guardar bandeja**. Puedes guardar hasta 30 vistas por empresa. Los grupos abiertos y el filtro seleccionado se recuerdan en el navegador.
 4. Las bandejas personales solo las ve su propietario. La visibilidad de equipo exige pertenecer a un equipo activo. La administración autoriza y mantiene las vistas de empresa. Desde **Acciones** puedes editar, mover dentro del ámbito de la vista o eliminar una bandeja autorizada.
 5. Administración puede abrir **Configurar etapas** y marcar categorías existentes como etapas. Los estados de las oportunidades se leen de Cliente 360° y conservan su significado. Para retirar una etapa, desmarca su categoría. Las bandejas que dependían de ella pueden editarse para elegir una etapa vigente.
+6. En escritorio y tablet, usa los controles superiores para mostrar u ocultar cada panel conservando el filtro y el hilo. **Restaurar paneles** abre los tres si quedaron ocultos. En el teléfono, cambia de panel desde el encabezado del chat.
 
 ## Operation
 
@@ -15,6 +16,7 @@
 3. Select **New view**, combine channel accounts, assignment, team, assignee, stage, opportunity, follow-up, priority, category, or state, and select **Save view**. A company can store up to 30 views. The browser remembers the selected filter and the groups you opened.
 4. Personal views are visible to their owner. Team views require active team membership. Administrators manage company views. Use **Actions** to edit, reorder within its scope, or delete an authorized view.
 5. Administrators can use **Configure stages** to expose existing categories as stages. Opportunity states retain their meaning in Client 360. Deselect a category to remove a stage. Edit views that referenced it to choose an active stage.
+6. On desktop and tablet, use the top controls to show or hide each panel while keeping the filter and thread. **Restore panels** opens all three if they were hidden. On phones, switch from the chat header.
 
 ## Publicación · Release
 

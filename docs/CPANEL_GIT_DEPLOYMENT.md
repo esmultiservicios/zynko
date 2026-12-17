@@ -170,6 +170,10 @@ Si el SHA activo es `763c356267263128836fefe137437631343709f5`, el cierre de Ser
 
 Para actualizar las fuentes oficiales de NIVO, ejecuta `/opt/cpanel/ea-php85/root/usr/bin/php bin/nivo-documentation-sync.php --apply UUID_EMPRESA` desde el sitio publicado para cada empresa autorizada. Comprueba las guías ES/EN y vuelve a ejecutar el comando si necesitas revisar su idempotencia.
 
+La corrección final de Bandeja de v2.31.198 usa el inventario HTTPS vigente. Si **Last Deployed SHA** es `e6e1d1d802b8bcd8874371acbdbf08c64e2d0ac0` o `763c356267263128836fefe137437631343709f5`, el delta hasta esta corrección carece de SQL adicional, eliminaciones y cambios de dependencia. Tras aprobar el commit, usa **Update from Remote**, ejecuta **Deploy HEAD Commit** y confirma el nuevo SHA. En una sesión autenticada comprueba que ambas hojas de estilos, el JS de Bandeja y el tooltip correspondan al candidato. Para que NIVO responda con la guía revisada, aplica la sincronización de fuentes indicada arriba.
+
+**English.** If **Last Deployed SHA** is `e6e1d1d802b8bcd8874371acbdbf08c64e2d0ac0` or `763c356267263128836fefe137437631343709f5`, this Inbox fix adds no SQL, file removals or dependencies. After approval, use **Update from Remote**, then **Deploy HEAD Commit**. Confirm the SHA and the candidate's Inbox styles, scripts and tooltip in an authenticated session. Refresh NIVO's approved sources using the command above.
+
 **English.** Compare the Premium consolidation candidate with the latest verified active commit on WEB01. This consolidation adds no DDL or runtime file deletions. If the corrected publisher is already active, use the normal cPanel flow. If the old thumbnail code is still installed, the exceptional approval and existing saved-classifications block below still apply.
 
 La versión activa reportada es `21f7e3c6c5682e892667bc8d2313e5d7556baa0a`. El commit rechazado `15aff0a38e128fa3115ee2047949850c3319519a` usa la regla anterior. Publicar el sucesor revisado que incluye este publicador. La unidad existente ejecuta el código de Staging.

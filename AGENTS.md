@@ -121,6 +121,8 @@
 
 ## Documentación y conocimiento de NIVO
 
+- En Bandeja, repartir el espacio entre los paneles visibles y ofrecer recuperación cuando se oculten todos. Mantener montados el historial, el editor y los adjuntos al cambiar la distribución. Usar el tooltip Premium global también para etiquetas que cambian durante la interacción y para explicar las capacidades no disponibles.
+
 - En cada mejora que cambie una función, ruta, permiso, integración, estado o diagnóstico, actualiza en la misma entrega el centro público de documentación, la guía administrativa, las ayudas contextuales y los contratos afectados, en español e inglés. Documenta las rutas reales, requisitos, pasos, estados observables, recuperación y límites. Conserva el historial y diferencia disponibilidad técnica de aceptación productiva.
 - Actualiza las fuentes aprobadas de NIVO que expliquen la mejora y verifica el recorrido con el motor local, incluyendo una pregunta de seguimiento, idioma, permisos, plan y aislamiento empresarial. Usa el catálogo compartido para las guías públicas. Mantén las instrucciones privadas, credenciales y datos de clientes fuera de las fuentes. Conserva las decisiones editoriales y registra cualquier aprobación o actualización pendiente.
 

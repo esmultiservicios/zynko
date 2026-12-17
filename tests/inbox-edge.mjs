@@ -226,9 +226,92 @@ try {
         const layout=async expected=>{
             await waitFor(`[${panelIds.map(rendered).join(',')}].reduce((n,x,i)=>n+(x?1<<i:0),0)===${expected}`,'panel mask '+expected);
             const state=await evaluate("Array.from(document.querySelectorAll('.inbox-panel-control'),b=>b.getAttribute('aria-expanded')==='true')");
-            if(state.some((visible,i)=>visible!==Boolean(expected&1<<i)))throw Error('Panel label differs from rendered viewport '+expected);
+            if(state.slice(0,3).some((visible,i)=>visible!==Boolean(expected&1<<i)))throw Error('Panel label differs from rendered viewport '+expected);
         };
         const ready=()=>waitFor("document.readyState==='complete' && !!document.querySelector('#inboxChatPanel .zynko-rte-editor')",'Inbox loaded');
+        if(premiumLayout==='panels'){
+            const geometry=()=>evaluate(`(()=>{
+                const root=document.querySelector('.inbox-layout'), box=root.getBoundingClientRect();
+                const visible=[...root.querySelectorAll(':scope > .panel')].filter(node=>node.getClientRects().length);
+                const items=visible.map(node=>node.getBoundingClientRect());
+                const gap=parseFloat(getComputedStyle(root).columnGap)||0;
+                return items.length>0&&Math.abs(items.reduce((sum,r)=>sum+r.width,0)+gap*(items.length-1)-box.width)<2
+                    && items.every((r,i)=>r.width>0&&r.height>0&&r.left>=box.left-1&&r.right<=box.right+1
+                        && (!i||r.left>=items[i-1].right-1))
+                    && root.scrollWidth<=root.clientWidth+1;
+            })()`);
+            for(const [width,theme] of [[1440,'light'],[820,'dark']]){
+                await metrics(width);
+                await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
+                await navigate('?page=inbox&conversation=2');await ready();
+                for(let target=0;target<8;target++){
+                    const current=await mask();
+                    for(let i=0;i<3;i++)if((current^target)&1<<i)await change(controls[i]);
+                    await layout(target);
+                    if(!await geometry())throw Error('Panel tracks overflow or waste width at '+width+' mask '+target);
+                    await capture('paneles-'+width+'-'+target);
+                    if(!target){
+                        await evaluate("document.querySelector('.inbox-panel-recovery button').click()");
+                        await layout(7);
+                    }
+                }
+            }
+            const pdf=`(()=>{const input=document.querySelector('#chatFile'),files=new DataTransfer();
+                files.items.add(new File(['%PDF-1.4 QA visual'],'Factura-QA.pdf',{type:'application/pdf'}));
+                input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`;
+            for(const [width,theme] of [[1440,'dark'],[820,'light'],[390,'light'],[390,'dark'],[320,'light']]){
+                await metrics(width);
+                await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
+                await navigate('?page=inbox&conversation=2');await ready();
+                await evaluate("document.querySelector('#messageInput').value='Borrador QA';document.querySelector('#messageInput').zynkoRender()");
+                if(!await evaluate("!!document.querySelector('.inbox-stage-card')"))await evaluate(pdf);
+                await waitFor("!!document.querySelector('.inbox-stage-card') && !document.querySelector('.inbox-stage-card img')",'compact attachment');
+                const dimensions=await evaluate(`(()=>{
+                    const form=document.querySelector('#messageForm'), header=document.querySelector('#inboxConversationHeader');
+                    const within=(node,parent)=>{const box=node.getBoundingClientRect(),r=parent.getBoundingClientRect();return box.width>0&&box.left>=r.left-1&&box.right<=r.right+1};
+                    const calls=[...header.querySelectorAll('.chat-communication')];
+                    const colors=new Set(calls.map(b=>getComputedStyle(b).backgroundColor));
+                    return {calls:calls.length===3&&colors.size===3&&calls.every(b=>within(b,header)&&b.getAttribute('aria-disabled')==='true'&&!b.hasAttribute('title')),
+                        editor:[...form.querySelectorAll('button,.zynko-rte-editor')].filter(el=>el.getClientRects().length).every(el=>within(el,form)),
+                        client:!document.querySelector('#inboxClientPanel').getClientRects().length||
+                            (getComputedStyle(document.querySelector('#inboxClientPanel .info-title')).backgroundColor!=='rgb(255, 255, 255)'),
+                        fold:!['rgb(255, 255, 255)','rgba(0, 0, 0, 0)'].includes(getComputedStyle(form.querySelector('[data-fold-editor]')).backgroundColor)};
+                })()`);
+                if(!Object.values(dimensions).every(Boolean))throw Error('Controls at '+width+' '+theme+' '+JSON.stringify(dimensions));
+                await capture('editor-'+width+'-'+theme);
+                await evaluate("document.querySelector('#messageForm [data-fold-editor]').click()");
+                await waitFor("getComputedStyle(document.querySelector('#messageForm')).display==='none' && document.activeElement.matches('#composerClosed button')",'editor hidden and recovery focused');
+                await capture('editor-oculto-'+width+'-'+theme);
+                await evaluate("document.querySelector('#composerClosed button').click()");
+                await waitFor("document.activeElement.matches('#messageForm .zynko-rte-editor')&&document.querySelector('#messageInput').value==='Borrador QA'&&!!document.querySelector('.inbox-stage-card')",'draft and attachment retained');
+                if(width===1440){
+                    const toggle="document.querySelector('.inbox-client-hide')";
+                    await evaluate(`${toggle}.focus()`);
+                    await waitFor("document.querySelector('#zynkoPremiumTooltip.is-visible')?.textContent.includes('Ocultar Cliente')",'keyboard premium tooltip');
+                    await capture('tooltip-cliente');
+                    await evaluate(`${toggle}.click()`);await layout(3);
+                    await waitFor("document.querySelector('#zynkoPremiumTooltip.is-visible')?.textContent.includes('Mostrar Cliente') && !document.querySelector('[data-inbox-toggle=client][title]')",'updated tooltip without native title');
+                    await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))");
+                    await waitFor("!document.querySelector('#zynkoPremiumTooltip.is-visible')",'dismissed tooltip');
+                    await evaluate("document.querySelector('.chat-communication').focus()");
+                    await waitFor("document.querySelector('#zynkoPremiumTooltip.is-visible')?.textContent.includes('disponible')",'unavailable operation reason');
+                    await capture('comunicaciones-no-disponibles');
+                    await evaluate("document.querySelector('#chatExpandBtn').click()");await layout(2);
+                    await capture('conversacion-expandida');
+                    await evaluate("document.querySelector('#chatExpandBtn').click()");await layout(3);
+                    await change('client');await layout(7);
+                }
+                if(width<761){
+                    await evaluate("document.querySelector('.phone-chat-nav button:last-child').click()");
+                    await waitFor(rendered('inboxClientPanel'),'mobile Client 360');
+                    await evaluate("document.querySelector('.phone-info-back').click()");
+                    await waitFor(rendered('inboxChatPanel'),'mobile chat restored');
+                }
+            }
+            if(errors.length)throw Error(errors.join('\n'));
+            console.log('OK Edge Inbox panel geometry, editor folding with draft and PDF, expand/restore, accessible tooltips and responsive communication controls');
+            throw Error('QA_PREMIUM_LAYOUT_COMPLETE');
+        }
         await metrics(1440);
         await navigate('?page=inbox&conversation=1');
         await ready();
@@ -289,9 +372,9 @@ try {
                 await metrics(width);
                 await navigate('?page=inbox&conversation=1');await ready();
                 if(width===820){
-                    await layout(3);
-                    await change('client');await layout(7);await capture('cliente360-tablet-'+theme);
-                    await evaluate("document.querySelector('.inbox-client-close').click()");await layout(3);
+                    await layout(7);await capture('cliente360-tablet-'+theme);
+                    await evaluate("document.querySelector('.inbox-client-hide').click()");await layout(3);
+                    await change('client');await layout(7);
                 }
                 if(width<761){
                     await waitFor("document.querySelector('.inbox-layout')?.dataset.phoneView==='chat'",'phone conversation');
@@ -301,7 +384,7 @@ try {
                 }
                 const bounds=await evaluate("(()=>{const form=document.querySelector('#messageForm'),r=form.getBoundingClientRect();return [...form.querySelectorAll('button,textarea,.zynko-rte-editor')].filter(el=>el.getClientRects().length&&!el.closest('[hidden]')).map(el=>[el.id||el.className,el.getBoundingClientRect()]).filter(([,box])=>box.width>0&&(box.left<r.left-1||box.right>r.right+1)).map(([label])=>label)})()");
                 if(bounds.length)throw Error('Composer control overflow '+width+' '+theme+' '+bounds);
-                if(await evaluate("document.querySelector('button.chat-communication')!==null"))throw Error('Unavailable call controls exposed');
+                if(await evaluate("document.querySelectorAll('button.chat-communication[aria-disabled=true]').length!==3"))throw Error('Missing disabled call controls');
                 await capture('bandeja-'+theme+'-'+width);
             }
         }
@@ -1440,7 +1523,7 @@ try {
         await delay(350);
         await alerts("document.querySelector('.inbox-client-toggle').click()");
         await waitFor("document.querySelector('.info').getBoundingClientRect().width>0 && document.querySelector('.inbox-layout').classList.contains('tablet-client-visible')",'Cliente 360 on tablet');
-        await alerts("document.querySelector('.inbox-client-close').click()");
+        await alerts("document.querySelector('.inbox-client-hide').click()");
         await waitFor("!document.querySelector('.info').getBoundingClientRect().width",'fold Cliente 360 on tablet');
         await command('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
         await navigate('?page=email#browserAlertSettings');

@@ -7,6 +7,7 @@
 3. Escribe en el mismo editor. En pantallas estrechas usa **Más herramientas** (tres puntos) para abrir el formato enriquecido, las respuestas rápidas y las opciones del canal. **Nota interna** abre la nota privada de Cliente 360° y **Resumir** reutiliza el resumen local de Bandeja.
 4. Pulsa el micrófono y concede permiso. Puedes pausar, continuar y detener la grabación. Al detenerla, escucha la nota en el mismo editor, agrega texto si lo deseas y pulsa **Enviar**. Quitar el audio lo descarta. Cambiar de conversación apaga el micrófono. La nota ya preparada forma parte del borrador.
 5. La barra mide la carga al preparar los archivos. Puedes cancelarla y conservar la selección local para reintentar. Cuando el borrador esté listo, pulsa **Enviar** una vez. Si se pierde el acuse, reintenta el mismo borrador en la misma pestaña. En **Información del mensaje** consulta el estado de cada archivo. Un resultado parcial o incierto requiere revisión.
+6. Pulsa **Ocultar editor** para dedicar el espacio al historial. **Mostrar editor** devuelve el texto y los adjuntos. En escritorio y tablet puedes ocultar cada panel desde la barra superior o desde su encabezado. **Restaurar paneles** recupera los tres. En el teléfono, cambia de panel desde el encabezado del chat. Los botones de llamada, video y compartir pantalla están deshabilitados y explican su estado con el tooltip Premium.
 
 ## Inbox
 
@@ -15,6 +16,7 @@
 3. Write in the same editor. On narrow screens use **More tools** (three dots) for rich formatting, quick replies and channel options. **Internal note** opens the private note in Client 360° and **Summarize** uses Inbox's local summary.
 4. Select the microphone and grant access. Pause, resume and stop recording. After stopping, play the voice note in the same composer, add text if needed and select **Send**. Remove the note to discard it. Changing threads stops the microphone. A finished recording remains part of the draft.
 5. The progress bar measures the upload while files are being prepared. You can cancel it and keep the local selection for a retry. When the draft is ready, select **Send** once. If the acknowledgement is lost, retry the same draft in the same tab. Use **Message information** to check individual attachment states. Partial or uncertain results require review.
+6. Select **Hide editor** to dedicate the space to history. **Show editor** restores the text and staged attachments. On desktop and tablet, hide panels from the top bar or from their headers. **Restore panels** brings back all three. On phones, switch panels from the chat header. Call, video and screen sharing controls are disabled and explain their status through the Premium tooltip.
 
 ## Capacidades y publicación · Capabilities and release
 

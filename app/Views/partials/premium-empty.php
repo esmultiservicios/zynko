@@ -3,4 +3,5 @@
  <i class="fa-solid <?=$emptyEscape($emptyIcon??'fa-folder-open')?>" aria-hidden="true"></i>
  <b><?=$emptyEscape($emptyTitle)?></b>
  <?php if(!empty($emptyDescription)):?><small><?=$emptyEscape($emptyDescription)?></small><?php endif?>
+ <?php if(isset($emptyAction)&&is_callable($emptyAction))$emptyAction();?>
 </div>

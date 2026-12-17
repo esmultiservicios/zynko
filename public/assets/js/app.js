@@ -3516,18 +3516,14 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  const init=window.ZynkoInboxInitial;
  const prefs=init?.prefs??{};
  const preferenceKey=init?.key;
- const tablet=matchMedia('(max-width:1050px)');
  let expanded=init?.expanded??false;
- let tabletClient=false;
  let conversation=layout().querySelector('.chat')?.dataset.currentConversation;
  const selectors={list:'.conv-list',chat:'.chat',client:'.info'};
- const track={list:'var(--inbox-list-track)',chat:'minmax(0,1fr)',client:'var(--inbox-client-track)'};
  const scrollPosition=new WeakMap();
  const isPhone=()=>document.body.classList.contains('zynko-phone');
  const show=(name,root)=>{
    if(isPhone())return root.dataset.phoneView===({list:'list',chat:'chat',client:'info'}[name]);
    if(expanded)return name==='chat';
-   if(name==='client'&&tablet.matches)return tabletClient;
    return !prefs[name];
  };
  const store=()=>{if(preferenceKey)try{localStorage.setItem(preferenceKey,JSON.stringify(prefs))}catch(_){}};
@@ -3548,15 +3544,14 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
    }
    toolbar?.classList.toggle('inbox-filters-hidden',!!prefs.filters);
    root.classList.toggle('chat-expanded',expanded);
-   root.classList.toggle('tablet-client-visible',!isPhone()&&!expanded&&tablet.matches&&tabletClient);
-   root.classList.toggle('inbox-no-panels',!Object.keys(selectors).some(name=>show(name,root)));
-   const columns=[];
+   const recovery=root.querySelector('.inbox-panel-recovery');
+   if(recovery)recovery.hidden=Object.keys(selectors).some(name=>show(name,root));
+   const reset=document.querySelector('.inbox-distribution-reset');
+   if(reset)reset.hidden=!expanded&&!Object.keys(selectors).some(name=>prefs[name]);
    for(const name of Object.keys(selectors)){
      const visible=show(name,root);
      root.classList.toggle('inbox-'+name+'-hidden',!isPhone()&&!visible);
-     if(visible&&!(name==='client'&&tablet.matches))columns.push(track[name]);
    }
-   root.style.setProperty('--inbox-columns',columns.length>1?columns.join(' '):'minmax(0,1fr)');
    for(const element of returnScroll)element.scrollTop=scrollPosition.get(element);
    document.querySelectorAll('[data-inbox-toggle]').forEach(button=>{
      const name=button.dataset.inboxToggle;
@@ -3566,8 +3561,9 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
      const label=(visible?zynkoUiLang('Ocultar','Hide'):zynkoUiLang('Mostrar','Show'))+' '+title;
      button.setAttribute('aria-expanded',String(visible));
      button.setAttribute('aria-label',label);
-     button.title=label;
+     if(button.dataset.zynkoTooltip!==label)button.dataset.zynkoTooltip=label;
      if(filters)button.querySelector('i').className='fa-solid '+(visible?'fa-chevron-up':'fa-chevron-down');
+     if(button.dataset.panelGlyph==='client')button.querySelector('i').className='fa-solid '+(visible?'fa-chevron-right':'fa-chevron-left');
      if(button.dataset.panelGlyph==='eye')button.querySelector('i').className='fa-solid '+(visible?'fa-eye':'fa-eye-slash');
      if(button.dataset.panelIcon)button.querySelector('i').className='fa-solid '+(visible?button.dataset.panelIcon:'fa-eye-slash');
    });
@@ -3582,15 +3578,20 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
      text.textContent=label;
      button.replaceChildren(icon,text);
      button.setAttribute('aria-expanded',String(expanded));
-     button.title=label;
+     button.setAttribute('aria-label',label);
+     if(button.dataset.zynkoTooltip!==label)button.dataset.zynkoTooltip=label;
    });
  }
  document.addEventListener('click',event=>{
-   const button=event.target.closest('[data-inbox-toggle],#chatExpandBtn,[data-chat-expand]');
+   const button=event.target.closest('[data-inbox-toggle],[data-inbox-restore],#chatExpandBtn,[data-chat-expand]');
    const root=layout();
    if(!button||!root)return;
    const name=button.dataset.inboxToggle;
-   if(name==='filters'){
+   if(button.hasAttribute('data-inbox-restore')){
+     setExpanded(false);
+     for(const panel of Object.keys(selectors))delete prefs[panel];
+     document.querySelector('.inbox-panel-control[data-inbox-toggle="list"]')?.focus({preventScroll:true});
+   }else if(name==='filters'){
      prefs.filters=!prefs.filters;
    }else if(!name){
      setExpanded(!expanded);
@@ -3600,8 +3601,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
    }else{
      const visible=show(name,root);
      if(expanded)setExpanded(false);
-     if(name==='client'&&tablet.matches)tabletClient=!visible;
-     else prefs[name]=visible;
+     prefs[name]=visible;
      if(visible&&root.querySelector(selectors[name])?.contains(button)){
        document.querySelector('.inbox-panel-control[data-inbox-toggle="'+name+'"]')?.focus({preventScroll:true});
      }
@@ -3627,8 +3627,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
    if(details)details.open=true;
    if(!isPhone()){
      setExpanded(false);
-     if(tablet.matches)tabletClient=true;
-     else prefs.client=false;
+     prefs.client=false;
    }
    sync();
  }
@@ -3874,13 +3873,18 @@ document.querySelectorAll('.plan-promotion-form').forEach(form=>form.addEventLis
  document.addEventListener('click',event=>{
    const button=event.target.closest('[data-fold-editor]');
    if(!button)return;
-   const form=document.querySelector('#messageForm'),bar=document.querySelector('#composerClosed'),box=document.querySelector('#messages');
+   const chat=button.closest('.chat');
+   const form=chat?.querySelector('#messageForm'),bar=chat?.querySelector('#composerClosed'),box=chat?.querySelector('#messages');
+   if(!form||!bar||!box)return;
    const top=box.scrollTop,end=box.scrollHeight-top-box.clientHeight<24,hide=!form.hidden;
    if(hide)previous={top,end};
    bar.hidden=!hide;
    form.hidden=hide;
    if(hide)bar.querySelector('button').focus({preventScroll:true});
-   else window.ZynkoFocusInboxEditor({form});
+   else{
+     window.ZynkoFocusInboxEditor({form});
+     if(!form.contains(document.activeElement))form.querySelector('[data-fold-editor]').focus({preventScroll:true});
+   }
    box.scrollTop=!hide&&previous&&!previous.end&&top===previous.after?previous.top:end?box.scrollHeight:top;
    if(hide)previous.after=box.scrollTop;
  });

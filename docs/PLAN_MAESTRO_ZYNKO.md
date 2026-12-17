@@ -1,5 +1,9 @@
 # Plan Maestro de ZYNKO
 
+## Bandeja Premium · Distribución y editor
+
+En escritorio y tablet, los paneles ocupan el espacio disponible según su visibilidad. La barra permite restaurar la distribución y el editor puede plegarse sin descartar el borrador. Teléfono conserva un panel a la vez. Los controles de voz, video y pantalla compartida muestran su indisponibilidad mediante el tooltip compartido. La implementación de las comunicaciones avanzadas sigue pendiente en Fase 6E. [Guía ES/EN](EDITOR_OMNICANAL.md).
+
 ## Fase 6B · Clasificaciones y bandejas personalizadas
 
 Clasificaciones reutiliza las cuentas de canal, asignaciones, categorías, oportunidades y agenda comercial. Las vistas guardan filtros y visibilidad, y su aplicación conserva el hilo y borrador. Los contadores se consultan al abrir Clasificaciones, y el filtrado usa la lista paginada existente. [Guía ES/EN](CLASIFICACIONES_BANDEJA.md).

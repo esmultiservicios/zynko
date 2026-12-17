@@ -83,9 +83,9 @@ $hasFiles=(bool)$sendMedia['formats'];
             title="<?=$isThreads?$say('Responder públicamente','Reply publicly'):$say('Enviar mensaje','Send message')?>">
             <i class="fa-solid fa-paper-plane" aria-hidden="true"></i><span><?=$isThreads?$say('Publicar','Publish'):$say('Enviar','Send')?></span>
         </button>
-    </div>
-    <div class="inbox-compose-metrics" data-compose-metrics>
-        <span class="composer-tip" id="composerKeyHint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> <?=$say('para enviar','to send')?></span>
+        <div class="inbox-compose-metrics" data-compose-metrics>
+            <span class="composer-tip" id="composerKeyHint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> <?=$say('para enviar','to send')?></span>
+        </div>
     </div>
     <div class="inbox-compose-upload" data-compose-upload hidden>
         <progress max="1" aria-label="<?=$say('Progreso de carga','Upload progress')?>"></progress>
@@ -97,7 +97,7 @@ $hasFiles=(bool)$sendMedia['formats'];
         <div>
             <?php if($hasNivo):?><button class="soft" type="button" data-compose-summary aria-label="<?=$say('Resumir conversación','Summarize conversation')?>"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span class="inbox-compose-label"><?=$say('Resumir conversación','Summarize conversation')?></span><b class="inbox-summary-short"><?=$say('Resumir','Summarize')?></b></button><?php endif?>
             <button class="soft" type="button" data-compose-discard aria-label="<?=$say('Descartar borrador','Discard draft')?>" title="<?=$say('Descartar borrador','Discard draft')?>"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
-            <button class="soft" type="button" data-fold-editor aria-label="<?=$say('Ocultar editor','Hide editor')?>" aria-controls="messageForm" aria-expanded="true"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i><span class="inbox-compose-label"><?=$say('Ocultar','Hide')?></span></button>
+            <button class="zynko-fold-button" type="button" data-fold-editor data-zynko-tooltip="<?=$say('Ocultar editor','Hide editor')?>" aria-label="<?=$say('Ocultar editor','Hide editor')?>" aria-controls="messageForm" aria-expanded="true"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i><span class="inbox-compose-label"><?=$say('Ocultar','Hide')?></span></button>
         </div>
     </div>
 </form>

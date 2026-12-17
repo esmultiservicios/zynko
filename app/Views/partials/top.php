@@ -89,7 +89,7 @@ $title=zynkoUiText($title);
     const tr=(es,en)=>document.documentElement.lang==='en'?en:es;
     const b=root.querySelector('#chatExpandBtn');if(b&&expanded){
       b.innerHTML='<i class="fa-solid fa-compress"></i> '+tr('Restaurar','Restore');
-      b.setAttribute('aria-expanded','true');b.title=tr('Restaurar vista completa','Restore full view');
+      b.setAttribute('aria-expanded','true');b.dataset.zynkoTooltip=tr('Restaurar vista completa','Restore full view');b.removeAttribute('title');
     }
   };
   window.ZynkoInboxInitial=initial;
