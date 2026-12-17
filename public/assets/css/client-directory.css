@@ -44,9 +44,4 @@
  .client-list-row:has(.client-record-status)>.client-record-status{grid-column:1;grid-row:2}
  .client-list-row:has(.client-record-status)>.user-action-wrap{grid-column:2;grid-row:1}
  .client-list-row>.ui-badge{justify-self:start}
- .client-workspace .client-kpi{grid-template-columns:repeat(2,minmax(0,1fr))!important}
- .client-workspace .client-kpi article{grid-template-columns:30px minmax(0,1fr)!important;padding:12px!important;min-height:76px!important;gap:8px!important}
- .client-workspace .client-kpi article b{font-size:1rem!important;line-height:1.2}
- .client-workspace .client-kpi article small{overflow-wrap:anywhere;white-space:normal;line-height:1.2}
- .client-workspace .client-kpi .kpi-icon{width:30px!important;height:30px!important;font-size:.85rem}
 }

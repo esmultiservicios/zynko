@@ -207,7 +207,7 @@ const zynkoSelectIcon=item=>{
   row.append(glyph,label);
   return jQuery(row);
 };
-window.ZynkoSearchSelects=(root=document)=>{if(!window.jQuery||!jQuery.fn.select2)return;jQuery(root).find('select:not(.no-select2):not(.zynko-rte-format)').each(function(){const $el=jQuery(this);if(this.id==='client360CategorySelect'||this.closest('.zynko-rte-toolbar,.legal-editor-toolbar,.quick-rte-toolbar')||$el.hasClass('select2-hidden-accessible'))return;const parent=this.closest('.modal-shell,.zynko-dialog-overlay,dialog');const flagTemplate=item=>{if(!item.element?.dataset.flag)return item.text;const code=item.element.dataset.flag;if(!/^[A-Z]{2}$/.test(code))return item.text;const row=document.createElement('span');row.className='zynko-country-option';const flag=document.createElement('span');flag.className='zynko-country-flag flag-'+code;flag.setAttribute('aria-hidden','true');const label=document.createElement('span');label.textContent=item.text;row.append(flag,label);return jQuery(row)};$el.select2({...(this.classList.contains('inbox-country-select')?{templateResult:flagTemplate,templateSelection:item=>{const row=flagTemplate(item);if(this.id==='inboxNewCountry'&&item.element?.dataset.dial&&typeof row!=='string'){row.find('span').last().text(item.element.value+' +'+item.element.dataset.dial);}return row;}}:{}),...(this.hasAttribute('data-select2-icons')?{templateResult:zynkoSelectIcon,templateSelection:zynkoSelectIcon}:{}),width:'100%',minimumResultsForSearch:0,dropdownAutoWidth:false,...(parent?{dropdownParent:jQuery(parent)}:{})});$el.on('select2:select.zynkoNative select2:unselect.zynkoNative',()=>this.dispatchEvent(new Event('change',{bubbles:true})));});};window.ZynkoSearchSelects();document.documentElement.classList.remove('select2-preload');if(window.jQuery&&jQuery.fn.select2){new MutationObserver(records=>{for(const rec of records){for(const node of rec.addedNodes){if(!(node instanceof Element))continue;if(node.matches('select:not(.no-select2):not(.zynko-rte-format):not(.select2-hidden-accessible)'))window.ZynkoSearchSelects(node.parentElement);else if(node.querySelector('select:not(.no-select2):not(.zynko-rte-format):not(.select2-hidden-accessible)'))window.ZynkoSearchSelects(node);}}}).observe(document.body,{childList:true,subtree:true});}
+window.ZynkoSearchSelects=(root=document)=>{if(!window.jQuery||!jQuery.fn.select2)return;jQuery(root).find('select:not(.no-select2):not(.zynko-rte-format)').each(function(){const $el=jQuery(this);if(this.closest('.zynko-rte-toolbar,.legal-editor-toolbar,.quick-rte-toolbar')||$el.hasClass('select2-hidden-accessible'))return;const parent=this.closest('.modal-shell,.zynko-dialog-overlay,dialog');const flagTemplate=item=>{if(!item.element?.dataset.flag)return item.text;const code=item.element.dataset.flag;if(!/^[A-Z]{2}$/.test(code))return item.text;const row=document.createElement('span');row.className='zynko-country-option';const flag=document.createElement('span');flag.className='zynko-country-flag flag-'+code;flag.setAttribute('aria-hidden','true');const label=document.createElement('span');label.textContent=item.text;row.append(flag,label);return jQuery(row)};$el.select2({...(this.classList.contains('inbox-country-select')?{templateResult:flagTemplate,templateSelection:item=>{const row=flagTemplate(item);if(this.id==='inboxNewCountry'&&item.element?.dataset.dial&&typeof row!=='string'){row.find('span').last().text(item.element.value+' +'+item.element.dataset.dial);}return row;}}:{}),...(this.hasAttribute('data-select2-icons')?{templateResult:zynkoSelectIcon,templateSelection:zynkoSelectIcon}:{}),width:'100%',minimumResultsForSearch:0,dropdownAutoWidth:false,...(parent?{dropdownParent:jQuery(parent)}:{})});$el.on('select2:select.zynkoNative select2:unselect.zynkoNative',()=>this.dispatchEvent(new Event('change',{bubbles:true})));});};window.ZynkoSearchSelects();document.documentElement.classList.remove('select2-preload');if(window.jQuery&&jQuery.fn.select2){new MutationObserver(records=>{for(const rec of records){for(const node of rec.addedNodes){if(!(node instanceof Element))continue;if(node.matches('select:not(.no-select2):not(.zynko-rte-format):not(.select2-hidden-accessible)'))window.ZynkoSearchSelects(node.parentElement);else if(node.querySelector('select:not(.no-select2):not(.zynko-rte-format):not(.select2-hidden-accessible)'))window.ZynkoSearchSelects(node);}}}).observe(document.body,{childList:true,subtree:true});}
 document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.querySelector('input[type=file]'); if(!input)return; zone.addEventListener('click',e=>{if(e.target!==input)input.click()}); zone.addEventListener('dragover',e=>{e.preventDefault();zone.classList.add('drag')}); zone.addEventListener('dragleave',()=>zone.classList.remove('drag')); zone.addEventListener('drop',e=>{e.preventDefault();zone.classList.remove('drag');if(e.dataTransfer.files.length){input.files=e.dataTransfer.files;zone.querySelector('small').textContent=e.dataTransfer.files[0].name}}); zone.addEventListener('paste',e=>{const f=[...e.clipboardData.files];if(f.length){const dt=new DataTransfer();f.forEach(x=>dt.items.add(x));input.files=dt.files;zone.querySelector('small').textContent=f[0].name}}); input.addEventListener('change',()=>{if(input.files[0])zone.querySelector('small').textContent=input.files[0].name});});
 // ZYNKO navigation preference: double click the menu button to hide/show the sidebar completely.
 (()=>{const b=document.getElementById('menu');if(!b)return;const prefKey='sidebar.hidden';const apply=()=>document.body.classList.toggle('sidebar-hidden',zynkoUiPrefs.get(prefKey,'0')==='1');apply();b.addEventListener('dblclick',e=>{e.preventDefault();const next=document.body.classList.contains('sidebar-hidden')?'0':'1';zynkoUiPrefs.set(prefKey,next);apply();});})();
@@ -338,7 +338,12 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  const openNavigationTarget=()=>{
    if(location.hash==='#client-activities'){
      document.querySelector('.client360-more-launch')?.click();
-     requestAnimationFrame(()=>document.querySelector('#client360DetailsModal.open #noteForm textarea')?.focus());
+     requestAnimationFrame(()=>{
+       const form=document.querySelector('#client360DetailsModal.open #noteForm');
+       if(!form)return;
+       form.closest('details').open=true;
+       form.querySelector('[contenteditable],textarea')?.focus();
+     });
    }
    if(location.hash==='#contact-directory')document.getElementById('contact-directory')?.focus({preventScroll:true});
 
@@ -1816,7 +1821,6 @@ const askDeleteAuthorization=async()=>Swal.fire({title:zynkoUiLang("Eliminar con
    const fd=new FormData();fd.append('action','conversation_secure_delete');fd.append('conversation_id',cid);fd.append('password',ask.value);
    const j=await post(fd);showNotify(j.ok?'success':'error',j.ok?zynkoUiLang('Conversación eliminada','Conversation deleted'):zynkoUiLang('No se pudo eliminar','Could not delete the conversation'),j.message);if(j.ok)setTimeout(()=>location.href='?page=inbox',450);
  });
- document.getElementById('nivoSummaryBtn')?.addEventListener('click',()=>{const box=document.getElementById('nivoSummary'),msgs=[...document.querySelectorAll('#messages .message-wrap')].slice(-6).map(x=>x.innerText.trim()).filter(Boolean);if(!box)return;box.hidden=false;box.innerHTML=msgs.length?`<i class="fa-solid fa-wand-magic-sparkles"></i><div><b>${zynkoUiLang('Resumen rápido para transferencia','Quick handoff summary')}</b><p>${window.ZynkoInboxMedia.escape(msgs.map(x=>x.replace(/\s+/g,' ')).join(' · ').slice(0,700))}</p><small>${zynkoUiLang('Resumen local de los últimos mensajes de la conversación.','Local summary of the latest messages in this conversation.')}</small></div>`:`<div>${zynkoUiLang('No hay mensajes para resumir.','There are no messages to summarize.')}</div>`});
 
 })();
 
@@ -2444,8 +2448,6 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
    const close=e.target.closest('.modal-shell .modal-close');
    if(close){const m=close.closest('.modal-shell');m?.classList.remove('open');m?.setAttribute('aria-hidden','true');if(!q('.modal-shell.open'))document.body.classList.remove('modal-open');return;}
 
-   const summary=e.target.closest('#nivoSummaryBtn');if(summary){const box=q('#nivoSummary'),msgs=qa('#messages .message-wrap').slice(-6).map(x=>x.innerText.trim()).filter(Boolean);if(box){box.hidden=false;box.innerHTML=msgs.length?`<i class="fa-solid fa-wand-magic-sparkles"></i><div><b>Resumen rápido para transferencia</b><p>${window.ZynkoInboxMedia.escape(msgs.map(x=>x.replace(/\s+/g,' ')).join(' · ').slice(0,700))}</p><small>Resumen local de los últimos mensajes; no inventa información fuera de la conversación.</small></div><button type="button" class="nivo-summary-close" aria-label="Cerrar resumen" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>`:'<div>No hay mensajes para resumir.</div><button type="button" class="nivo-summary-close" aria-label="Cerrar resumen" title="Cerrar"><i class="fa-solid fa-xmark"></i></button>'}return;}
-   if(e.target.closest('.nivo-summary-close')){const box=q('#nivoSummary');if(box){box.hidden=true;box.innerHTML=''}return;}
    const auto=e.target.closest('#autoAssignBtn');if(auto){(async()=>{const fd=new FormData();fd.append('action','conversation_auto_assign');fd.append('conversation_id',auto.dataset.conversation);const j=await post(fd);showNotify(j.ok?'success':'error',j.ok?'Transferencia':'Error',j.message);if(j.ok)navigate(location.href,false)})();return;}
    const state=e.target.closest('.conversation-state-action');if(state){(async()=>{const action=state.dataset.action,cid=state.dataset.conversation,labels={unread:['Marcar como no leída','La conversación volverá a destacarse en la bandeja.'],resolve:['Finalizar chat','La atención se cerrará, el historial se conservará y Web Chat podrá solicitar una calificación.'],reopen:['Reabrir conversación','La conversación volverá a la vista activa.'],archive:['Archivar conversación','Se ocultará de la vista activa y podrás restaurarla desde Archivadas.'],restore:['Restaurar conversación','Volverá a estar disponible en la bandeja.']},meta=labels[action]||['Actualizar conversación','¿Deseas continuar?'];const ask=await Swal.fire({title:meta[0],text:meta[1],icon:'question',showCancelButton:true,confirmButtonText:zynkoUiLang("Sí, continuar","Yes, continue"),cancelButtonText:zynkoUiLang("Cancelar","Cancel"),allowOutsideClick:false});if(!ask.isConfirmed)return;const fd=new FormData();fd.append('action','conversation_mark_state');fd.append('conversation_id',cid);fd.append('conversation_action',action);const j=await post(fd);showNotify(j.ok?'success':'error',j.ok?'Conversación actualizada':'Error',j.message);if(j.ok)navigate('?page=inbox',true)})();return;}
    const del=e.target.closest('.conversation-delete-action');if(del){(async()=>{const ask=await askDeleteAuthorization();if(!ask.isConfirmed)return;const fd=new FormData();fd.append('action','conversation_secure_delete');fd.append('conversation_id',del.dataset.conversation);fd.append('password',ask.value);const j=await post(fd);showNotify(j.ok?'success':'error',j.ok?'Conversación eliminada':'No se pudo eliminar',j.message);if(j.ok)navigate('?page=inbox',true)})();return;}
@@ -3505,6 +3507,43 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  form.addEventListener('submit',async e=>{e.preventDefault();const b=document.querySelector('[form="inboxContactNameForm"]');if(b.disabled)return;b.disabled=true;try{const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:new FormData(form)});const j=await r.json();showNotify(j.ok?'success':'error',j.ok?'Contacto':'Error',j.message);if(j.ok){window.ZynkoModal.close('#inboxContactNameModal');location.reload()}}catch(_){showNotify('error','Contacto','No se pudo guardar el contacto.')}finally{b.disabled=false}});
 })();
 
+/* Keep handoff summaries in memory when switching threads in this workspace. */
+(()=>{
+ const summaries=new Map();
+ function preserveHistory(update){
+   const messages=document.getElementById('messages');
+   const top=messages?.scrollTop??0;
+   const atEnd=messages&&messages.scrollHeight-top-messages.clientHeight<24;
+   update();
+   if(messages)messages.scrollTop=atEnd?messages.scrollHeight:top;
+ }
+ function render(refresh=false){
+   const box=document.getElementById('nivoSummary');
+   const id=box?.closest('.chat')?.dataset.currentConversation;
+   if(!id||!window.ZynkoFoldPanels)return;
+   if(refresh){
+     const text=[...document.querySelectorAll('#messages .message-wrap')].slice(-6)
+       .map(message=>message.innerText.replace(/\s+/g,' ').trim()).filter(Boolean).join(' · ').slice(0,700);
+     summaries.delete(id);
+     summaries.set(id,text);
+     if(summaries.size>20)summaries.delete(summaries.keys().next().value);
+   }
+   if(!summaries.has(id))return;
+   const body=box.querySelector('.zynko-fold-content');
+   const text=summaries.get(id);
+   preserveHistory(()=>{
+     body.querySelector('p').textContent=text||zynkoUiLang('No hay mensajes para resumir.','There are no messages to summarize.');
+     body.querySelector('small').hidden=!text;
+     window.ZynkoFoldPanels.attach(box.querySelector('.zynko-fold-head'),body,'handoff-'+id,true,preserveHistory);
+     box.hidden=false;
+   });
+ }
+ document.addEventListener('click',event=>{
+   if(event.target.closest('#nivoSummaryBtn'))render(true);
+ });
+ document.addEventListener('zynko:inbox-conversation-changed',()=>render());
+})();
+
 /* Keep the workspace mounted when its panels change visibility. */
 (()=>{
  const layout=()=>document.querySelector('.inbox-layout');
@@ -3685,11 +3724,15 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelect
 })();
 
 document.addEventListener('click',event=>{
+  const submit=event.target.closest('#client360DetailsModal .client360-modal-footer button[form]');
+  const section=submit?.form?.closest('details');
+  if(section)section.open=true;
   const trigger=event.target.closest('[data-followup-focus]');
   if(!trigger)return;
   requestAnimationFrame(()=>{
     const form=document.querySelector('#client360DetailsModal.open #followupForm');
     if(!form)return;
+    form.closest('details').open=true;
     const body=form.closest('.client360-details-body');
     if(body)body.scrollTop+=form.getBoundingClientRect().top-body.getBoundingClientRect().top-8;
     const agent=form.querySelector('#followAgent');
@@ -3786,22 +3829,7 @@ document.addEventListener('click',event=>{
 (()=>{
   let version=0;
   const getSelect=()=>document.getElementById('client360CategorySelect');
-  const setup=()=>{
-    const select=getSelect(), field=select?.closest('.client360-category-field');
-    if(!select||!field||!window.jQuery||!jQuery.fn.select2)return;
-    const $select=jQuery(select);
-    if($select.data('select2'))return;
-    $select.select2({
-      width:'100%',
-      minimumResultsForSearch:0,
-      dropdownAutoWidth:false,
-      dropdownParent:jQuery(field),
-      language:{noResults:()=> 'No hay categorías disponibles.'}
-    });
-    $select.off('select2:select.zynkoCategory').on('select2:select.zynkoCategory',()=>{
-      select.dispatchEvent(new Event('change',{bubbles:true}));
-    });
-  };
+  const setup=()=>{const field=getSelect()?.closest('.client360-category-field');if(field)window.ZynkoSearchSelects?.(field);};
   const refresh=async()=>{
     const select=getSelect();if(!select)return;
     setup();
@@ -3814,7 +3842,7 @@ document.addEventListener('click',event=>{
       if(current!==version||select!==getSelect())return;
       const previous=String(select.value||'');
       const categories=json.data.categories;
-      select.replaceChildren(new Option('Buscar y seleccionar categoría',''));
+      select.replaceChildren(new Option(select.dataset.placeholder,''));
       categories.forEach(c=>select.add(new Option(String(c.name),String(c.id))));
       select.value=categories.some(c=>String(c.id)===previous)?previous:'';
       if(window.jQuery&&jQuery(select).data('select2'))jQuery(select).trigger('change.select2');

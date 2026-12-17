@@ -7,6 +7,7 @@ final class AssetRecoveryQa extends ZynkoCpanelDeployment
 {
     public array $paths = [];
     public bool $stale = false;
+    public array $staleUrls=[];
 
     public function __construct(private string $site, string $workspace)
     {
@@ -18,6 +19,18 @@ final class AssetRecoveryQa extends ZynkoCpanelDeployment
     public function probe(): void
     {
         $this->ready('2.31.198',str_repeat('e',64),false);
+    }
+
+    public function probeDelta(array $entries,string $active='new'): void
+    {
+        $this->verifyStaticDelta($entries,$active);
+    }
+
+    protected function staticDigest(string $path,int $limit): array
+    {
+        if(in_array($path,$this->staleUrls,true))return [200,hash('sha256','stale')];
+        $file=$this->site.'/public'.strtok($path,'?');
+        return is_file($file)?[200,hash_file('sha256',$file)]:[404,hash('sha256','')];
     }
 
     protected function http(string $path,array $headers=[]): array
@@ -57,11 +70,28 @@ try {
         if(!str_contains($error->getMessage(),'distinto al instalado'))throw $error;
     }
     $deployment->stale=false;
+    $commercial='public/assets/css/commercial.css';
+    $delta=[$commercial=>['old'=>hash('sha256','previous commercial'),'new'=>hash('sha256','candidate commercial')]];
+    releaseWrite($site.'/'.$commercial,'candidate commercial');
+    $deployment->probeDelta($delta);
+    clearstatcache(true,$site.'/'.$commercial);
+    foreach(['/assets/css/commercial.css','/assets/css/commercial.css?v='.filemtime($site.'/'.$commercial)] as $url){
+        $deployment->staleUrls=[$url];
+        try {
+            $deployment->probeDelta($delta);
+            throw new LogicException('Stale commercial asset passed the gate.');
+        }catch(RuntimeException $error){
+            if(!str_contains($error->getMessage(),$commercial))throw $error;
+        }
+    }
+    $deployment->staleUrls=[];
+    releaseWrite($site.'/'.$commercial,'previous commercial');
+    $deployment->probeDelta($delta,'old');
     releaseWrite($site.'/'.$relative,releaseGit($root,'show','763c356:'.$relative));
-    $deployment->paths=array_values(array_filter($deployment->paths,static fn($asset)=>!str_contains($asset,'client-directory')));
+    $deployment->paths=array_values(array_filter($deployment->paths,static fn($asset)=>!preg_match('/client-directory|zynko-fold-panels|zynko-modal-size/',$asset)));
     foreach($deployment->paths as $asset)releaseWrite($site.'/public/'.$asset,'fixture restored '.$asset);
     $deployment->probe();
-    echo "OK candidate assets, stale HTTPS fixture rejected, previous seven assets verified after rollback in the same executor\n";
+    echo "OK Inbox bundle, canonical and versioned static delta, stale commercial resource rejection and rollback (simulated HTTPS)\n";
 } finally {
     foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($scratch,FilesystemIterator::SKIP_DOTS),RecursiveIteratorIterator::CHILD_FIRST) as $entry){
         if($entry->isDir()&&!$entry->isLink())rmdir($entry->getPathname());

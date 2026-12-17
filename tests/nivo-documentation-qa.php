@@ -18,6 +18,21 @@ $expected=count(require 'app/Views/partials/communication-doc-topics.php')*2;
 $check($first['inserted']===$expected&&$again['unchanged']===$expected,'fuentes bilingües reejecutables');
 $ask=static fn(string $question, int $tenant=1, bool $english=false,string $previous='',bool $allowed=true)=>NivoEngine::approvedKnowledge(
     $db,$tenant,$question,'ES MULTISERVICIOS',['min_confidence'=>'medium'],previousTopic:$previous,allowed:$allowed,english:$english);
+if(in_array('--handoff-summary',$argv,true)){
+    foreach([
+        ['¿Cómo oculto el resumen rápido para transferencia?',false,'Resumen rápido para transferencia','¿Cómo funciona?'],
+        ['How do I hide the quick handoff summary?',true,'Quick handoff summary','Tell me more'],
+        ['¿Cómo abro las opciones de Cliente 360°?',false,'Opciones de Cliente 360°','¿Cómo funciona?'],
+        ['How do I open Client 360° options?',true,'Client 360° options','Tell me more'],
+    ] as [$question,$english,$title,$followQuestion]){
+        $answer=$ask($question,english:$english);
+        $check(($answer['sources'][0]['name']??null)===$title,'fuente aprobada '.$title);
+        $check(($ask($followQuestion,english:$english,previous:$answer['topic'])['sources'][0]['name']??null)===$title,'seguimiento '.$title);
+        $check($ask($question,tenant:2,english:$english)['sources']===[],'fuente aislada por empresa');
+        $check($ask($question,english:$english,allowed:false)['status']==='forbidden','fuente exige autorización');
+    }
+    exit(0);
+}
 if(in_array('--service-monitor',$argv,true)){
     foreach([
         ['¿Cómo diagnostico cURL 28 en la sonda API ZYNKO de Service Monitor?',false,'Sonda API ZYNKO y Service Monitor','¿Cómo funciona?'],

@@ -634,7 +634,12 @@
     }
     if(event.target.closest('[data-compose-summary]')){document.getElementById('nivoSummaryBtn')?.click();return;}
     if(event.target.closest('[data-compose-note]')){
-      requestAnimationFrame(()=>document.querySelector('#client360DetailsModal.open #noteForm textarea')?.focus({preventScroll:true}));
+      requestAnimationFrame(()=>{
+        const form=document.querySelector('#client360DetailsModal.open #noteForm');
+        if(!form)return;
+        form.closest('details').open=true;
+        form.querySelector('[contenteditable],textarea')?.focus();
+      });
     }
     if(active?.inline&&event.target.closest('[data-fold-editor]')){close();return;}
     if(event.target.closest('[data-compose-remove-all]')){

@@ -1,3 +1,11 @@
+.chat>.nivo-summary.zynko-fold-shell{display:block;flex:none;margin:4px 10px;padding:4px 8px!important;min-width:0}
+.chat>.nivo-summary[hidden]{display:none}
+.nivo-summary>.zynko-fold-head{flex-wrap:nowrap;gap:8px;margin:0}
+.nivo-summary>.zynko-fold-head>i{color:var(--accent2);flex:none}
+.nivo-summary>.zynko-fold-head>b{font-size:.8rem;min-width:0;overflow-wrap:anywhere}
+.nivo-summary .zynko-fold-button{min-height:32px;padding:3px 8px!important;border-radius:var(--zynko-button-radius)!important}
+.nivo-summary .zynko-fold-content{max-height:min(112px,18dvh);overflow:auto;overflow-wrap:anywhere}
+.nivo-summary small[hidden]{display:none}
 .inbox-panel-controls{display:flex;flex-wrap:wrap;gap:6px;min-inline-size:0}
 .inbox-panel-control{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;min-block-size:34px;padding:5px 9px;

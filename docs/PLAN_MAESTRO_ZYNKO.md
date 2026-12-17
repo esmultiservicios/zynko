@@ -1,5 +1,9 @@
 # Plan Maestro de ZYNKO
 
+## Cliente 360°, resumen de transferencia y publicación
+
+Cliente 360° reutiliza los indicadores compartidos, secciones plegables y Select2 del sistema. El resumen mantiene su texto y su estado al plegarlo o volver al hilo durante la sesión de Bandeja. La publicación comprueba por HTTPS el contenido de los recursos estáticos modificados, incluidos los de otros módulos. La aceptación del candidato en WEB01 depende de un recibo exitoso y de verificar los recursos servidos. [Continuidad](ZYNKO-2.31.165-r12-continuidad.md) · [Publicación](CPANEL_GIT_DEPLOYMENT.md).
+
 ## Acabados Premium y vistas de registros
 
 El editor de Bandeja monta el formato enriquecido durante el render inicial. El espacio útil de administración crece con el contenido, y KPI, tarjetas y botones consumen las reglas de espaciado compartidas. Las preferencias de Detalle y Miniaturas se guardan por usuario y módulo en Directorio, Seguimientos, Productos y servicios, Canales, Usuarios, Empresas y Planes. Las vistas especializadas de Bandeja y reportes conservan su presentación.

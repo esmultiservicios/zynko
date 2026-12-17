@@ -2,7 +2,7 @@
 
 ## Uso diario
 
-1. Abra **Clientes → Directorio → Nuevo cliente**. Después de guardar, busque por nombre, correo o teléfono y filtre por estado o interés. Abra **Cliente 360°** desde Acciones o abra **Expediente comercial** en el Cliente 360° de Bandeja.
+1. Abra **Clientes → Directorio → Nuevo cliente**. Después de guardar, busque por nombre, correo o teléfono y filtre por estado o interés. Abra **Cliente 360°** desde Acciones o abra **Más opciones** en el Cliente 360° de Bandeja.
 2. En **Clientes → Productos y servicios**, un propietario o administrador agrega, cambia de nombre o desactiva los productos y servicios comerciales. Los elementos existentes de NIVO se administran en su catálogo original. Desactive una opción para retirarla de nuevas selecciones y conservar el historial.
 3. En Cliente 360° seleccione los intereses. Registre una oportunidad con título, producto, responsable y estado. La fecha tentativa comercial y las observaciones son opcionales. El historial conserva los cambios al archivar o restaurar.
 4. Programe un seguimiento con responsable, fecha y hora de la empresa, y seleccione los medios disponibles. En **Clientes → Seguimientos** puede abrir la conversación vinculada, reprogramar, completar o consultar el historial. **Hoy** muestra lo pendiente para el resto de hoy. **Próximos** comienza mañana. **Vencidos** incluye las citas pendientes cuya hora ya pasó. **Completados** e **Historial** conservan las actividades cerradas.
@@ -10,7 +10,7 @@
 
 ## Daily workflow
 
-1. Open **Clients → Directory → New client**. Save the record, then search by name, email or phone and filter by status or interest. Open **Client 360°** from Actions or select **Commercial record** in the Inbox Client 360°.
+1. Open **Clients → Directory → New client**. Save the record, then search by name, email or phone and filter by status or interest. Open **Client 360°** from Actions or select **More options** in the Inbox Client 360°.
 2. In **Clients → Products and services**, an owner or administrator adds, renames or deactivates commercial products and services. Existing NIVO entries remain governed by their original catalog. Deactivation removes an option from new selections and preserves history.
 3. Select interests in Client 360°. Create an opportunity with a title, product, owner and status. The target date and notes are optional. Archiving and restoring retain the recorded changes.
 4. Schedule a follow-up for an owner using the company's date and time. Select the available reminder methods. In **Clients → Follow-ups**, open the linked conversation, reschedule, complete or review the history. **Today** shows pending work for the rest of today. **Upcoming** begins tomorrow. **Overdue** shows pending appointments past their scheduled time. **Completed** and **History** retain closed activities.
@@ -34,3 +34,9 @@ Pause writes, back up the database and apply `database/upgrade-omnichannel.sql`.
 Si se revierte el código a un candidato anterior, pause el consumidor de seguimientos y conserve las tablas y sus datos. La agenda anterior no puede gestionar los seguimientos sin conversación. Revise los pendientes y reactive el consumidor desde la versión compatible.
 
 If rolling back to earlier code, pause the follow-up worker and retain the tables and their data. The previous agenda cannot manage follow-ups without a conversation. Review pending reminders and resume the worker from a compatible version.
+
+## Opciones de Cliente 360° · Client 360° options
+
+En Bandeja, abre **Cliente 360° → Más opciones**. La cabecera ofrece **Expandir**, **Restaurar** y **Cerrar**. Desplázate por el expediente y abre **Clasificaciones**, **Seguimiento** o **Notas internas** según lo que vayas a registrar. Busca productos y servicios de interés en el selector y usa la X de una etiqueta para quitarla. Las acciones del pie permiten guardar categorías, programar el seguimiento o agregar una nota. Los accesos a conversaciones recientes respetan la visibilidad del usuario.
+
+In Inbox, open **Client 360° → More options**. Use **Expand**, **Restore** or **Close** in the header. Scroll through the record and open **Classifications**, **Follow-up** or **Internal notes** as needed. Search for products and services in the selector and use a chip’s X to remove it. Use the footer actions to save categories, schedule a follow-up or add a note. Recent conversation links follow the user's access permissions.

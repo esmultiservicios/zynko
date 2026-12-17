@@ -201,7 +201,7 @@ final class ClientDirectory
         $historyPages=max(1,(int)ceil($historyTotal/20));$historyPage=max(1,min($historyPages,$historyPage));$offset=($historyPage-1)*20;
         $history=$this->query("SELECT a.*,u.name actor_name FROM contact_activity a LEFT JOIN users u ON u.id=a.user_id
             WHERE a.tenant_id=? AND a.contact_id=? ORDER BY a.id DESC LIMIT 20 OFFSET $offset",[$this->tenant,$id])->fetchAll(PDO::FETCH_ASSOC);
-        $threads=$this->query('SELECT c.id,ch.name FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id
+        $threads=$this->query('SELECT c.id,ch.name,ch.type channel_type FROM conversations c JOIN channels ch ON ch.id=c.channel_id AND ch.tenant_id=c.tenant_id
             WHERE c.tenant_id=? AND c.contact_id=? AND c.api_only=0 AND c.deleted_at IS NULL ORDER BY c.last_message_at DESC,c.id DESC LIMIT 12',[$this->tenant,$id])->fetchAll(PDO::FETCH_ASSOC);
         return compact('contact','interests','opportunities','history','historyPage','historyPages','threads');
     }

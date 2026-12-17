@@ -1199,6 +1199,10 @@ El tooltip Premium procesa también etiquetas dinámicas, evita que reaparezca e
 
 ## v2.31.198 · Acabados Premium y vistas de registros
 
+El 17 de diciembre, HTTPS devolvió cinco recursos de la revisión `8cdf4327972cf854457cbdd9b0e466a6f87936e9` tanto en las rutas canónicas como con la versión de caché del candidato `e4a66d7e15400e3c4aac06da0ec2dcb938d9b450`. El catálogo autenticado publicado tampoco presentaba el selector que sí contiene el candidato. Falta cotejar el recibo privado y el estado del ejecutor para saber por qué el dominio sigue sirviendo esos bytes. La verificación del publicador ahora abarca el delta estático y se aplica también al recuperar la versión anterior.
+
+Cliente 360° utiliza el componente KPI horizontal compartido, el selector con búsqueda y paneles plegables para clasificaciones, seguimiento y notas. La cabecera y el pie permanecen disponibles al desplazar el expediente. En Bandeja, el resumen de transferencia puede plegarse y recuperarse sin generar otra respuesta. Edge local verificó la geometría y la conservación del estado en temas claro y oscuro. La aceptación del candidato en WEB01 sigue pendiente. Esta corrección local conserva v2.31.198 y no agrega cambios de esquema. [Procedimiento y diagnóstico](CPANEL_GIT_DEPLOYMENT.md).
+
 La Bandeja montaba el textarea de 202 px antes de crear el editor enriquecido al completar el documento. Ahora inicializa el mismo componente mientras se procesa el formulario y usa el tamaño final, incluidos el selector de formato y su visibilidad. Nota interna, Resumir, descartar y plegar siguen disponibles en el pie compacto.
 
 El contenedor administrativo usa la altura útil restante y crece con el contenido. Los KPI y las tarjetas se alinean por fila. Los controles convencionales de formulario y confirmación comparten radio, altura y espaciado.

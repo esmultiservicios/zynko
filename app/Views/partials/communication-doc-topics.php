@@ -13,6 +13,20 @@ return [
     ['En escritorio, usa el botón junto al logotipo para contraer o expandir el menú. Al contraerlo, consulta el nombre de cada icono y sus accesos con el puntero o el teclado.','On desktop, use the button beside the logo to collapse or expand the sidebar. In compact mode, use the pointer or keyboard to identify icons and open links.'],
     ['En Bandeja, Sin asignar muestra hilos sin responsable. Los controles de cada panel permiten ocultarlo y los de la barra superior permiten recuperarlo. Abre Acciones con la flecha hacia abajo y usa Escape para volver al botón.','In Inbox, Unassigned shows threads without an owner. Each panel can be hidden and restored from the top toolbar. Open Actions with the Down Arrow and press Escape to return to the button.'],
  ]],
+ 'resumen-transferencia'=>['wand-magic-sparkles','Resumen rápido para transferencia','Quick handoff summary',
+    'Consulta el contexto reciente del hilo sin perder espacio para leer los mensajes.',
+    'Review recent thread context while keeping room to read messages.','inbox',[
+    ['Abre Bandeja y selecciona la conversación. Pulsa Resumir conversación en el pie del editor.','Open Inbox and select the conversation. Choose Summarize conversation in the editor footer.'],
+    ['Pulsa Ocultar en la esquina del resumen. La cabecera queda visible. Pulsa Mostrar para recuperar el mismo resumen sin generarlo otra vez.','Choose Hide in the summary header. The header stays visible. Choose Show to restore the same summary without generating it again.'],
+    ['Al volver al hilo durante la navegación, se conserva el estado plegado. Para incorporar mensajes nuevos, vuelve a pulsar Resumir conversación.','When you return to the thread during navigation, the collapsed setting is preserved. To include new messages, select Summarize conversation again.'],
+ ]],
+ 'opciones-cliente-360'=>['address-card','Opciones de Cliente 360°','Client 360° options',
+    'Revisa el expediente, las clasificaciones, el seguimiento y las notas desde el mismo hilo.',
+    'Review the record, classifications, follow-up and notes from the same thread.','inbox',[
+    ['En Bandeja, abre el hilo y selecciona Cliente 360° → Más opciones. Consulta oportunidades, seguimientos y las conversaciones recientes visibles según tus permisos.','In Inbox, open the thread and select Client 360° → More options. Review opportunities, follow-ups and recent conversations available to your role.'],
+    ['Abre Clasificaciones, Seguimiento o Notas internas para trabajar en esa sección. En un selector con búsqueda, escribe para filtrar y quita una selección mediante su X.','Open Classifications, Follow-up or Internal notes to work in that section. Type to filter searchable options and use a chip’s X to remove a selection.'],
+    ['Usa Expandir o Restaurar en la cabecera para ajustar el espacio. El contenido se desplaza entre la cabecera y las acciones. Confirma con la acción correspondiente al formulario.','Use Expand or Restore in the header to adjust the working area. Content scrolls between the header and the actions. Confirm with the action for the relevant form.'],
+ ]],
  'clientes-seguimiento'=>['address-card','Clientes y seguimiento','Clients and follow-up',
     'Clientes reúne la búsqueda de contactos, Cliente 360° y las actividades vinculadas a la conversación.',
     'Clients groups contact search, Customer 360 and conversation activities.','clients',[

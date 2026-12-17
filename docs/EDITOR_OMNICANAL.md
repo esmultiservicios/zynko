@@ -30,3 +30,9 @@
 - The composer opens viewers on demand. Installations that enabled the previous temporary thumbnail renderer can remove `ZYNKO_PDFTOPPM` from their private environment. The existing Service Monitor cycle still removes expired orphan thumbnails from that composer.
 - Aplique el bloque **Inbox composer attachment receipts** de `database/upgrade-omnichannel.sql` antes de activar el código. Ejecute `php bin/security-preflight.php`. Tras publicar, verifique un envío autorizado, conciliación de reintento y acceso privado a un PDF. Los mensajes históricos conservan su procedencia registrada; un teléfono o un navegador móvil no implica una aplicación móvil nativa. Los acuses antiguos sin posición se muestran sin confirmación individual.
 - Apply **Inbox composer attachment receipts** from `database/upgrade-omnichannel.sql` before activating the code. Run `php bin/security-preflight.php`. After release, verify an authorized send, retry reconciliation and private PDF access. Historical messages retain their recorded origin. A mobile browser is still ZYNKO Web. Historical receipts without a recorded position show individual status as unconfirmed.
+
+## Resumen rápido para transferencia · Quick handoff summary
+
+En Bandeja, pulsa **Resumir conversación** en el pie del editor. Usa **Ocultar** en la cabecera del resumen para liberar espacio. **Mostrar** recupera el mismo texto y conserva el borrador y la posición de lectura. Al volver al hilo durante la navegación, se conserva el estado plegado. Para actualizar el texto con mensajes nuevos, pulsa **Resumir conversación**.
+
+In Inbox, select **Summarize conversation** in the editor footer. Select **Hide** in the summary header to free up space. **Show** restores the same text while preserving the draft and reading position. The collapsed state is remembered when you return to the thread during navigation. Select **Summarize conversation** again to include new messages.

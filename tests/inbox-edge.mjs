@@ -67,12 +67,13 @@ try {
         ws.addEventListener('open', resolve, { once: true });
         ws.addEventListener('error', reject, { once: true });
     });
+    let handoffStep='';
     command = (method, params = {}) => new Promise((resolve, reject) => {
         const id = ++next;
         const timer = setTimeout(() => {
             tasks.delete(id);
-            reject(Error('DevTools timeout: ' + method + (method==='Page.navigate' ? ' ' + new URL(params.url).search : '')));
-        }, nivoUniversal||navigationOnly?30000:15000);
+            reject(Error('DevTools timeout: ' + method + (method==='Page.navigate' ? ' ' + new URL(params.url).search : '')+(handoffStep?' · '+handoffStep:'')));
+        }, nivoUniversal||navigationOnly||premiumLayout==='handoff'?30000:15000);
         tasks.set(id, { resolve, reject, timer });
         ws.send(JSON.stringify({ id, method, params }));
     });
@@ -201,6 +202,171 @@ try {
             await mkdir(evidence,{recursive:true});
             await writeFile(join(evidence,name+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
         };
+        if(premiumLayout==='handoff'){
+            const sample=`(()=>{
+                window.qaHandoffFrames=[];
+                if(new URLSearchParams(location.search).get('page')!=='inbox')return;
+                const deadline=performance.now()+12000;
+                const tick=()=>{
+                    const form=document.querySelector('#messageForm');
+                    if(form?.getClientRects().length)qaHandoffFrames.push({
+                        form:form.offsetHeight,context:form.querySelector('.inbox-compose-context')?.offsetHeight,
+                        area:form.querySelector('.composer-line')?.offsetHeight,rich:!!form.querySelector('.zynko-rte-editor')
+                    });
+                    if(qaHandoffFrames.length<150&&performance.now()<deadline)requestAnimationFrame(tick);
+                };
+                requestAnimationFrame(tick);
+            })()`;
+            await command('Page.addScriptToEvaluateOnNewDocument',{source:sample});
+            const measurements={};
+            for(const [width,theme] of premiumLayoutBaseline?[[1440,'light']]:[[1440,'light'],[1440,'dark'],[820,'light'],[820,'dark'],[390,'light'],[390,'dark']]){
+                console.log('QA Bandeja y Cliente 360° '+width+' '+theme);
+                handoffStep='primer render '+width+' '+theme;
+                await command('Page.navigate',{url:'about:blank'});
+                await waitFor("location.href==='about:blank'",'blank viewport before resizing');
+                await metrics(width);
+                await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
+                await command('Network.emulateNetworkConditions',{offline:false,latency:80,downloadThroughput:1600000,uploadThroughput:1600000});
+                await navigate('?page=inbox&conversation=1');
+                await waitFor("document.readyState==='complete'&&document.querySelector('#messages .message-wrap')&&qaHandoffFrames.length>5",'authenticated composer');
+                const frames=await evaluate('qaHandoffFrames');
+                measurements[width+'-'+theme]=frames.filter((frame,index)=>!index||JSON.stringify(frame)!==JSON.stringify(frames[index-1]));
+                if(!premiumLayoutBaseline&&frames.some(frame=>!frame.rich||Math.abs(frame.form-frames.at(-1).form)>1))throw Error('Initial editor dimensions changed '+JSON.stringify(measurements));
+                await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+                await capture((premiumLayoutBaseline?'local-8cdf-':'candidato-')+'editor-'+width+'-'+theme);
+                handoffStep='resumen '+width+' '+theme;
+                await evaluate("document.querySelector('[data-compose-summary]').click()");
+                await waitFor("document.querySelector('#nivoSummary:not([hidden]) p')?.textContent.includes('QA mensaje')",'quick handoff summary');
+                if(premiumLayoutBaseline){
+                    await capture('local-8cdf-resumen-1440');
+                    await evaluate("window.ZynkoModal.open('#client360DetailsModal');true");
+                    await waitFor("!!document.querySelector('#client360DetailsModal.open')",'published Client 360 dialog');
+                    await capture('local-8cdf-cliente360-1440');
+                    break;
+                }
+                const testAttachment=width===1440&&theme==='light';
+                if(testAttachment){
+                    await evaluate(`(()=>{
+                        const input=document.querySelector('#chatFile'),transfer=new DataTransfer();
+                        transfer.items.add(new File(['%PDF-1.4','%%EOF'],'Resumen-QA.pdf',{type:'application/pdf'}));
+                        input.files=transfer.files;
+                        input.dispatchEvent(new Event('change',{bubbles:true}));
+                    })()`);
+                    await waitFor("document.querySelector('#attachmentPreview .inbox-stage-card')?.textContent.includes('Resumen-QA.pdf')",'synthetic staged attachment');
+                }
+                const before=await evaluate(`(()=>{
+                   const messages=document.querySelector('#messages'), box=document.querySelector('#nivoSummary');
+                   messages.scrollTop=Math.min(100,messages.scrollHeight-messages.clientHeight);
+                   window.qaHandoffText=box.querySelector('p');
+                   window.qaHandoffValue=qaHandoffText.textContent;
+                   window.qaNoNetwork=0;
+                   const original=window.fetch;
+                   window.fetch=(url,options)=>{if(options?.method==='POST')qaNoNetwork++;return original(url,options)};
+                   document.querySelector('#messageInput').value='Borrador sintético';
+                   document.querySelector('#messageInput').zynkoRender();
+                   return {height:messages.clientHeight, top:messages.scrollTop, summary:box.offsetHeight, overflow:box.scrollWidth>box.clientWidth+1};
+                })()`);
+                if(before.top<10||before.overflow)throw Error('Summary or history initial geometry '+JSON.stringify(before));
+                await capture('resumen-visible-'+width+'-'+theme);
+                await evaluate("document.querySelector('#nivoSummary .zynko-fold-button').click()");
+                await waitFor("document.querySelector('#inboxSummaryContent').hidden && document.querySelector('#nivoSummary .zynko-fold-button').dataset.zynkoTooltip.startsWith('Mostrar')",'summary collapsed');
+                const after=await evaluate("({height:document.querySelector('#messages').clientHeight,top:document.querySelector('#messages').scrollTop,summary:document.querySelector('#nivoSummary').offsetHeight})");
+                if(after.height<=before.height||after.summary>=before.summary||Math.abs(after.top-before.top)>1)throw Error('Collapsed summary did not restore history space '+JSON.stringify({before,after}));
+                await capture('resumen-plegado-'+width+'-'+theme);
+                await evaluate("document.querySelector('#nivoSummary .zynko-fold-button').click()");
+                await waitFor("!document.querySelector('#inboxSummaryContent').hidden && qaHandoffText===document.querySelector('#nivoSummary p') && qaHandoffText.textContent===qaHandoffValue && qaNoNetwork===0 && document.querySelector('#messageInput').value==='Borrador sintético'",'same summary and draft restored without network');
+                if(testAttachment&&!await evaluate("document.querySelector('#attachmentPreview .inbox-stage-card')?.textContent.includes('Resumen-QA.pdf')"))throw Error('Folding discarded a staged attachment');
+                if(width===1440&&theme==='light'){
+                    await evaluate("document.querySelector('#attachmentPreview [data-remove-chat-file]').click()");
+                    await waitFor("!document.querySelector('#attachmentPreview .inbox-stage-card')",'discard synthetic attachment before the next first-frame measurement');
+                    await evaluate(`document.querySelector('#nivoSummary .zynko-fold-button').click();document.querySelector('.conversation[data-conversation-id="2"]').click()`);
+                    await waitFor("document.querySelector('.chat').dataset.currentConversation==='2'&&document.querySelector('#nivoSummary').hidden",'other thread has no summary');
+                    await evaluate(`document.querySelector('.conversation[data-conversation-id="1"]').click()`);
+                    await waitFor("document.querySelector('.chat').dataset.currentConversation==='1'&&!document.querySelector('#nivoSummary').hidden&&document.querySelector('#inboxSummaryContent').hidden&&document.querySelector('#nivoSummary p').textContent===qaHandoffValue",'thread summary and preference restored');
+                }
+                await evaluate("document.querySelector('#nivoSummary .zynko-fold-button[aria-expanded=false]')?.click()");
+                handoffStep='modal Cliente 360 '+width+' '+theme;
+                await evaluate("document.querySelector('.client360-more-launch').click()");
+                await waitFor("document.querySelector('#client360DetailsModal.open .premium-kpis')?.childElementCount===3",'Client 360 KPI');
+                const geometry=await evaluate(`(()=>{
+                    const modal=document.querySelector('#client360DetailsModal'),body=modal.querySelector('.client360-details-body');
+                    const kpis=[...modal.querySelectorAll('.premium-kpis article')].map(card=>{
+                        const style=getComputedStyle(card),icon=card.querySelector('.kpi-icon'),rect=icon.getBoundingClientRect();
+                        return {padding:style.padding,gap:style.gap,width:rect.width,height:rect.height,top:card.offsetTop,cardHeight:card.offsetHeight,tone:icon.dataset.tone};
+                    });
+                    const buttons=[...modal.querySelectorAll('.client360-modal-footer button')].map(button=>getComputedStyle(button).borderRadius);
+                    return {kpis,buttons,actionGap:getComputedStyle(modal.querySelector('.client360-modal-footer')).gap,scroll:body.scrollWidth<=body.clientWidth+1,sections:modal.querySelectorAll('details.client360-modal-section:not([open])').length};
+                })()`);
+                measurements[width+'-'+theme+'-cliente360']=geometry;
+                if(geometry.sections!==3||!geometry.scroll||geometry.actionGap!=='8px'||geometry.buttons.some(x=>x!=='8px')||geometry.kpis.some(k=>k.padding!=='16px'||k.gap!=='12px'||k.width!==44||k.height!==44))throw Error('Client 360 geometry '+JSON.stringify(geometry));
+                await capture('cliente360-'+width+'-'+theme);
+                if(width===390||width===1440){
+                    handoffStep='selectores '+width+' '+theme;
+                    await evaluate(`(()=>{
+                       const modal=document.querySelector('#client360DetailsModal'),select=modal.querySelector('select[multiple][name="products[]"]');
+                       window.qaProfileSelect=select;
+                       const options=[...select.options].filter(o=>o.text.includes('sintético'));
+                       if(options.length!==2||[...select.options].some(o=>o.text.includes('privado QA')))throw Error('Unexpected tenant options');
+                       jQuery(select).val(options.map(o=>o.value)).trigger('change');
+                       const follow=modal.querySelector('#followAgent');
+                       follow.closest('details').open=true;
+                       jQuery(follow).select2('open');
+                    })()`);
+                    await waitFor("!!document.querySelector('#client360DetailsModal>.select2-container .select2-dropdown .select2-search__field')",'shared Select2 modal search');
+                    handoffStep='expandir '+width+' '+theme;
+                    await evaluate("jQuery(document.querySelector('#followAgent')).select2('close');document.querySelector('#client360DetailsModal .zynko-modal-size').click()");
+                    await waitFor(`(()=>{
+                       const card=document.querySelector('#client360DetailsModal [data-zynko-full-card]'),r=card?.getBoundingClientRect();
+                       const rendered=qaProfileSelect.nextElementSibling.querySelectorAll('.select2-selection__choice');
+                       return r&&Math.abs(r.width-innerWidth)<2&&Math.abs(r.height-innerHeight)<2&&qaProfileSelect.selectedOptions.length===2&&rendered.length===2;
+                    })()`,'expanded viewport and retained selections');
+                    await capture('cliente360-expandido-'+width+'-'+theme);
+                    handoffStep='restaurar '+width+' '+theme;
+                    await evaluate("document.querySelector('#client360DetailsModal .zynko-modal-size').click();true");
+                    await waitFor("!document.querySelector('#client360DetailsModal [data-zynko-full-card]')&&qaProfileSelect.selectedOptions.length===2",'restored modal keeps selections');
+                }
+                handoffStep='cerrar Cliente 360 '+width+' '+theme;
+                await evaluate("document.querySelector('#client360DetailsModal .modal-close').click()");
+                await waitFor("!document.querySelector('#client360DetailsModal.open')",'Client 360 close');
+                if(width===1440&&theme==='light'){
+                    await evaluate("document.querySelector('[data-compose-note]').click()");
+                    await waitFor("document.querySelector('#client360DetailsModal.open #noteForm')?.closest('details').open&&!!document.activeElement.closest('#noteForm')",'composer note opens the fold and focuses the editor');
+                    await evaluate("window.qaInterestBeforeReload=true;qaProfileSelect.form.requestSubmit()");
+                    await waitFor("!window.qaInterestBeforeReload&&document.readyState==='complete'&&document.querySelector('#client360DetailsModal select[multiple]').selectedOptions.length===2",'saved interests restored after authenticated reload');
+                    await evaluate("document.querySelector('.client360-more-launch').click()");
+                    await evaluate("document.querySelector('#client360DetailsModal .modal-close').click()");
+                }
+            }
+            handoffStep='catálogo';
+            await command('Page.navigate',{url:'about:blank'});
+            await waitFor("location.href==='about:blank'",'blank viewport before desktop catalog');
+            await metrics(1440);
+            await navigate('?page=clients&view=catalog');
+            await waitFor("document.readyState==='complete'&&document.querySelector('.client-catalog-grid')",'authenticated catalog');
+            const selector=await evaluate("!!document.querySelector('[data-directory=products]')");
+            if(selector===premiumLayoutBaseline)throw Error('Unexpected published-template marker in catalog');
+            await capture((premiumLayoutBaseline?'local-8cdf-':'candidato-')+'catalogo');
+            if(!premiumLayoutBaseline){
+                for(const [name,route,target] of [['dashboard','?page=dashboard','#operational-metrics'],['agenda','?page=clients&view=agenda','.client-workspace .premium-kpis']]){
+                    await navigate(route);
+                    const selector=JSON.stringify(target);
+                    await waitFor(`document.querySelector(${selector})?.getClientRects().length`,name+' indicators');
+                    const data=await evaluate(`(()=>{
+                        const group=document.querySelector(${selector}),style=getComputedStyle(group);
+                        const cards=[...group.children].map(card=>{const box=getComputedStyle(card),rect=card.firstElementChild.getBoundingClientRect();return {gap:box.gap,padding:box.padding,width:rect.width,height:rect.height,top:card.offsetTop,cardHeight:card.offsetHeight};});
+                        const main=document.querySelector('.app .main'),header=main.querySelector('header'),body=main.querySelector('main');
+                        return {gap:style.gap,cards,height:body.offsetHeight,available:innerHeight-header.offsetHeight,overflow:main.scrollWidth>main.clientWidth+1};
+                    })()`);
+                    if(data.gap!=='12px'||data.overflow||data.height<data.available-2||data.cards.some(k=>k.width!==44||k.height!==44||k.padding!=='16px'||k.gap!=='12px'||k.top!==data.cards[0].top||k.cardHeight!==data.cards[0].cardHeight))throw Error('Global KPI and height '+name+' '+JSON.stringify(data));
+                    measurements[name]=data;
+                    await capture('candidato-'+name+'-1440');
+                }
+            }
+            if(evidence)await writeFile(join(evidence,premiumLayoutBaseline?'dom-local-8cdf.json':'dom-candidato.json'),JSON.stringify({measurements,selector},null,2));
+            if(errors.length)throw Error(errors.join('\n'));
+            console.log(premiumLayoutBaseline?'OK matching old authenticated template and first-frame reproduction':'OK handoff summary, scroll, draft, local reuse and layout at 1440/820/390 in both themes');
+            throw Error('QA_PREMIUM_LAYOUT_COMPLETE');
+        }
         if(premiumLayout==='admin-views'){
             await metrics(1440);
             for(const [module,target] of [['companies','companyGrid'],['billing','billingPlanDirectory']]){

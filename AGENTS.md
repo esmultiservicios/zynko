@@ -125,6 +125,11 @@
 
 ## Documentación y conocimiento de NIVO
 
+- Usar el KPI compartido en pantallas, reportes y modales compatibles. Aplicar padding de 16 px, separación de 12 px entre tarjetas y entre icono y texto, e iconos semánticos de 44 × 44 px. Centrar verticalmente, alinear arriba y mantener igual altura por fila. Distribuir según el ancho del contenedor y permitir que las descripciones se ajusten completas.
+- Mantener una sola inicialización de Select2 con búsqueda y anclaje al modal cuando corresponda. Verificar selección simple y múltiple, edición por teclado, anchura de etiquetas y conservación de valores al Expandir/Restaurar.
+- Reutilizar el botón Premium con radio de 8 px, separación de 8 px y colores sólidos. En Cliente 360° aplicar gris a Cerrar, turquesa a Guardar, azul a Programar seguimiento y violeta a Agregar nota.
+- Para validar publicaciones, comparar los bytes servidos por HTTPS de los recursos públicos del delta además de la sonda de Bandeja. Comprobar el SHA del recibo autorizado y el estado activo antes de declarar una publicación efectiva.
+
 - En Bandeja, repartir el espacio entre los paneles visibles y ofrecer recuperación cuando se oculten todos. Mantener montados el historial, el editor y los adjuntos al cambiar la distribución. Usar el tooltip Premium global también para etiquetas que cambian durante la interacción y para explicar las capacidades no disponibles.
 
 - En cada mejora que cambie una función, ruta, permiso, integración, estado o diagnóstico, actualiza en la misma entrega el centro público de documentación, la guía administrativa, las ayudas contextuales y los contratos afectados, en español e inglés. Documenta las rutas reales, requisitos, pasos, estados observables, recuperación y límites. Conserva el historial y diferencia disponibilidad técnica de aceptación productiva.

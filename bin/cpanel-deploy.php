@@ -116,6 +116,7 @@ class ZynkoCpanelDeployment
                     if(releaseFileHash($target)!==$entry['new'])throw new DomainException('El archivo activo difiere del plan verificado: '.$path);
                 }
                 $this->ready($to,$active['entry'],$active['ws']);
+                $this->verifyStaticDelta($manifest['entries']);
                 if(!$same){
                     if($this->candidateCommit()!==$sha)throw new DomainException('El candidato cambió durante la verificación.');
                     $this->log($this->jobPath($active),'private_docs_verified',['commit'=>$sha,'previous'=>$origin,'profile'=>$profile]);
@@ -203,6 +204,7 @@ class ZynkoCpanelDeployment
             if($running)$this->verifySocket(false);
             $this->publish('resume',$job,$sha);
             $this->ready($to,$pending['entry'],$running);
+            $this->verifyStaticDelta($plan['entries']);
             $pending['phase']='healthy';
             $this->saveState('pending',$pending);
             $this->finish($pending);
@@ -460,15 +462,19 @@ class ZynkoCpanelDeployment
     private function recover(array $state): void
     {
         $job=$this->jobPath($state);
+        $plan=json_decode(releaseRead($job.'/release.json'),true,512,JSON_THROW_ON_ERROR);
         if($state['phase']==='healthy'){
             $healthy=false;
-            try{$this->ready($state['to'],$state['entry'],$state['ws']);$healthy=true;}catch(Throwable){}
+            try{
+                $this->ready($state['to'],$state['entry'],$state['ws']);
+                $this->verifyStaticDelta($plan['entries']);
+                $healthy=true;
+            }catch(Throwable){}
             if($healthy){$this->finish($state);return;}
         }
         if(!is_file($job.'/backup.sha256')){
             foreach(['database-before.sql','persistent-before.tar','db-client.cnf'] as $partial)releaseRemove(releaseTarget($job,$partial));
         }
-        $plan=json_decode(releaseRead($job.'/release.json'),true,512,JSON_THROW_ON_ERROR);
         if(!in_array($plan['phase'],['prepared','recovered'],true)){
             if(!in_array($plan['phase'],['frozen','restored'],true)){
                 [$code]=$this->ws('status');
@@ -497,6 +503,7 @@ class ZynkoCpanelDeployment
                 }
             }
             $this->ready($state['from'],$state['previous_entry'],$state['ws']);
+            $this->verifyStaticDelta($plan['entries'],'old');
         }catch(Throwable $error){
             $this->log($job,'reopened_verification_pending',['reason'=>$this->reason($error)]);
             releaseRemove($this->private.'/pending.json');
@@ -577,15 +584,66 @@ class ZynkoCpanelDeployment
 
     protected function http(string $path,array $headers=[]): array
     {
-        $handle=curl_init($this->base.$path);$body='';
+        $body='';
+        $status=$this->requestHttps($path,$headers,static function($ch,string $chunk)use(&$body):int{
+            if(strlen($body)+strlen($chunk)>2*1024*1024)return 0;
+            $body.=$chunk;
+            return strlen($chunk);
+        });
+        return [$status,$body];
+    }
+
+    protected function verifyStaticDelta(array $entries,string $active='new'): void
+    {
+        $other=$active==='new'?'old':'new';
+        foreach($entries as $path=>$entry){
+            if($entry['old']===$entry['new']
+                ||!preg_match('~^public/(?!uploads/|storage/)(?:[^.][^/]*/)*[^.][^/]*\.(?:css|js|mjs|json|webmanifest|html|svg|png|jpe?g|webp|avif|gif|ico|woff2?|ttf|otf|eot|ogg|mp3|mp4|wav|webm)$~Di',$path))continue;
+            $target=releaseTarget($this->live,$path);
+            clearstatcache(true,$target);
+            $url='/'.implode('/',array_map('rawurlencode',explode('/',substr($path,7))));
+            $expected=$entry[$active];
+            if($expected===null){
+                [$status,$hash]=$this->staticDigest($url,2*1024*1024);
+                if(!in_array($status,[200,403,404,410],true)||($status===200&&hash_equals($entry[$other],$hash))){
+                    throw new RuntimeException('HTTPS no confirma el retiro del recurso: '.$path.' (HTTP '.$status.').');
+                }
+                continue;
+            }
+            $mtime=filemtime($target);
+            $size=filesize($target);
+            if($mtime===false||$size===false)throw new RuntimeException('No se pudo verificar el recurso publicado: '.$path);
+            foreach([$url=>'canónica',$url.'?v='.$mtime=>'versionada'] as $variant=>$label){
+                [$status,$hash]=$this->staticDigest($variant,max($size,4096));
+                if($status!==200||!hash_equals($expected,$hash)){
+                    throw new RuntimeException('HTTPS sirve un recurso distinto a la revisión activa ('.$label.', HTTP '.$status.'): '.$path);
+                }
+            }
+        }
+    }
+
+    protected function staticDigest(string $path,int $limit): array
+    {
+        $hash=hash_init('sha256');
+        $received=0;
+        $status=$this->requestHttps($path,['Accept-Encoding: identity'],static function($ch,string $chunk)use($hash,$limit,&$received):int{
+            $size=strlen($chunk);
+            $received+=$size;
+            if($received>$limit)return 0;
+            hash_update($hash,$chunk);
+            return $size;
+        });
+        return [$status,hash_final($hash)];
+    }
+
+    private function requestHttps(string $path,array $headers,callable $receive): int
+    {
+        $handle=curl_init($this->base.$path);
         curl_setopt_array($handle,[CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_PROXY=>'',CURLOPT_FOLLOWLOCATION=>false,
             CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_CONNECTTIMEOUT=>4,CURLOPT_TIMEOUT=>8,
-            CURLOPT_HTTPHEADER=>['Cache-Control: no-cache',...$headers],CURLOPT_WRITEFUNCTION=>static function($ch,string $chunk)use(&$body):int{
-                if(strlen($body)+strlen($chunk)>2*1024*1024)return 0;
-                $body.=$chunk;return strlen($chunk);
-            }]);
+            CURLOPT_HTTPHEADER=>['Cache-Control: no-cache',...$headers],CURLOPT_WRITEFUNCTION=>$receive]);
         $ok=curl_exec($handle);
-        return [$ok===false?0:(int)curl_getinfo($handle,CURLINFO_RESPONSE_CODE),$body];
+        return $ok===false?0:(int)curl_getinfo($handle,CURLINFO_RESPONSE_CODE);
     }
 
     protected function database(): PDO { return ZynkoDeploymentHealth::database($this->env); }

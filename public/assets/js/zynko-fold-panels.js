@@ -4,7 +4,7 @@
 (()=>{'use strict';
  const start=()=>{
   const page=new URLSearchParams(location.search).get('page')||'';
-  const supported=['dashboard','users','companies','chatbot','billing','webchat'];
+  const supported=['dashboard','users','companies','chatbot','billing','webchat','inbox'];
   if(!supported.includes(page))return;
   const source=document.querySelector('script[src*="zynko-fold-panels.js"]');
   const prefix='zynko:panel:v1:'+String(source?.dataset.tenant||'0')+':'+String(source?.dataset.user||'0')+':'+page+':';
@@ -12,7 +12,7 @@
   const save=(id,value)=>{try{localStorage.setItem(prefix+id,value)}catch(_){}};
   const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node};
   const icon=(name)=>{const i=el('i','fa-solid fa-'+name);i.setAttribute('aria-hidden','true');return i};
-  const toggle=(head,body,id,defaultOpen=true)=>{
+  const toggle=(head,body,id,defaultOpen=true,preserveLayout=update=>update())=>{
     if(!head||!body||head.querySelector('.zynko-fold-button'))return;
     let open=get(id)!=='closed'&&(get(id)==='open'||defaultOpen);
     const button=el('button','zynko-fold-button');button.type='button';
@@ -24,9 +24,20 @@
     // Accessibility: keep aria-expanded synchronized with the content state.
     const contentId='zynko-fold-'+page+'-'+id;body.id=body.id||contentId;button.setAttribute('aria-controls',body.id);
     head.append(button);
-    const apply=()=>{body.hidden=!open;button.setAttribute('aria-expanded',String(open));label.textContent=action();button.setAttribute('aria-label',[action(),title].filter(Boolean).join(' '));glyph.className='fa-solid fa-'+(open?'chevron-up':'chevron-down');head.closest('.zynko-fold-shell')?.classList.toggle('zynko-fold-closed',!open)};
-    button.addEventListener('click',()=>{open=!open;save(id,open?'open':'closed');apply()});apply();
+    const apply=()=>{
+      const tooltip=[action(),title].filter(Boolean).join(' ');
+      body.hidden=!open;
+      button.setAttribute('aria-expanded',String(open));
+      button.setAttribute('aria-label',tooltip);
+      button.dataset.zynkoTooltip=tooltip;
+      label.textContent=action();
+      glyph.className='fa-solid fa-'+(open?'chevron-up':'chevron-down');
+      head.closest('.zynko-fold-shell')?.classList.toggle('zynko-fold-closed',!open);
+    };
+    button.addEventListener('click',()=>{open=!open;save(id,open?'open':'closed');preserveLayout(apply)});
+    apply();
   };
+  window.ZynkoFoldPanels={attach:toggle};
   const shell=(target,id,title,description,fa,defaultOpen=true)=>{
     if(!target||target.dataset.zynkoFolded)return;
     const wrapper=el('div','panel spaced zynko-fold-shell');
@@ -71,7 +82,7 @@
     internal(document.querySelector('.users-filter-panel'),'users-filters',true);
   }
   if(page==='companies'){
-    choose('section.company-kpis','companies-kpis',zynkoUiLang('Indicadores de empresas','Company indicators'),zynkoUiLang('Resumen de empresas y suscripciones.','Overview of companies and subscriptions.'),'building',true);
+    choose('section.premium-kpis','companies-kpis',zynkoUiLang('Indicadores de empresas','Company indicators'),zynkoUiLang('Resumen de empresas y suscripciones.','Overview of companies and subscriptions.'),'building',true);
     internal(document.querySelector('.company-control-panel'),'companies-filters',true);
   }
   if(page==='billing'){
@@ -91,7 +102,7 @@
     const layout=root?.querySelector('.webchat-layout');
     if(root&&layout){
       const sections={design:layout.querySelector(':scope > section.panel'),installations:root.querySelector('#installations')};
-      const kpis=root.querySelector('.webchat-kpis');
+      const kpis=root.querySelector('.premium-kpis');
       const entries=[['design',zynkoUiLang('Diseño y comportamiento','Appearance and behavior')],['installations',zynkoUiLang('Instalación en sitios web','Website installation')]].filter(([key])=>sections[key]);
       const navigator=root.querySelector('.zynko-webchat-nav')||el('div','panel zynko-webchat-nav');
       if(!navigator.querySelector('#zynkoWebchatSectionSelect'))navigator.innerHTML='<div class="panel-head premium-card-head"><span class="premium-card-head-icon"><i class="fa-solid fa-layer-group"></i></span><div><b>Explorar secciones</b><small>Selecciona la sección que deseas configurar; la vista previa permanece visible.</small></div></div><div class="zynko-section-nav-controls"><div class="zynko-section-search"><i class="fa-solid fa-magnifying-glass"></i><input id="zynkoWebchatSectionSearch" placeholder="Buscar sección…" autocomplete="off"><button type="button" id="zynkoWebchatSectionClear" hidden aria-label="Borrar búsqueda"><i class="fa-solid fa-xmark"></i></button></div><div class="field"><label for="zynkoWebchatSectionSelect">Sección</label><select id="zynkoWebchatSectionSelect" aria-label="Seleccionar sección"></select></div></div>';
@@ -99,7 +110,7 @@
       if(!select.options.length)entries.forEach(([id,title])=>{const option=el('option','',title);option.value=id;select.append(option)});
       if(!navigator.isConnected)layout.before(navigator);
       // Indicators always appear directly below the section picker, independently of the chosen section.
-      if(kpis){if(!kpis.closest('.zynko-server-fold'))navigator.after(kpis);choose('.webchat-kpis','webchat-usage',zynkoUiLang('Indicadores de uso','Usage indicators'),zynkoUiLang('Sitios registrados, visitantes y mensajes.','Registered sites, visitors and messages.'),'chart-column',true)}
+      if(kpis){if(!kpis.closest('.zynko-server-fold'))navigator.after(kpis);choose('.premium-kpis','webchat-usage',zynkoUiLang('Indicadores de uso','Usage indicators'),zynkoUiLang('Sitios registrados, visitantes y mensajes.','Registered sites, visitors and messages.'),'chart-column',true)}
       const left=el('div','zynko-webchat-config-column');
       const preview=layout.querySelector(':scope > .nivo-webchat-rail');
       if(preview)layout.insertBefore(left,preview);else layout.prepend(left);

@@ -216,3 +216,22 @@ La versión activa reportada es `21f7e3c6c5682e892667bc8d2313e5d7556baa0a`. El c
 4. Si se rechaza la solicitud, revisa `ZYNKO diagnóstico` y el ID en la salida de cPanel. Ante un rescate, espera su resultado firmado antes de reintentar. El rescate recupera el archivo retirado y su modo cuando sigue siendo seguro restaurarlo. Conserva el bloque SQL aditivo, los datos posteriores y el respaldo de la ventana. Para cambiar de candidato o de SHA activo, revisa y autoriza un nuevo plan. El plan puede quedar en el directorio privado para auditoría.
 
 **English.** Update staging, compare the new approved HEAD and active commit, and have the cPanel owner create the private SHA-specific plan above. Back up the database, pause writers, apply the official saved-classifications block and run `bash bin/cpanel-deploy.sh --check-candidate`. Close the manual window before clicking **Deploy HEAD Commit**. Check the signed receipt, deployed SHA and HTTPS asset verification. Review the signed launcher diagnostic before retrying any rejected or recovered release.
+
+## Discrepancia de recursos v2.31.198
+
+1. En cPanel, abre **Git Version Control → ZYNKO → Update from Remote**. Comprueba que HEAD y `origin/main` correspondan al SHA completo autorizado para esta entrega. Coteja el SHA de `$HOME/credentials/zynko/releases/active.json` con el último recibo del ejecutor antes de reintentar. El catálogo y cinco recursos HTTPS coincidían con `8cdf432` al investigar, frente al HEAD `e4a66d7` que contenía los acabados anteriores. La comparación pública identifica los bytes, mientras que el recibo permite determinar la etapa que impidió activarlos.
+2. En la terminal de la cuenta cPanel, ejecuta:
+
+   ```bash
+   cd "$HOME/repositories/zynko"
+   git rev-parse HEAD origin/main
+   sed -n 's/^ *"sha": "\([0-9a-f]\{40\}\)".*/\1/p' "$HOME/credentials/zynko/releases/active.json"
+   bash bin/cpanel-deploy.sh --check-candidate
+   ```
+
+   Si la comprobación aprueba el candidato, usa **Deploy HEAD Commit**. Las correcciones de esta entrega local carecen de delta SQL, bajas de archivos o dependencias nuevas. El preflight revisa el delta acumulado respecto al activo privado de WEB01 y aplica la política existente.
+3. Confirma el recibo firmado identificado por `ZYNKO SHA=… id=… resultado=0` y el mismo SHA en el estado activo. El ejecutor compara por HTTPS recursos estáticos modificados en rutas canónicas y versionadas, además del inventario firmado de Bandeja. Abre Bandeja y Productos y servicios con la cuenta autorizada para confirmar lo servido. Si cPanel rechaza la solicitud, conserva el ID y el texto de `ZYNKO diagnóstico`. Con acceso operativo autorizado, revisa `journalctl -u zynko-release.service` para esa ventana y la ruta indicada por el ejecutor. Comparte únicamente el SHA, el ID y la causa sanitizada.
+
+**English.** In cPanel Git Version Control, select **Update from Remote** and verify the authorized HEAD against `origin/main`, the private active state and the last release receipt. Run the candidate check above. If it passes, use **Deploy HEAD Commit** and verify the signed result, active SHA and bytes served over HTTPS. Verify Inbox and Products and services while signed in. If cPanel rejects the deployment, capture the request ID and the sanitized launcher diagnostic before retrying.
+
+Después de la aceptación del SHA, usa el publicador de conocimiento indicado en esta guía para sincronizar las dos guías nuevas de NIVO en las empresas autorizadas. **English.** After accepting the released SHA, use the knowledge publisher documented above to synchronize the two new NIVO guides for authorized companies.

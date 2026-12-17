@@ -1,5 +1,6 @@
 <?php
 require_once dirname(__DIR__,2).'/Support/InboxFollowup.php';
+require_once dirname(__DIR__,2).'/Support/ChannelIcons.php';
 $ce=static fn($value):string=>htmlspecialchars((string)$value,ENT_QUOTES,'UTF-8');
 $ct=static fn(string $es,string $en):string=>$ce(zynkoLanguage()==='en'?$en:$es);
 $clientService=new ClientDirectory($clientDb,$clientTenant);
@@ -42,12 +43,17 @@ $opportunityForm=static function(array $item)use($ct,$ce,$hidden,$states,$client
    <div class="full"><button type="submit" class="primary" data-zynko-tone="primary"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> <?=$ct('Guardar oportunidad','Save opportunity')?></button></div>
  </form>
 <?php }; ?>
+<?php $profileSectionClass=empty($profileConversationId)?'panel spaced':'client-profile-section';?>
 <section class="client-profile" aria-labelledby="commercial-client-title">
+ <?php if(!empty($profileConversationId)):?>
+ <div class="client-profile-identity"><b id="commercial-client-title"><?=$ce($clientRecord['name']?:$ct('Cliente','Client'))?></b><small><?=$ce(implode(' · ',array_filter([$clientRecord['phone'],$clientRecord['email']])))?></small></div>
+ <?php else:?>
  <div class="panel-head premium-card-head"><span class="premium-card-head-icon"><i class="fa-solid fa-address-card" aria-hidden="true"></i></span><div><b id="commercial-client-title">Cliente 360° · <?=$ce($clientRecord['name']?:$ct('Cliente','Client'))?></b><small><?=$ce(implode(' · ',array_filter([$clientRecord['phone'],$clientRecord['email']])))?></small></div></div>
+ <?php endif?>
  <?php if($archived):?><p class="ui-badge muted"><?=$ct('Archivado','Archived')?></p><?php endif;?>
- <?php $premiumKpis=[['briefcase','Oportunidades','Opportunities',count($clientProfile['opportunities']),'purple'],['calendar-days','Seguimientos','Follow-ups',$clientAppointments['total'],'blue'],['comments','Hilos recientes','Recent threads',count($visibleThreads),'teal']];require __DIR__.'/premium-kpis.php';?>
+ <?php $premiumKpis=[['bullseye','Oportunidades','Opportunities',count($clientProfile['opportunities']),'purple'],['calendar-days','Seguimientos','Follow-ups',$clientAppointments['total'],'blue'],['comments','Conversaciones','Conversations',count($visibleThreads),'green']];require __DIR__.'/premium-kpis.php';?>
  <div class="client-profile-actions">
-  <?php foreach($visibleThreads as $thread):?><a class="secondary-action" data-zynko-tone="info" href="?page=inbox&amp;conversation=<?=(int)$thread['id']?>"><i class="fa-solid fa-comments" aria-hidden="true"></i> <?=$ce($thread['name'])?> #<?=(int)$thread['id']?></a><?php endforeach;?>
+  <?php foreach($visibleThreads as $thread):[$threadIcon]=channelMeta($thread['channel_type']);?><a class="secondary-action" data-zynko-tone="info" href="?page=inbox&amp;conversation=<?=(int)$thread['id']?>"><i class="<?=$ce($threadIcon)?>" aria-hidden="true"></i> <?=$ce($thread['name'])?> #<?=(int)$thread['id']?></a><?php endforeach;?>
  </div>
  <?php if($clientWrite&&empty($profileConversationId)):?>
  <details class="panel spaced"><summary><i class="fa-solid fa-pen" aria-hidden="true"></i> <?=$ct('Editar perfil','Edit profile')?></summary>
@@ -60,29 +66,29 @@ $opportunityForm=static function(array $item)use($ct,$ce,$hidden,$states,$client
   <?php if($clientOwner):?><form data-client-form data-confirm-archive="<?=$archived?'0':'1'?>"><?php $hidden($archived?'client_restore':'client_archive',true);?><button type="submit" data-zynko-tone="<?=$archived?'primary':'danger'?>"><i class="fa-solid <?=$archived?'fa-rotate-left':'fa-box-archive'?>" aria-hidden="true"></i> <?=$archived?$ct('Restaurar cliente','Restore client'):$ct('Archivar cliente','Archive client')?></button></form><?php endif;?>
  </details>
  <?php endif;?>
- <section class="panel spaced"><h3><i class="fa-solid fa-tags" aria-hidden="true"></i> <?=$ct('Productos y servicios de interés','Products and services of interest')?></h3>
+ <section class="<?=$profileSectionClass?>"><h3><i class="fa-solid fa-tags" aria-hidden="true"></i> <?=$ct('Productos y servicios de interés','Products and services of interest')?></h3>
   <?php if($clientWrite&&!$archived):?>
   <form data-client-form class="settings-grid"><?php $hidden('client_interests',true);?>
-   <label class="field full"><span><?=$ct('Intereses','Interests')?></span><select class="select2" name="products[]" multiple>
+   <label class="field full"><span><?=$ct('Intereses','Interests')?></span><select class="select2" name="products[]" data-placeholder="<?=$ct('Buscar productos y servicios','Find products and services')?>" multiple>
      <?php foreach($clientProducts as $product):$chosen=in_array((int)$product['id'],array_map('intval',$clientProfile['interests']),true);if(!$product['active']&&!$chosen)continue;?><option value="<?=(int)$product['id']?>" <?=$chosen?'selected':''?> <?=$product['active']?'':'disabled'?>><?=$ce($product['name'])?></option><?php endforeach;?>
    </select></label><div class="full"><button type="submit" class="primary" data-zynko-tone="primary"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> <?=$ct('Guardar intereses','Save interests')?></button></div>
   </form>
   <?php else:foreach($clientProducts as $product):if(!in_array((int)$product['id'],array_map('intval',$clientProfile['interests']),true))continue;?><span class="ui-badge muted"><?=$ce($product['name'])?></span><?php endforeach;endif;?>
  </section>
- <section class="panel spaced" id="client-opportunities"><h3><i class="fa-solid fa-briefcase" aria-hidden="true"></i> <?=$ct('Oportunidades comerciales','Sales opportunities')?></h3>
+ <section class="<?=$profileSectionClass?>" id="client-opportunities"><h3><i class="fa-solid fa-briefcase" aria-hidden="true"></i> <?=$ct('Oportunidades comerciales','Sales opportunities')?></h3>
   <?php if($clientWrite&&!$archived):?><details><summary><i class="fa-solid fa-plus" aria-hidden="true"></i> <?=$ct('Nueva oportunidad','New opportunity')?></summary><?php $opportunityForm([]);?></details><?php endif;?>
   <?php foreach($clientProfile['opportunities'] as $item):?>
   <details class="client-opportunity"><summary><b><?=$ce($item['title'])?></b> <span class="ui-badge <?=$item['state']==='won'?'success':($item['state']==='lost'?'danger':'muted')?>"><?=$ct(...$states[$item['state']])?></span><small><?=$ce(implode(' · ',array_filter([$item['product_name'],$item['agent_name'],$item['tentative_date']])))?></small></summary>
   <?php if($clientWrite&&!$archived):$opportunityForm($item);elseif($item['note']):?><p><?=$ce($item['note'])?></p><?php endif;?></details>
   <?php endforeach;?>
  </section>
- <section class="panel spaced"><h3><i class="fa-solid fa-calendar-days" aria-hidden="true"></i> <?=$ct('Próxima actividad','Next activity')?></h3>
+ <section class="<?=$profileSectionClass?>"><h3><i class="fa-solid fa-calendar-days" aria-hidden="true"></i> <?=$ct('Próxima actividad','Next activity')?></h3>
   <?php if($upcoming):?><p><b><?=$ce(substr($upcoming['display_at'],0,16))?></b> · <?=$ce($upcoming['zone'])?> · <?=$ce($upcoming['responsible_name']??'')?></p><?php endif;?>
   <?php if($clientWrite&&!$archived&&empty($profileConversationId)):?><details><summary><?=$ct('Programar seguimiento','Schedule follow-up')?></summary><?php require __DIR__.'/client-followup-fields.php';?></details><?php endif;?>
   <?php require __DIR__.'/client-followup-list.php';?>
   <?php if($clientAppointments['pages']>1):?><a href="?page=clients&amp;view=agenda&amp;contact=<?=$profileClientId?>&amp;bucket=history" class="secondary-action" data-zynko-tone="advanced"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> <?=$ct('Ver todos los seguimientos','View all follow-ups')?></a><?php endif;?>
  </section>
- <section class="panel spaced" id="client-activities"><h3><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> <?=$ct('Historial de actividades','Activity history')?></h3>
+ <section class="<?=$profileSectionClass?>" id="client-activities"><h3><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i> <?=$ct('Historial de actividades','Activity history')?></h3>
   <?php foreach($clientProfile['history'] as $entry):$label=$historyLabels[$entry['action']]??(str_starts_with($entry['action'],'opportunity_')?($states[substr($entry['action'],12)]??['Oportunidad','Opportunity']):[$entry['action'],$entry['action']]);?>
    <article class="client-list-row"><div><b><?=$ct(...$label)?></b><small><?=$ce($entry['created_at'])?> · <?=$ce($entry['actor_name']??'')?></small><p><?=$ce($entry['detail'])?></p></div></article>
   <?php endforeach;?>
