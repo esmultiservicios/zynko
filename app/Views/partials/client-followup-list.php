@@ -18,14 +18,14 @@ $deliveryLabels=['pending'=>['En cola','Queued'],'ready'=>['Disponible','Ready']
    <?php foreach($meeting['delivery'] as $medium=>$state):?><small><?=$ct(...($mediaLabels[$medium]??[$medium,$medium]))?> · <?=$ct(...($deliveryLabels[$state]??[$state,$state]))?></small><?php endforeach;?></div>
    <span class="ui-badge <?=$meeting['overdue']?'danger':($meeting['status']==='done'?'success':'muted')?>"><?=$meeting['overdue']?$ct('Vencido','Overdue'):$ct(...$followStates[$meeting['status']])?></span>
    <div class="user-action-wrap">
-      <button class="user-action-toggle" data-zynko-tone="primary" type="button" aria-haspopup="menu" aria-expanded="false"><i class="fa-solid fa-gear" aria-hidden="true"></i> <?=$ct('Acciones','Actions')?> <i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button>
+      <?php $actionsToggleClass='user-action-toggle'; require __DIR__.'/premium-actions-toggle.php';?>
       <div class="user-action-menu" role="menu">
-        <?php if($meeting['conversation_id']&&zynkoInboxConversation($clientDb,$clientTenant,(int)$meeting['conversation_id'])):?><a role="menuitem" href="?page=inbox&amp;conversation=<?=(int)$meeting['conversation_id']?>"><i class="fa-solid fa-comments" aria-hidden="true"></i><span><b><?=$ct('Abrir conversación','Open conversation')?></b><small><?=$ct('Ir a Bandeja','Open Inbox')?></small></span></a><?php endif;?>
-        <a role="menuitem" href="?page=clients&amp;contact=<?=$person?>#client-activities"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span><b><?=$ct('Consultar historial','View history')?></b><small><?=$ct('Ver la actividad del cliente','See this client’s activity')?></small></span></a>
+        <?php if($meeting['conversation_id']&&zynkoInboxConversation($clientDb,$clientTenant,(int)$meeting['conversation_id'])):?><a role="menuitem" href="?page=inbox&amp;conversation=<?=(int)$meeting['conversation_id']?>"><i class="fa-solid fa-comments" data-tone="teal" aria-hidden="true"></i><span><b><?=$ct('Abrir conversación','Open conversation')?></b><small><?=$ct('Ir a Bandeja','Open Inbox')?></small></span></a><?php endif;?>
+        <a role="menuitem" href="?page=clients&amp;contact=<?=$person?>#client-activities"><i class="fa-solid fa-clock-rotate-left" data-tone="purple" aria-hidden="true"></i><span><b><?=$ct('Consultar historial','View history')?></b><small><?=$ct('Ver la actividad del cliente','See this client’s activity')?></small></span></a>
         <?php if($editable):?>
-        <a role="menuitem" href="?page=clients&amp;view=agenda&amp;appointment=<?=$fid?>"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i><span><b><?=$ct('Reprogramar','Reschedule')?></b><small><?=$ct('Elegir fecha y responsable','Choose the date and owner')?></small></span></a>
+        <a role="menuitem" href="?page=clients&amp;view=agenda&amp;appointment=<?=$fid?>"><i class="fa-solid fa-calendar-days" data-tone="blue" aria-hidden="true"></i><span><b><?=$ct('Reprogramar','Reschedule')?></b><small><?=$ct('Elegir fecha y responsable','Choose the date and owner')?></small></span></a>
         <form data-client-form><input type="hidden" name="action" value="client_followup_done"><input type="hidden" name="csrf" value="<?=$ce(authCsrfToken())?>"><input type="hidden" name="contact_id" value="<?=$person?>"><input type="hidden" name="followup_id" value="<?=$fid?>">
-          <button role="menuitem" type="submit"><i class="fa-solid fa-circle-check" aria-hidden="true"></i><span><b><?=$ct('Completar','Complete')?></b><small><?=$ct('Cerrar el seguimiento','Close the follow-up')?></small></span></button></form>
+          <button role="menuitem" type="submit"><i class="fa-solid fa-circle-check" data-tone="teal" aria-hidden="true"></i><span><b><?=$ct('Completar','Complete')?></b><small><?=$ct('Cerrar el seguimiento','Close the follow-up')?></small></span></button></form>
         <?php endif;?>
       </div>
    </div>

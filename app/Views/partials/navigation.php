@@ -110,7 +110,14 @@ foreach($navigation as $key=>[$icon,$label,$tone,$entries]){
     $locked=[];
     foreach($entries as [$target,$caption,$glyph]){
         $route=preg_split('/[&#]/',$target,2)[0];
-        $entry=['?page='.$target,zynkoUiText($caption),'fa-'.$glyph,$tone];
+        $subTone=match($glyph){
+            'calendar-days','calendar-day','envelope','file-lines','book','book-open','code','compass'=>'blue',
+            'robot','brain','diagram-project','flask','microchip','graduation-cap','people-group','layer-group'=>'purple',
+            'bell','clock','triangle-exclamation','user-clock'=>'amber',
+            'address-book','heart-pulse','link','inbox','comments','circle-check'=>'teal',
+            default=>$tone,
+        };
+        $entry=['?page='.$target,zynkoUiText($caption),'fa-'.$glyph,$subTone];
         if($canAccessNavigationRoute($route)){
             $available[]=$entry;
         }elseif(!$restrictedPlan&&!in_array($route,['incidents','companies','public-showcase','webchat'],true)

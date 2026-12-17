@@ -6,7 +6,9 @@
 .client-kpi .kpi-icon,.client-record-title>i{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:9px;background:var(--semantic-soft,var(--surface2));color:var(--semantic-ink,var(--accent2))}
 .theme-dark .client-kpi .kpi-icon{background:color-mix(in srgb,var(--semantic-nav) 14%,var(--surface));color:var(--semantic-nav)}
 .client-kpi article small,.client-list-row small,.client-opportunity summary small{display:block;color:var(--muted)}
-.client-directory-filters{display:grid;grid-template-columns:minmax(14rem,2fr) repeat(2,minmax(8rem,1fr)) auto auto;align-items:end;gap:12px;margin-block:16px}
+.client-directory-filters{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-block:16px}
+.client-directory-filters .field{flex:1 1 120px;min-width:0}
+.client-directory-filters .field:has(input[type=search]){flex:2 1 180px}
 .client-list-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:center;padding-block:12px;border-top:1px solid var(--line)}
 .client-list-row p{margin:4px 0;overflow-wrap:anywhere}
 .client-list-row b,.client-list-row small{overflow-wrap:anywhere}
@@ -14,8 +16,13 @@
 .client-record-status{flex-wrap:wrap}
 .client-catalog-search{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin-block:12px}
 .client-catalog-search .field{flex:1 1 14rem;max-width:25rem;min-width:0}
-.client-catalog-item{margin-block:8px}
-.client-catalog-item[open]>:not(summary){margin:12px}
+.client-catalog-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px}
+.client-catalog-item.panel{display:flex;flex-direction:column;gap:10px;margin:0;padding:14px;min-width:0}
+.client-catalog-item :is(h3,p){margin:0;overflow-wrap:anywhere}
+.client-catalog-item p,.client-catalog-footer small{color:var(--muted)}
+.client-catalog-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto}
+.client-catalog-count{margin-block:12px;color:var(--muted);font-size:.85rem}
+.client-catalog-search .field:has(select){flex:0 1 12rem}
 .client-workspace .zynko-editor-input>a{display:grid;place-items:center;align-self:stretch;min-width:36px;color:var(--text);border-inline-start:1px solid var(--line)}
 .client-workspace :is(.client-list-row,.client-profile-actions) [data-zynko-tone]{min-width:0;max-width:100%}
 .client-profile .settings-grid,.client-opportunity form{margin-block:12px}
@@ -24,11 +31,10 @@
 .client-reminder-controls small{flex-basis:100%;color:var(--muted)}
 .client-workspace .user-action-menu a,.client-profile .user-action-menu a{color:var(--text);text-decoration:none}
 .client-workspace .modal-card{max-width:680px}
-@media(max-width:1000px){.client-directory-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.client-directory-filters button{justify-self:start}}
 @media(max-width:560px){
  .client-workspace>.client-profile-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
  .client-workspace>.client-profile-actions>a{min-width:0;white-space:normal;line-height:1.25}
- .client-directory-filters{grid-template-columns:minmax(0,1fr)}
+ .client-directory-filters .field{flex-basis:100%}
  .client-list-row{grid-template-columns:minmax(0,1fr) auto}
  .client-list-row:has(.client-record-status)>.client-record-status{grid-column:1;grid-row:2}
  .client-list-row:has(.client-record-status)>.user-action-wrap{grid-column:2;grid-row:1}
@@ -38,4 +44,5 @@
  .client-workspace .client-kpi article b{font-size:1rem!important;line-height:1.2}
  .client-workspace .client-kpi article small{overflow-wrap:anywhere;white-space:normal;line-height:1.2}
  .client-workspace .client-kpi .kpi-icon{width:23px!important;height:23px!important;font-size:.8rem}
+ .client-workspace .client-kpi:has(>article:nth-child(4)){grid-template-columns:repeat(2,minmax(0,1fr))!important}
 }

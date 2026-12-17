@@ -14,6 +14,7 @@ $clientOwner=in_array($_SESSION['user']['role']??'',['owner','admin'],true);
 $clientWrite=in_array($_SESSION['user']['role']??'',ClientDirectory::ROLES,true)&&!zynkoIsImpersonating();
 $archived=!empty($clientRecord['commercial_archived_at']);
 $clientAppointments=InboxFollowup::agenda($clientDb,$clientTenant,$clientActor,$clientManageAll,'history',1,$profileClientId);
+$visibleThreads=array_values(array_filter($clientProfile['threads'],static fn($thread)=>zynkoInboxConversation($clientDb,$clientTenant,(int)$thread['id'])));
 $upcoming=InboxFollowup::agenda($clientDb,$clientTenant,$clientActor,$clientManageAll,'today',1,$profileClientId)['rows'][0]
     ??InboxFollowup::agenda($clientDb,$clientTenant,$clientActor,$clientManageAll,'next',1,$profileClientId)['rows'][0]??null;
 $states=['open'=>['Abierta','Open'],'proposal'=>['Propuesta','Proposal'],'won'=>['Ganada','Won'],'lost'=>['Perdida','Lost'],'archived'=>['Archivada','Archived']];
@@ -44,8 +45,9 @@ $opportunityForm=static function(array $item)use($ct,$ce,$hidden,$states,$client
 <section class="client-profile" aria-labelledby="commercial-client-title">
  <div class="panel-head premium-card-head"><span class="premium-card-head-icon"><i class="fa-solid fa-address-card" aria-hidden="true"></i></span><div><b id="commercial-client-title">Cliente 360° · <?=$ce($clientRecord['name']?:$ct('Cliente','Client'))?></b><small><?=$ce(implode(' · ',array_filter([$clientRecord['phone'],$clientRecord['email']])))?></small></div></div>
  <?php if($archived):?><p class="ui-badge muted"><?=$ct('Archivado','Archived')?></p><?php endif;?>
+ <?php $premiumKpis=[['briefcase','Oportunidades','Opportunities',count($clientProfile['opportunities']),'purple'],['calendar-days','Seguimientos','Follow-ups',$clientAppointments['total'],'blue'],['comments','Hilos recientes','Recent threads',count($visibleThreads),'teal']];require __DIR__.'/premium-kpis.php';?>
  <div class="client-profile-actions">
-  <?php foreach($clientProfile['threads'] as $thread):if(!zynkoInboxConversation($clientDb,$clientTenant,(int)$thread['id']))continue;?><a class="secondary-action" data-zynko-tone="info" href="?page=inbox&amp;conversation=<?=(int)$thread['id']?>"><i class="fa-solid fa-comments" aria-hidden="true"></i> <?=$ce($thread['name'])?> #<?=(int)$thread['id']?></a><?php endforeach;?>
+  <?php foreach($visibleThreads as $thread):?><a class="secondary-action" data-zynko-tone="info" href="?page=inbox&amp;conversation=<?=(int)$thread['id']?>"><i class="fa-solid fa-comments" aria-hidden="true"></i> <?=$ce($thread['name'])?> #<?=(int)$thread['id']?></a><?php endforeach;?>
  </div>
  <?php if($clientWrite&&empty($profileConversationId)):?>
  <details class="panel spaced"><summary><i class="fa-solid fa-pen" aria-hidden="true"></i> <?=$ct('Editar perfil','Edit profile')?></summary>

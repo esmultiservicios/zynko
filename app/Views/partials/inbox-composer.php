@@ -78,7 +78,7 @@ $hasFiles=(bool)$sendMedia['formats'];
             </div>
             <input type="file" id="chatFile" multiple hidden>
         </div>
-        <button class="primary composer-send-btn" data-zynko-tone="primary" type="submit" <?=$isThreads&&!$threadsCanPublish?'disabled':''?>
+        <button class="primary composer-send-btn" data-zynko-tone="success" type="submit" <?=$isThreads&&!$threadsCanPublish?'disabled':''?>
             aria-label="<?=$isThreads?$say('Responder públicamente','Reply publicly'):$say('Enviar mensaje','Send message')?>"
             title="<?=$isThreads?$say('Responder públicamente','Reply publicly'):$say('Enviar mensaje','Send message')?>">
             <i class="fa-solid fa-paper-plane" aria-hidden="true"></i><span><?=$isThreads?$say('Publicar','Publish'):$say('Enviar','Send')?></span>

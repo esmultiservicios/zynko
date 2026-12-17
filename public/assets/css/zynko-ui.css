@@ -8453,6 +8453,7 @@ fieldset.billing-status-control {
 /* ZYNKO semantic actions. The intent is part of the component markup. */
 :root {
   --zynko-tone-primary:#087b70;
+  --zynko-tone-success:#087957;
   --zynko-tone-info:#206895;
   --zynko-tone-advanced:#714fa0;
   --zynko-tone-warning:#986317;
@@ -8462,6 +8463,7 @@ fieldset.billing-status-control {
   --zynko-tone-menu:#102c40;
 }
 [data-zynko-tone="primary"] { --zynko-tone:var(--zynko-tone-primary); }
+[data-zynko-tone="success"] { --zynko-tone:var(--zynko-tone-success); }
 [data-zynko-tone="info"] { --zynko-tone:var(--zynko-tone-info); }
 [data-zynko-tone="advanced"] { --zynko-tone:var(--zynko-tone-advanced); }
 [data-zynko-tone="warning"] { --zynko-tone:var(--zynko-tone-warning); }
@@ -9225,8 +9227,8 @@ body.page-inbox .chat-head button.chat-communication,body.page-inbox .chat-head 
 }
 button.chat-communication[aria-disabled=true]{cursor:default;opacity:1}
 body.page-inbox .chat-head button.chat-communication--voice{background:#d8f3e5!important;color:#087f49!important}
-body.page-inbox .chat-head button.chat-communication--video{background:#dce9ff!important;color:#1b62cd!important}
-body.page-inbox .chat-head button.chat-communication--screen{background:#ebe2fc!important;color:#7442bf!important}
+body.page-inbox .chat-head button.chat-communication--video{background:#ebe2fc!important;color:#7442bf!important}
+body.page-inbox .chat-head button.chat-communication--screen{background:#dce9ff!important;color:#1b62cd!important}
 .chat-menu-heading{font-size:.75rem;padding:7px;color:var(--muted)}
 .chat-menu-divider{width:100%;border:0;border-top:1px solid var(--line);margin:4px 0}
 body.page-inbox .chat-head .inbox-more-menu .inbox-more-options{background:var(--surface)!important;border-color:var(--line)!important}
@@ -9382,3 +9384,22 @@ body .channel-premium-form .field .select2-selection__arrow{height:calc(var(--ch
     display:block!important;flex:1 1 0!important;min-width:0!important;max-width:100%!important;white-space:normal!important
   }
 }
+
+/* Shared Premium actions retain one portal, one layout and one palette for every consumer. */
+:is(.user-action-toggle,.company-action-toggle,.plan-action-toggle,.company-user-action-toggle,.api-key-actions-toggle)[data-zynko-tone=primary]{display:inline-flex!important;align-items:center;justify-content:center;gap:7px;white-space:nowrap}
+.zynko-action-portal:is(.user-action-menu,.company-action-menu,.plan-action-menu,.company-user-action-menu,.api-key-action-menu){gap:3px;background:var(--surface)!important;border-color:var(--line)!important;color:var(--text)!important}
+.zynko-action-portal:is(.user-action-menu,.company-action-menu,.plan-action-menu,.company-user-action-menu,.api-key-action-menu) :is(button,a[href]){display:grid!important;grid-template-columns:32px minmax(0,1fr)!important;gap:9px!important;align-items:center;padding:7px 9px!important;width:100%;min-width:0;min-height:42px;text-align:start!important;text-decoration:none!important;color:var(--text)!important;background:transparent!important;border-radius:8px!important}
+.zynko-action-portal:is(.user-action-menu,.company-action-menu,.plan-action-menu,.company-user-action-menu,.api-key-action-menu) :is(button,a[href]):is(:hover,:focus-visible){background:var(--surface2)!important}
+.zynko-action-portal :is(button,a[href])>span{min-width:0;overflow-wrap:anywhere}
+.zynko-action-portal :is(button,a[href]) :is(b,small){display:block!important;line-height:1.35!important}
+.zynko-action-portal :is(button,a[href]) small{color:var(--muted)!important}
+.zynko-action-portal:is(.user-action-menu,.company-action-menu,.plan-action-menu,.company-user-action-menu,.api-key-action-menu) :is(a[href],button:has(>i[data-tone]))>i{display:grid!important;place-items:center;width:32px!important;height:32px!important;border-radius:8px;background:var(--semantic-soft,var(--surface2))!important;color:var(--semantic-ink,var(--accent))!important}
+.zynko-action-portal :is(.danger,.danger-action,[data-action-tone=danger]){color:var(--danger,#ba3434)!important}
+.zynko-action-portal :is(.danger,.danger-action,[data-action-tone=danger])>i{color:var(--danger,#ba3434)!important}
+.theme-dark .zynko-action-portal :is(a[href],button:has(>i[data-tone]))>i{color:var(--semantic-nav,var(--accent))!important;background:color-mix(in srgb,var(--semantic-nav,var(--accent)) 14%,var(--surface))!important}
+.channel-diagnostics{min-width:0}
+.channel-diagnostics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:7px;margin:10px 0}
+.channel-diagnostics-grid>div{padding:7px 9px;border-radius:8px;background:var(--surface2);min-width:0}
+.channel-diagnostics-grid dt{color:var(--muted);font-size:.75rem}
+.channel-diagnostics-grid dd{margin:3px 0 0;overflow-wrap:anywhere}
+.channel-diagnostics>a{margin-bottom:8px}

@@ -39,7 +39,7 @@ $lifecycle = $rowSettings['coexistence_lifecycle'] ?? [];
             · <?=zynkoUiText('Lotes con incidencias')?> · <?=(int)($syncJobs['blocked']??0)?></small>
     <?php endif;?>
     <?php if(!empty($lifecycle['event'])):?>
-        <small><?=$linkText('Último cambio comunicado por Meta','Latest account change reported by Meta')?> ·
+        <small><?=$linkText('Historial · Último evento de Meta','History · Latest Meta event')?> ·
             <?=htmlspecialchars((string)$lifecycle['event'])?>
             <?php if(!empty($lifecycle['time'])):?> · <?=gmdate('Y-m-d H:i:s',(int)$lifecycle['time'])?> UTC<?php endif?>
             <?php if(!empty($lifecycle['reason'])):?> · <?=htmlspecialchars((string)$lifecycle['reason'])?><?php endif?></small>

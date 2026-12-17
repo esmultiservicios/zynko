@@ -217,6 +217,7 @@ try {
             console.log('OK authenticated baseline screenshots');
             throw Error('QA_PREMIUM_LAYOUT_COMPLETE');
         }
+        if(premiumLayout!=='consumers'){
         const panelIds=['inboxListPanel','inboxChatPanel','inboxClientPanel'];
         const controls=['list','chat','client'];
         const rendered=id=>`document.getElementById(${JSON.stringify(id)})?.getClientRects().length>0`;
@@ -304,6 +305,7 @@ try {
                 await capture('bandeja-'+theme+'-'+width);
             }
         }
+        }
         await metrics(390);
         for(const [path,name] of [['?page=clients','directorio'],['?page=clients&view=agenda','seguimientos'],['?page=clients&view=catalog','catalogo'],['?page=channels','canales']]){
             await navigate(path);
@@ -314,9 +316,39 @@ try {
         await waitFor(`!!document.querySelector(${JSON.stringify(button)})`,'Coexistence QA validation');
         await evaluate(`document.querySelector(${JSON.stringify(button)}).click()`);
         await waitFor("Array.from(document.querySelectorAll('[data-meta-validation]')).some(node=>node.dataset.metaValidation===String(4)&&node.open)",'local diagnostic shown');
+        await evaluate("document.querySelector('[data-meta-validation=\"4\"]').scrollIntoView({block:'center'});true");
+        await capture('diagnostico-390');
+        await navigate('?page=inbox&assignment=unassigned');
+        await waitFor("document.querySelector('.conversation[data-conversation-id=\"2\"]')&&!document.querySelector('.conversation[data-conversation-id=\"1\"]')",'unassigned results');
+        await metrics(1440);
+        await evaluate("document.querySelector('[data-menu=inbox]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));true");
+        await waitFor("[...document.querySelectorAll('#flyout a[aria-current]')].map(a=>a.href).join(',').endsWith('assignment=unassigned') && document.querySelectorAll('#flyout a[aria-current]').length===1",'one current submenu entry');
+        await navigate('?page=inbox&conversation=1');
+        await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'light'}]});
+        await waitFor("document.readyState==='complete' && !!document.querySelector('#messageForm .zynko-rte-editor')",'conversation header');
+        const headerBounds="(()=>{const h=document.querySelector('#inboxConversationHeader'),id=h.querySelector('.chat-identity-copy'),a=h.querySelector('.chat-actions');const x=id.getBoundingClientRect(),y=a.getBoundingClientRect();return x.width>90 && (y.top>=x.bottom-1||y.left>=x.right-1);})()";
+        await waitFor(headerBounds,'visible contact name and non-overlapping actions');
+        await evaluate("(()=>{const button=document.querySelector('[data-inbox-toggle=filters]');if(button.getAttribute('aria-expanded')==='false')button.click();})()");
+        await capture('bandeja-cabecera-filtros-1440');
+        await evaluate("document.querySelector('.inbox-conversation-actions .user-action-toggle').click();true");
+        await waitFor("!!document.querySelector('.zynko-action-portal [data-followup-focus]')",'shared conversation actions');
+        await capture('bandeja-acciones-1440');
+        await navigate('?page=clients&view=catalog');
+        await waitFor("!!document.querySelector('.client-catalog-grid [data-client-product]')",'owned product card');
+        if(await evaluate("document.body.textContent.includes('Producto privado QA')"))throw Error('Cross-tenant catalog exposed');
+        await evaluate("document.querySelector('.client-catalog-grid .user-action-toggle').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));true");
+        await waitFor("document.activeElement.matches('.zynko-action-portal [data-client-product]')",'shared keyboard action');
+        await capture('catalogo-acciones-1440');
+        await evaluate("document.activeElement.click();true");
+        await waitFor("document.querySelector('#clientProductModal.open input[name=name]')?.value==='Servicio QA'",'product dialog with existing data');
+        await evaluate("(()=>{const f=document.querySelector('#clientProductModal form');f.elements.name.value='Servicio QA editado';f.elements.active.checked=false;f.requestSubmit();})()");
+        await waitFor("document.querySelector('.client-catalog-grid')?.textContent.includes('Servicio QA editado')",'saved catalog edit');
+        await navigate('?page=clients&view=catalog&status=inactive');
+        await waitFor("document.querySelector('.client-catalog-grid')?.textContent.includes('Servicio QA editado')&&!document.querySelector('.client-catalog-grid').textContent.includes('Solución QA')",'inactive filter and catalog ownership');
         if(await evaluate("document.body.textContent.includes('QA secreto ajeno')"))throw Error('Cross-tenant fixture exposed');
         if(errors.length)throw Error(errors.join('\n'));
-        console.log('OK Edge 320/390/820/1440/1920 light and dark, 8 panel states, sidebar overflow and persistence, CRM, Coexistence validation');
+        if(premiumLayout!=='consumers')console.log('OK Edge 320/390/820/1440/1920 light and dark, 8 panel states and sidebar overflow and persistence');
+        console.log('OK Edge shared actions, CRM, Coexistence diagnosis and unassigned navigation');
         throw Error('QA_PREMIUM_LAYOUT_COMPLETE');
     }
     if(inboxViewsVisual){

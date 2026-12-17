@@ -19,6 +19,8 @@
 
 ## Diseño
 
+- Ningún módulo debe duplicar un componente Premium existente para resolver una necesidad equivalente. Usar el menú Acciones de Facturación y pagos, cuyo activador, apariencia y portal compartidos también sirven a Clientes, Canales y Bandeja. Conservar clases de integración, permisos, foco y acciones reales.
+
 - Mantener la navegación administrativa en un solo menú lateral. En escritorio contraído mostrar solo iconos, con nombres accesibles. Mantener fijos el logotipo, el único control de expansión y el bloque institucional. Desplazar solo los módulos y reservar espacio para su scrollbar turquesa de 4 px.
 - En Bandeja, conservar montados la conversación, sus borradores y Cliente 360° al cambiar visibilidad. El estado accesible de cada control debe coincidir con el panel que realmente se muestra. Expandir/Restaurar conserva la selección de paneles. Usar verde para Asignar, violeta para Transferir, ámbar para Expandir/Restaurar y el botón turquesa con ajustes y flecha para Acciones. Mostrar solo capacidades de comunicación implementadas y autorizadas.
 

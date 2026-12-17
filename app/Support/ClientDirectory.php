@@ -71,7 +71,7 @@ final class ClientDirectory
 
     public function products(): array
     {
-        return $this->query('SELECT id,code,name,active FROM nivo_solutions WHERE tenant_id=? ORDER BY active DESC,name,id',[$this->tenant])->fetchAll(PDO::FETCH_ASSOC);
+        return $this->query('SELECT id,code,name,description,active FROM nivo_solutions WHERE tenant_id=? ORDER BY active DESC,name,id',[$this->tenant])->fetchAll(PDO::FETCH_ASSOC);
     }
 
     public function saveProduct(array $input): void

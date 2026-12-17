@@ -199,7 +199,7 @@ document.querySelector('#globalSearch')?.addEventListener('click',openSearch); d
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openSearch()} if(e.key==='Escape')closeSearch()});
 document.querySelector('#language')?.addEventListener('change',e=>{location.href='?action=lang&lang='+encodeURIComponent(e.target.value)});
 const zynkoSelectIcon=item=>{
-  const {icon,tone}=item.element?.dataset||{};
+  const {icon,tone}={...item.element?.parentElement?.dataset,...item.element?.dataset};
   if(!icon||!/^fa-[a-z0-9-]+$/.test(icon))return item.text;
   const row=document.createElement('span'),glyph=document.createElement('i'),label=document.createElement('span');
   row.className='zynko-select-icon-option';
@@ -310,7 +310,10 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
        const queryMatches=[...target.searchParams].every(([name,value])=>current.searchParams.get(name)===value);
        const defaultAnchor={settings:'#identity',chatbot:'#behavior',webchat:'#design'};
        const defaultHash=defaultAnchor[current.searchParams.get('page')]||'';
-       const active=queryMatches&&(target.hash||defaultHash)===(current.hash||defaultHash);
+       const generalInbox=target.searchParams.get('page')==='inbox'&&!target.searchParams.has('assignment');
+       const unassigned=current.searchParams.get('assignment')==='unassigned'&&!current.searchParams.has('board');
+       const unassignedEntry=target.searchParams.get('page')==='inbox'&&target.searchParams.get('assignment')==='unassigned';
+       const active=queryMatches&&(!generalInbox||!unassigned)&&(!unassignedEntry||unassigned)&&(target.hash||defaultHash)===(current.hash||defaultHash);
        if(active)item.setAttribute('aria-current','location');
        else item.removeAttribute('aria-current');
  });
@@ -655,10 +658,11 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    fields.replaceChildren();
    for(const [label,value] of records){
      if(value===undefined||value===null||value==='')continue;
-     const term=document.createElement('dt'),detail=document.createElement('dd');
+     const field=document.createElement('div'),term=document.createElement('dt'),detail=document.createElement('dd');
      term.textContent=label;
      detail.textContent=String(value);
-     fields.append(term,detail);
+     field.append(term,detail);
+     fields.append(field);
    }
    card.hidden=false;
    card.open=true;
@@ -2215,6 +2219,8 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
 /* ZYNKO V2.31.25 · Menús de acciones inteligentes portales (Usuarios + Empresas + Suscripciones) */
 (()=>{
  const selector='.user-action-wrap,.company-action-wrap,.plan-action-wrap,.company-user-action-wrap,.api-key-action-wrap';
+ const triggers='.user-action-toggle,.company-action-toggle,.plan-action-toggle,.company-user-action-toggle,.api-key-actions-toggle';
+ const items=menu=>[...menu.querySelectorAll('button:not(:disabled),a[href]')].filter(item=>item.getClientRects().length);
  let active=null;
  const restore=(focus=false)=>{
    if(!active)return false;
@@ -2239,21 +2245,16 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
    menu.classList.add('zynko-action-portal');(shell||document.body).appendChild(menu);
    menu.style.display='grid';menu.style.visibility='hidden';menu.style.position='fixed';menu.style.zIndex='2147483000';
    const mw=Math.min(310,right-left);menu.style.width=mw+'px';
-   const max=Math.min(440,bottom-top);
-   const mh=Math.min(menu.scrollHeight||320,max);
+   const natural=Math.min(440,menu.scrollHeight||320);
    const below=bottom-tr.bottom,above=tr.top-top;
-   let x=tr.right-mw,y,placement;
-   if(below>=mh+gap){placement='bottom';y=tr.bottom+gap;}
-   else if(above>=mh+gap){placement='top';y=tr.top-mh-gap;}
-   else if(right-tr.right>=mw+gap){placement='right';x=tr.right+gap;y=tr.top;}
-   else if(tr.left-left>=mw+gap){placement='left';x=tr.left-mw-gap;y=tr.top;}
-   else{placement=below>=above?'bottom':'top';y=placement==='bottom'?tr.bottom+gap:tr.top-mh-gap;}
-   x=Math.min(Math.max(left,x),right-mw);y=Math.min(Math.max(top,y),bottom-mh);
+   const placement=below>=natural+gap||below>=above?'bottom':'top';
+   const max=Math.max(0,Math.min(natural,(placement==='bottom'?below:above)-gap));
+   const x=Math.min(Math.max(left,tr.right-mw),right-mw),y=placement==='bottom'?tr.bottom+gap:tr.top-max-gap;
    menu.style.left=x+'px';menu.style.top=y+'px';menu.style.maxHeight=max+'px';menu.style.overflow='auto';menu.dataset.placement=placement;menu.style.visibility='visible';
-   if(shell)menu.querySelector('button:not(:disabled)')?.focus({preventScroll:true});
+   if(shell)items(menu)[0]?.focus({preventScroll:true});
  };
  document.addEventListener('click',e=>{
-   const toggle=e.target.closest('.user-action-toggle,.company-action-toggle,.plan-action-toggle,.company-user-action-toggle,.api-key-actions-toggle');
+   const toggle=e.target.closest(triggers);
    if(toggle){
      e.preventDefault();e.stopImmediatePropagation();
      const wrap=toggle.closest(selector);if(!wrap)return;
@@ -2264,11 +2265,26 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
    }
    if(active && !e.target.closest('.user-action-menu,.company-action-menu,.plan-action-menu,.company-user-action-menu,.api-key-action-menu'))restore();
  },true);
- document.addEventListener('click',e=>{if(active&&e.target.closest('.user-action-menu button,.company-action-menu button,.plan-action-menu button,.company-user-action-menu button,.api-key-action-menu button'))setTimeout(restore,0)},false);
+ document.addEventListener('click',e=>{const menu=active?.menu;if(menu?.contains(e.target.closest('button,a[href]')))setTimeout(()=>{if(active?.menu===menu)restore();},0)},false);
  window.addEventListener('resize',()=>restore(),{passive:true});
  window.addEventListener('scroll',e=>{if(active&&!active.menu.contains(e.target))restore();},true);
  window.addEventListener('blur',()=>restore());
- document.addEventListener('keydown',e=>{if(e.key==='Escape'&&active){e.preventDefault();e.stopImmediatePropagation();restore(true);}},true);
+ document.addEventListener('keydown',e=>{
+   if(e.key==='Escape'&&active){e.preventDefault();e.stopImmediatePropagation();restore(true);return;}
+   const toggle=e.target.closest(triggers);
+   if(toggle&&['ArrowDown','ArrowUp'].includes(e.key)){
+     e.preventDefault();if(active?.toggle!==toggle)toggle.click();
+     if(active?.toggle===toggle)items(active.menu).at(e.key==='ArrowUp'?-1:0)?.focus({preventScroll:true});
+     return;
+   }
+   if(!active?.menu.contains(e.target))return;
+   if(e.key==='Tab'){restore(true);return;}
+   if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;
+   const options=items(active.menu);if(!options.length)return;
+   const index=options.indexOf(document.activeElement);
+   const next=e.key==='Home'?0:e.key==='End'?options.length-1:(index+(e.key==='ArrowUp'?-1:1)+options.length)%options.length;
+   e.preventDefault();options[next].focus();
+ },true);
 })();
 
 /* ZYNKO V2.31.17 · Copiar global con confirmación visual */
@@ -3552,6 +3568,8 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
      button.setAttribute('aria-label',label);
      button.title=label;
      if(filters)button.querySelector('i').className='fa-solid '+(visible?'fa-chevron-up':'fa-chevron-down');
+     if(button.dataset.panelGlyph==='eye')button.querySelector('i').className='fa-solid '+(visible?'fa-eye':'fa-eye-slash');
+     if(button.dataset.panelIcon)button.querySelector('i').className='fa-solid '+(visible?button.dataset.panelIcon:'fa-eye-slash');
    });
    document.querySelectorAll('#chatExpandBtn,[data-chat-expand]').forEach(button=>{
      const compact=button.id==='chatExpandBtn';

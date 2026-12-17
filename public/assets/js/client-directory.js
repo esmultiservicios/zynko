@@ -34,6 +34,20 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initialize, { once: true });
   else initialize();
 
+  document.addEventListener('click', event => {
+    const trigger = event.target.closest('[data-client-product]');
+    if (!trigger) return;
+    const modal = document.getElementById('clientProductModal');
+    const product = JSON.parse(trigger.dataset.clientProduct);
+    const form = modal.querySelector('form');
+    const title = modal.querySelector('#client-product-title');
+    title.textContent = product.id ? title.dataset.edit : title.dataset.new;
+    form.elements.solution_id.value = product.id || '';
+    form.elements.name.value = product.name || '';
+    form.elements.active.checked = product.id ? product.active : true;
+    form.querySelector('[data-product-state]').hidden = !product.id;
+  }, true);
+
   document.addEventListener('submit', async event => {
     const form = event.target.closest('[data-client-form]');
     if (!form) return;

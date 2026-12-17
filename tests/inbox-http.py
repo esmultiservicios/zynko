@@ -49,6 +49,7 @@ def main():
     parser.add_argument("--composer-regression", action="store_true")
     parser.add_argument("--inbox-views", action="store_true")
     parser.add_argument("--premium-layout", action="store_true")
+    parser.add_argument("--premium-consumers", action="store_true", help="Only shared menus, catalog, filters and channel diagnostics")
     parser.add_argument("--phase-one-docs-only", action="store_true")
     parser.add_argument("--email-api-visual-only", action="store_true")
     parser.add_argument("--list-only",action="store_true")
@@ -79,6 +80,7 @@ def main():
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
+    args.premium_layout |= args.premium_consumers
     if args.composer_close or args.composer_visual or args.composer_regression or args.inbox_views or args.premium_layout:
         args.inline_composer = True
     if args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
@@ -483,11 +485,18 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                                 if not args.edge:
                                     parser.error("--premium-layout requires --edge")
                                 sql("""INSERT INTO channels(id,tenant_id,uuid,type,name,status,external_account_id,external_phone_id,settings_json)
-                                    VALUES(4,1,UUID(),'whatsapp','Coexistence QA','disconnected','100000003','100000004',JSON_OBJECT('provider_mode','meta_coexistence'));""")
+                                    VALUES(4,1,UUID(),'whatsapp','Coexistence QA','disconnected','100000003','100000004',JSON_OBJECT('provider_mode','meta_coexistence'));
+                                    UPDATE conversations SET assigned_user_id=1 WHERE id=1 AND tenant_id=1;
+                                    INSERT INTO nivo_solutions(tenant_id,name,code,description,active) VALUES
+                                    (1,'Servicio QA','crm-fixture','Catálogo local de QA',1),
+                                    (1,'Solución QA','solution-fixture','Catálogo de soluciones',1),
+                                    (2,'Producto privado QA','crm-other','Exclusivo de otra empresa',1);""")
                                 subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
-                                    input=json.dumps({"password":password,"premiumLayout":True,"premiumLayoutBaseline":bool(args.revision),
-                                        "inlineComposer":True}),text=True,check=True,timeout=240)
+                                    input=json.dumps({"password":password,"premiumLayout":"consumers" if args.premium_consumers else True,"premiumLayoutBaseline":bool(args.revision),
+                                        "inlineComposer":True}),text=True,check=True,timeout=300)
                                 assert sql("SELECT COUNT(*) FROM channels WHERE id=4 AND tenant_id=1 AND status='disconnected'")=="1"
+                                if not args.revision:
+                                    assert sql("SELECT COUNT(*) FROM nivo_solutions WHERE tenant_id=1 AND code='crm-fixture' AND active=0 AND name='Servicio QA editado'")=="1"
                                 print("OK Coexistence validation without a stored token preserves disconnected status",flush=True)
                                 if not args.revision:
                                     print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--premium-layout"),flush=True)

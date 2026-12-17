@@ -110,7 +110,7 @@ final class InboxFollowup
         }catch(Throwable $error){$db->rollBack();throw $error;}
     }
 
-    public static function agenda(PDO $db,int $tenant,int $actor,bool $manageAll,string $bucket,int $page,?int $contact=null): array
+    public static function agenda(PDO $db,int $tenant,int $actor,bool $manageAll,string $bucket,int $page,?int $contact=null,bool $withKpis=false): array
     {
         $clients=new ClientDirectory($db,$tenant);
         $zone=InboxMessageTrace::zone($db,$tenant);
@@ -124,6 +124,17 @@ final class InboxFollowup
         $params=[$tenant];
         if($contact!==null){$source.=' AND ct.id=?';$params[]=$contact;}
         if(!$manageAll){$source.=' AND (COALESCE(d.user_id,f.created_by)=? OR f.created_by=?)';array_push($params,$actor,$actor);}
+        $kpis=[];
+        if($withKpis){
+            $nowUtc=gmdate('Y-m-d H:i:s',$now->getTimestamp());$nowLocal=$now->format('Y-m-d H:i:s');
+            $tomorrowUtc=gmdate('Y-m-d H:i:s',$tomorrow->getTimestamp());$tomorrowLocal=$tomorrow->format('Y-m-d H:i:s');
+            $kpis=$clients->query("SELECT
+                SUM(f.status='pending' AND COALESCE(d.due_utc>=?,f.follow_up_at>=?) AND COALESCE(d.due_utc<?,f.follow_up_at<?)) today,
+                SUM(f.status='pending' AND COALESCE(d.due_utc>=?,f.follow_up_at>=?)) upcoming,
+                SUM(f.status='pending' AND COALESCE(d.due_utc<?,f.follow_up_at<?)) overdue,
+                SUM(f.status='done') completed".$source,
+                [$nowUtc,$nowLocal,$tomorrowUtc,$tomorrowLocal,$tomorrowUtc,$tomorrowLocal,$nowUtc,$nowLocal,...$params])->fetch(PDO::FETCH_ASSOC);
+        }
         if($bucket==='done')$source.=" AND f.status='done'";
         elseif($bucket!=='history'){
             $source.=" AND f.status='pending'";
@@ -144,7 +155,9 @@ final class InboxFollowup
             $row['overdue']=$row['status']==='pending'&&($row['due_utc']?$row['due_utc']<gmdate('Y-m-d H:i:s'):$row['follow_up_at']<$now->format('Y-m-d H:i:s'));
             $row['delivery']=$clients->query('SELECT medium,state FROM conversation_followup_delivery WHERE tenant_id=? AND followup_id=?',[$tenant,$row['id']])->fetchAll(PDO::FETCH_KEY_PAIR);
         }
-        return compact('rows','total','page','pages');
+        $result=compact('rows','total','page','pages');
+        if($withKpis)$result['kpis']=$kpis;
+        return $result;
     }
 
     public static function appointment(PDO $db,int $tenant,int $actor,bool $manageAll,int $id): ?array
