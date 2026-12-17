@@ -49,7 +49,7 @@ $hasFiles=(bool)$sendMedia['formats'];
     <div data-compose-recording></div>
     <div class="attachment-preview" id="attachmentPreview"></div>
     <div class="composer-line">
-        <textarea name="body" id="messageInput" placeholder="<?=$say('Escribe un mensaje… Usa / para respuestas rápidas.','Write a message… Use / for quick replies.')?>" rows="2"></textarea>
+        <textarea name="body" id="messageInput" data-editor-channel="<?=$composerText($selected['channel_type'])?>" placeholder="<?=$say('Escribe un mensaje… Usa / para respuestas rápidas.','Write a message… Use / for quick replies.')?>" rows="2"></textarea>
     </div>
     <div class="inbox-compose-footer">
         <div class="composer-tools">
@@ -59,6 +59,9 @@ $hasFiles=(bool)$sendMedia['formats'];
             <?php endif?>
             <?php if(isset($sendMedia['formats']['image'])):?>
             <button type="button" title="<?=$say('Adjuntar imágenes','Attach images')?>" aria-label="<?=$say('Adjuntar imágenes','Attach images')?>" data-compose-image><i class="fa-regular fa-image" aria-hidden="true"></i></button>
+            <?php endif?>
+            <?php if(isset($sendMedia['formats']['document'])):?>
+            <button type="button" title="<?=$say('Adjuntar documentos','Attach documents')?>" aria-label="<?=$say('Adjuntar documentos','Attach documents')?>" data-compose-document><i class="fa-regular fa-file-pdf" aria-hidden="true"></i></button>
             <?php endif?>
             <?php if(isset($sendMedia['formats']['audio'])):?>
             <button type="button" class="inbox-record-trigger" data-inbox-record hidden aria-label="<?=$say('Grabar audio','Record audio')?>" title="<?=$say('Grabar audio','Record audio')?>"><i class="fa-solid fa-microphone" aria-hidden="true"></i></button>
@@ -75,7 +78,7 @@ $hasFiles=(bool)$sendMedia['formats'];
             </div>
             <input type="file" id="chatFile" multiple hidden>
         </div>
-        <button class="primary composer-send-btn" type="submit" <?=$isThreads&&!$threadsCanPublish?'disabled':''?>
+        <button class="primary composer-send-btn" data-zynko-tone="primary" type="submit" <?=$isThreads&&!$threadsCanPublish?'disabled':''?>
             aria-label="<?=$isThreads?$say('Responder públicamente','Reply publicly'):$say('Enviar mensaje','Send message')?>"
             title="<?=$isThreads?$say('Responder públicamente','Reply publicly'):$say('Enviar mensaje','Send message')?>">
             <i class="fa-solid fa-paper-plane" aria-hidden="true"></i><span><?=$isThreads?$say('Publicar','Publish'):$say('Enviar','Send')?></span>

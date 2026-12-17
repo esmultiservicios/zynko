@@ -56,13 +56,17 @@ try {
         foreach($checks as $check)if(!in_array($check['status'],['up','inactive'],true))exit(1);
         exit(0);
     }
+    $result = $monitor->run(true, true);
+    if($result['skipped']){
+        echo "ZYNKO_MONITOR_SKIPPED busy\n";
+        exit(0);
+    }
     try {
         require_once $root.'/app/Services/MetaCoexistenceInbox.php';
         (new MetaCoexistenceInbox($pdo,$root,$env))->run();
     } catch (Throwable $error) {
         error_log('ZYNKO coexistence inbox worker: '.get_class($error));
     }
-    $result = $monitor->run(true, true);
     $infrastructureOk=true;
     try{
         require_once $root.'/app/Services/InfrastructureMonitor.php';
@@ -97,6 +101,7 @@ try {
         catch(Throwable $error){error_log('ZYNKO infrastructure mail: '.get_class($error));}
     }
     if(!$infrastructureOk){fwrite(STDERR,'ZYNKO_MONITOR_ERROR InfrastructureMonitor'.PHP_EOL);exit(1);}
+    if($result['alerts']===false){fwrite(STDERR,"ZYNKO_MONITOR_ERROR AdministrativeAlert\n");exit(1);}
     echo 'ZYNKO_MONITOR_OK ' . json_encode($result['counts'], JSON_UNESCAPED_UNICODE) . ' ' . $result['checked_at'] . PHP_EOL;
     exit(0);
 } catch (Throwable $e) {

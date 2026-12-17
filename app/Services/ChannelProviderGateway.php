@@ -334,27 +334,21 @@ final class ChannelProviderGateway
     }
     public function validate(array $ch): array
     {
-        try{$type=(string)$ch['type'];$s=ChannelSecurity::settings($ch);$mode=ChannelSecurity::mode($ch);$token=$this->token($ch);if($token==='')throw new ChannelDispatchException('Falta token de acceso.');if(ChannelSecurity::tokenExpired($ch))return [false,'Autorización vencida.'];
+        try{$type=(string)$ch['type'];$s=ChannelSecurity::settings($ch);$mode=ChannelSecurity::mode($ch);$token=$this->token($ch);
+            if($type==='whatsapp'&&$mode==='meta_coexistence'){
+                require_once __DIR__.'/../Support/MetaCoexistence.php';
+                $version=ChannelSecurity::version($this->env,'v27.0');
+                if(ChannelSecurity::tokenExpired($ch))return [false,'Autorización vencida.',['stage'=>'local_configuration','graph_version'=>$version,'token_expired'=>true]];
+                $app=trim((string)($s['meta_app_id']??$this->env['META_APP_ID']??'1466181682143463'));
+                $secret=ChannelSecurity::metaSecret($ch,$this->env);
+                $number=ChannelIdentity::phone((string)($s['verified_phone']??$ch['display_address']??''));
+                return MetaCoexistence::diagnose(zynkoMetaGraph($this->env),$version,
+                    $app,$secret,$token,ChannelSecurity::asset($ch),trim((string)($ch['external_account_id']??'')),$number);
+            }
+            if($token==='')throw new ChannelDispatchException('Falta token de acceso.');if(ChannelSecurity::tokenExpired($ch))return [false,'Autorización vencida.'];
             if($mode==='qr_bridge'){$r=$this->qrStart($ch);return [$r[0]&&!empty($r[2]['connected']),$r[0]?'Estado real consultado.':$r[1],$r[2]];}
             if($type==='telegram'){$r=$this->http('GET','https://api.telegram.org/bot'.$token.'/getMe');$this->check($ch,$r,false);if(empty($r['json']['ok']))return [false,'Telegram no validó el bot.'];return [true,'Telegram validado.',$r['json']['result']??[]];}
             if($type==='x'){$r=$this->http('GET','https://api.x.com/2/users/me',null,$this->auth($token));$this->check($ch,$r,false);return [!empty($r['json']['data']['id'])&&ChannelSecurity::asset($ch)===(string)($r['json']['data']['id']??''),'Identidad X consultada.',$r['json']['data']??[]];}
-            if($mode==='meta_coexistence'&&($s['verified_phone']??'')==='50489136844'){
-                require_once __DIR__.'/../Support/MetaCoexistence.php';
-                $app=(string)($this->env['META_APP_ID']??'');
-                $secret=ChannelSecurity::metaSecret($ch,$this->env);
-                if($app===''||$secret==='')return [false,'Falta la configuración oficial de Meta.'];
-                $proof=['appsecret_proof'=>hash_hmac('sha256',$token,$secret)];
-                $graph=function(string $path,array $args,string $bearer)use($ch):array{
-                    $response=$this->http('GET',$this->graph().'/'.$path.'?'.http_build_query($args,'','&',PHP_QUERY_RFC3986),null,$this->auth($bearer));
-                    $this->check($ch,$response,false);
-                    return $response['json'];
-                };
-                $phone=ChannelSecurity::asset($ch);$waba=$this->waba($ch);
-                $asset=MetaCoexistence::findAuthorizedPhone($graph,$waba,$phone,$token,$proof);
-                MetaCoexistence::validateAssets($graph,$app,$secret,$token,$phone,$waba,$proof);
-                if(!MetaCoexistence::webhookSubscribed($graph,$app,$waba,$token,$proof))return [false,'La app no está suscrita al webhook de la cuenta.'];
-                return [true,'Coexistence y suscripción verificadas.',$asset];
-            }
             if(in_array($type,['whatsapp','messenger','instagram'],true)){$asset=ChannelSecurity::asset($ch);if($asset==='')return [false,'Falta el identificador del activo.'];$fields=$type==='whatsapp'?'id,display_phone_number,verified_name':'id';$r=$this->http('GET',$this->graph().'/'.rawurlencode($asset).'?fields='.$fields,null,$this->auth($token));$this->check($ch,$r,false);return (string)($r['json']['id']??'')===$asset ? [true,'Identidad de Meta validada.',$r['json']] : [false,'El proveedor devolvió un activo distinto. Revise el identificador y el token.'];}
             return [false,'No hay validación remota para este canal.'];
         }catch(Throwable $e){return [false,$e instanceof ChannelDispatchException?$e->getMessage():'No se pudo validar la autorización.'];}

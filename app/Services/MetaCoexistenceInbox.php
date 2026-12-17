@@ -148,9 +148,10 @@ final class MetaCoexistenceInbox
         $this->pdo->prepare("UPDATE channels SET status=?,settings_json=JSON_SET(settings_json,
             '$.coexistence_lifecycle',JSON_OBJECT('event',?,'time',CAST(? AS UNSIGNED),'reason',?,'initiated_by',?))
             WHERE id=? AND tenant_id=? AND external_account_id=? AND external_phone_id=?
-            AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.coexistence_lifecycle.time')) AS UNSIGNED),0)<?")
+            AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.coexistence_lifecycle.time')) AS UNSIGNED),0)<?
+            AND COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(settings_json,'$.coexistence_reauthorized_at')) AS UNSIGNED),0)<=?")
             ->execute([$status,$event['event'],$event['time'],$event['reason'],$event['initiated_by'],
-                $job['channel_id'],$job['tenant_id'],$job['account_id'],$job['phone_id'],$event['time']]);
+                $job['channel_id'],$job['tenant_id'],$job['account_id'],$job['phone_id'],$event['time'],$event['time']]);
     }
 
     private function progress(array $job, array $event): void

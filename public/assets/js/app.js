@@ -271,8 +271,35 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
  const $=(s,c=document)=>c.querySelector(s), $$=(s,c=document)=>[...c.querySelectorAll(s)];
  const post=async(form)=>{const fd=form instanceof FormData?form:new FormData(form);const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd});return r.json();};
  const bindAjax=(sel,after,before)=>$$(sel).forEach(f=>f.addEventListener('submit',async e=>{e.preventDefault();const btn=e.submitter||$('button[type=submit],button:not([type])',f);if(btn?.disabled)return;if(btn){btn.disabled=true;btn.dataset.old=btn.innerHTML;btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Guardando…'}try{if(before&&!(await before(f)))return;const j=await post(f);showNotify(j.ok?'success':'error',j.ok?'Listo':'No se pudo completar',j.message);if(j.ok&&after)after(j,f);}catch(x){showNotify('error','Error','No fue posible procesar la solicitud.');}finally{if(btn){btn.disabled=false;btn.innerHTML=btn.dataset.old||'Guardar'}}}));
- // sidebar collapse + mobile
- const collapse=$('#sideCollapse'); if(zynkoUiPrefs.get('sidebar.collapsed','0')==='1')document.body.classList.add('sidebar-collapsed');collapse?.addEventListener('click',()=>{document.body.classList.toggle('sidebar-collapsed');zynkoUiPrefs.set('sidebar.collapsed',document.body.classList.contains('sidebar-collapsed')?'1':'0')});
+ // The document bootstraps the saved rail state before painting. Keep the control in sync.
+ const collapse=$('#sideCollapse');
+ const syncRail=()=>{
+   const collapsed=document.body.classList.contains('sidebar-collapsed');
+   const compact=collapsed&&matchMedia('(min-width:761px)').matches&&!document.body.classList.contains('zynko-phone');
+   const label=collapsed?zynkoUiLang('Expandir menú','Expand menu'):zynkoUiLang('Contraer menú','Collapse menu');
+   collapse?.setAttribute('aria-expanded',String(!collapsed));
+   collapse?.setAttribute('aria-label',label);
+   if(collapse)collapse.title=label;
+   document.querySelectorAll('[data-sidebar-tooltip]').forEach(item=>{
+     if(compact){
+       item.tabIndex=0;
+       item.setAttribute('role','img');
+       item.setAttribute('aria-label',item.title);
+     }else{
+       item.removeAttribute('tabindex');
+       item.removeAttribute('role');
+       item.removeAttribute('aria-label');
+     }
+   });
+ };
+ syncRail();
+ window.addEventListener('resize',syncRail);
+ collapse?.addEventListener('click',()=>{
+   const collapsed=document.body.classList.toggle('sidebar-collapsed');
+   zynkoUiPrefs.set('sidebar.collapsed',collapsed?'1':'0');
+   syncRail();
+ });
+
  // A single disclosure controller for mouse, touch and keyboard.
  const fly=$('#flyout'),nav=$('#sidebar nav');
  let anchor=null,closeTimer=0;
@@ -590,6 +617,58 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    badge.className='ui-badge '+(status==='connected'?'success':status==='warning'?'warning':'info');
    message.textContent=detail;
  };
+ const renderMetaDiagnostic=(id,response)=>{
+   const diagnostic=response.data?.coexistence_diagnostic;
+   const card=Array.from(document.querySelectorAll('[data-meta-validation]')).find(item=>item.dataset.metaValidation===String(id));
+   if(!card||!diagnostic)return;
+   const t=zynkoUiLang;
+   const error=diagnostic.meta_error||{};
+   const stage={
+     local_configuration:t('Configuración guardada','Saved settings'),
+     waba_phone_numbers:'GET /{WABA ID}/phone_numbers',
+     token_permissions:'GET /debug_token',
+     phone_capabilities:'GET /{Phone Number ID}',
+     webhook_subscription:'GET /{WABA ID}/subscribed_apps'
+   };
+   const states={connected:t('Conectado','Connected'),pending:t('Pendiente','Pending'),
+     warning:t('Requiere atención','Needs attention'),disconnected:t('Desconectado','Disconnected')};
+   const verification=value=>typeof value==='boolean'
+     ? (value?t('Verificada','Verified'):t('Sin confirmar en esta consulta','Unconfirmed by this check'))
+     : undefined;
+   const records=[
+     [t('Estado local','Local status'),states[response.data.status]],
+     [t('Versión Graph API','Graph API version'),diagnostic.graph_version],
+     [t('Consulta','Request'),stage[diagnostic.stage]],
+     [t('Autorización','Authorization'),verification(diagnostic.authorization_verified)],
+     [t('Identidad del número','Phone identity'),verification(diagnostic.identity_verified)],
+     [t('Suscripción del webhook','Webhook subscription'),verification(diagnostic.webhook_subscription_verified)],
+     [t('Vínculo con la app del teléfono','Phone app link'),diagnostic.business_app_link===false
+       ?t('Meta informa que el número no está activo en la app WhatsApp Business','Meta reports that the number is not active in the WhatsApp Business app')
+       :verification(diagnostic.business_app_link)],
+     [t('Último evento firmado de Meta','Latest signed Meta event'),diagnostic.lifecycle_event],
+     ['HTTP',error.http],['code',error.code],['error_subcode',error.error_subcode],
+     ['message',error.message],['error_user_msg',error.error_user_msg],['fbtrace_id',error.fbtrace_id],
+     [t('Resultado','Result'),response.message],
+     [t('Mensajería','Messaging'),t('Esta consulta no envía mensajes. Contrasta los eventos y el historial de actividad.','This check sends no messages. Compare recorded events and message activity.')]
+   ];
+   const fields=card.querySelector('[data-meta-validation-fields]');
+   fields.replaceChildren();
+   for(const [label,value] of records){
+     if(value===undefined||value===null||value==='')continue;
+     const term=document.createElement('dt'),detail=document.createElement('dd');
+     term.textContent=label;
+     detail.textContent=String(value);
+     fields.append(term,detail);
+   }
+   card.hidden=false;
+   card.open=true;
+   const reconnect=card.parentElement.querySelector('button[data-meta-reconnect]');
+   if(reconnect){
+     const canRecover=diagnostic.business_app_link===false||diagnostic.subscription_missing===true
+       ||diagnostic.token_expired===true||Number(error.code)===190||['warning','disconnected'].includes(response.data.status);
+     reconnect.hidden=!canRecover;
+   }
+ };
  const validateSavedChannel=async(id,generation,extra={})=>{
    const t=zynkoUiLang;
    renderChannelStatus('validating');
@@ -597,10 +676,11 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    const notice=showNotify('loading',t('Validando conexión','Checking connection'),t('Comprobando la autorización y el activo con el proveedor.','Checking authorization and asset identity with the provider.'));
    try{
      const result=await channelAction('channel_validate',id,extra);
+     renderMetaDiagnostic(id,result);
      const detail=result.message||t('El proveedor no confirmó la conexión.','The provider did not confirm the connection.');
      notice?.update(result.ok?'success':'warning',t('Canal','Channel'),detail);
      if(generation!==wizardGeneration)return null;
-     renderChannelStatus(result.ok?'connected':'warning',detail);
+     renderChannelStatus(result.data?.status||(result.ok?'connected':'warning'),detail);
      $('#channelInstallWebhook').hidden=result.data?.next_action!=='telegram_webhook';
      return result;
    }catch(_){
@@ -842,8 +922,9 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
    const notice=showNotify('loading',t('Validando conexión','Checking connection'));
    try{
      const j=await channelAction('channel_validate',b.dataset.id);
+     renderMetaDiagnostic(b.dataset.id,j);
      notice.update(j.ok?'success':'error',t('Canal','Channel'),j.message);
-     if(j.ok)notice.reload();
+     if(j.ok&&(!j.data?.coexistence_diagnostic||j.data.status_changed))notice.reload();
    }catch(_){
      notice.update('error',t('No se pudo validar el canal','Could not validate the channel'));
    }finally{b.disabled=false;}
@@ -1193,8 +1274,9 @@ $('#helpBtn')?.addEventListener('click',()=>{
   const page=new URLSearchParams(location.search).get('page')||'dashboard';
   const help={
     dashboard:[zynkoUiLang("Dashboard","Dashboard"),zynkoUiLang("Revise las visitas, los canales conectados y la actividad reciente. Use los filtros de período para comparar resultados.","Review visits, connected channels, and recent activity. Use the date filters to compare results.")],
-    inbox:[zynkoUiLang("Bandeja de entrada","Inbox"),zynkoUiLang("Seleccione una conversación, revise el último mensaje, asigne un agente y responda. Los estados de envío se muestran debajo de cada mensaje.","Select a conversation, review the latest message, assign an agent, and reply. Delivery status appears below each message.")],
-    channels:[zynkoUiLang("Canales","Channels"),zynkoUiLang("Vincule un canal, valide sus credenciales y consulte Actividad. WhatsApp oficial requiere autorización de Meta; QR requiere un bridge operativo.","Connect a channel, validate its credentials, and check Activity. Official WhatsApp requires Meta authorization. QR connections require a working bridge.")],
+    inbox:[zynkoUiLang("Bandeja de entrada","Inbox"),zynkoUiLang("Use los controles superiores para mostrar u ocultar los paneles. Expandir concentra la vista en el chat y Restaurar recupera la distribución anterior. Use Clasificaciones para cambiar la lista sin perder el borrador.","Use the top controls to show or hide panels. Expand focuses the chat and Restore brings back the previous layout. Use Classifications to change the list without losing the draft.")],
+    clients:[zynkoUiLang("Clientes","Clients"),zynkoUiLang("Busque en Directorio y abra Cliente 360° desde Acciones. Use Seguimientos para revisar la agenda y Productos y servicios para consultar el catálogo de interés.","Search Directory and open Client 360 from Actions. Use Follow-ups to review the agenda and Products and services to check the interest catalog.")],
+    channels:[zynkoUiLang("Canales","Channels"),zynkoUiLang("En Coexistencia, use Validar conexión para comprobar la autorización y el activo. Si Meta rechaza la consulta, revise el resultado y contraste el estado local con la actividad de recepción y envío.","In Coexistence, use Verify connection to check authorization and asset identity. If Meta rejects the check, inspect the result and compare the local state with inbound and outbound activity.")],
     integrations:[zynkoUiLang("API e integraciones","API and integrations"),zynkoUiLang("<ul><li><b>Requisitos:</b> plan vigente con API, canal conectado y permisos para la operación.</li><li><b>Claves:</b> cree una por sistema y autorice la IP pública de salida. Consulte la ficha para revisar el canal, el modo de envío, los permisos y la política de acceso.</li><li><b>Prueba:</b> consulte primero los canales. Si WhatsApp devuelve un envío en cola, consulte después su estado por UUID.</li><li><b>Webhook:</b> use Nuevo webhook para enviar eventos de ZYNKO a un sistema externo.</li></ul>","<ul><li><b>Requirements:</b> an active plan with API access, a connected channel, and permission for the operation.</li><li><b>Keys:</b> create one for each system and authorize its public outbound IP address. Open key details to review the channel, sending mode, permissions, and access policy.</li><li><b>Test:</b> list your channels first. If WhatsApp queues a message, check its status by UUID.</li><li><b>Webhook:</b> use New webhook to send ZYNKO events to an external system.</li></ul>")],
     billing:[zynkoUiLang("Planes y suscripción","Plans and subscription"),zynkoUiLang("<ul><li><b>Catálogo:</b> compare canales, módulos y límites. Los cargos de proveedores externos se gestionan por separado.</li><li><b>Solicitudes:</b> los propietarios y administradores de una empresa pueden solicitar un cambio disponible. El administrador de la plataforma revisa las solicitudes.</li><li><b>Asignación:</b> el administrador de la plataforma aplica el plan a la empresa y elige su estado. Activo habilita el plan, Gracia mantiene el acceso temporal y Suspendido o Cancelado detienen el acceso que concede el plan.</li><li><b>Acceso API:</b> la clave debe pertenecer a una empresa con plan vigente que incluya API y debe tener permisos para la operación.</li></ul>","<ul><li><b>Catalog:</b> compare channels, features, and limits. External provider charges are managed separately.</li><li><b>Requests:</b> company owners and administrators can request an available change. The platform administrator reviews requests.</li><li><b>Assignment:</b> the platform administrator assigns a plan and status. Active enables the plan, Grace keeps access temporarily, and Suspended or Canceled ends access granted by the plan.</li><li><b>API access:</b> the key must belong to a company with an active plan that includes API access and must have permission for the operation.</li></ul>")],
     settings:[zynkoUiLang("Configuración","Settings"),zynkoUiLang("Administre las preferencias de su empresa; los secretos del servidor están reservados al administrador autorizado.","Manage your company preferences. Only authorized administrators can access server secrets.")],
@@ -1421,18 +1503,6 @@ $('#aliasForm')?.addEventListener('submit',async e=>{e.preventDefault();const j=
 $$('.alias-delete').forEach(b=>b.onclick=async()=>{const r=await Swal.fire({title:zynkoUiLang("Eliminar agente de demostración","Remove demo agent"),text:zynkoUiLang("Ya no será usado en asignaciones de prueba.","This agent will be removed from test assignments."),icon:'warning',showCancelButton:true,confirmButtonText:zynkoUiLang("Sí, eliminar","Yes, delete"),cancelButtonText:zynkoUiLang("Cancelar","Cancel")});if(!r.isConfirmed)return;const fd=new FormData();fd.append('action','nivo_alias_delete');fd.append('alias_id',b.dataset.id);const j=await send(fd);showNotify(j.ok?'success':'error',j.ok?'Eliminado':'Error',j.message);if(j.ok)setTimeout(()=>location.reload(),350)});
 })();
 
-// Bandeja: expandir/restaurar conversación sin perder el estado actual.
-(()=>{
- const layout=()=>document.querySelector('.inbox-layout');if(!layout())return;
- const key='zynko.inbox.chatExpanded';let expanded=window.ZynkoInboxInitial?.expanded??false;if(!window.ZynkoInboxInitial)try{expanded=localStorage.getItem(key)==='1'}catch(_){}
- const sync=()=>{const l=layout(),b=document.getElementById('chatExpandBtn');if(!l)return;l.classList.toggle('chat-expanded',expanded);if(b){b.innerHTML=expanded?'<i class="fa-solid fa-compress"></i> '+zynkoUiLang('Restaurar','Restore'):'<i class="fa-solid fa-expand"></i> '+zynkoUiLang('Expandir','Expand');b.setAttribute('aria-expanded',String(expanded));b.title=expanded?zynkoUiLang('Restaurar vista completa','Restore full view'):zynkoUiLang('Expandir conversación','Expand conversation');}
- document.querySelectorAll('[data-chat-expand]').forEach(option=>{
-   option.innerHTML=expanded?'<i class="fa-solid fa-compress"></i> '+zynkoUiLang('Restaurar conversación','Restore conversation'):'<i class="fa-solid fa-expand"></i> '+zynkoUiLang('Expandir conversación','Expand conversation');
-   option.setAttribute('aria-expanded',String(expanded));
- });};
- document.addEventListener('click',e=>{if(!e.target.closest('#chatExpandBtn,[data-chat-expand]'))return;e.preventDefault();expanded=!expanded;try{localStorage.setItem(key,expanded?'1':'0')}catch(_){}sync()});
- document.addEventListener('zynko:inbox-conversation-changed',sync);sync();
-})();
 
 // ZYNKO Inbox CRM + realtime event stream. WebSocket is the primary transport.
 (()=>{
@@ -1772,6 +1842,23 @@ const askDeleteAuthorization=async()=>Swal.fire({title:zynkoUiLang("Eliminar con
    const params=new URL(location.href).searchParams;
    return Object.fromEntries(fields.filter(key=>params.has(key)).map(key=>[key,params.get(key)]));
  }
+ function renderShortcuts(filters=queryFilters()){
+   const active=Object.entries(filters).filter(([name,value])=>value!==String(defaults[name]??'')&&value!==''&&value!=='0');
+   for(const shortcut of document.querySelectorAll('[data-inbox-quick-view]')){
+     const key=shortcut.dataset.inboxQuickView;
+     const matched=key==='all'?active.length===0:active.length===1&&filters.assignment==='unassigned';
+     shortcut.setAttribute('aria-pressed',String(matched));
+     const count=shortcut.querySelector('small');
+     const saved=(groups.main||[]).find(row=>row.key===key)?.count;
+     count.hidden=saved===undefined;
+     if(saved!==undefined)count.textContent=String(saved);
+   }
+ }
+ document.addEventListener('click',event=>{
+   const shortcut=event.target.closest('[data-inbox-quick-view]');
+   if(shortcut)apply(shortcut.dataset.inboxQuickView==='unassigned'?{assignment:'unassigned'}:{});
+ });
+ renderShortcuts();
  function apply(filters,display=filters){
    const url=new URL(location.href);
    for(const field of fields){
@@ -1783,6 +1870,7 @@ const askDeleteAuthorization=async()=>Swal.fire({title:zynkoUiLang("Eliminar con
    if(active)url.searchParams.set('conversation',active);
    history.replaceState(history.state,'',url);
    remember({filters});
+   renderShortcuts(queryFilters());
    const toolbar=document.getElementById('inboxFilters');
    for(const [name,fallback] of Object.entries(defaults)){
      toolbar.elements[name].value=display[name]??fallback;
@@ -1830,6 +1918,7 @@ const askDeleteAuthorization=async()=>Swal.fire({title:zynkoUiLang("Eliminar con
  }
  function render(){
    mount.replaceChildren();
+   renderShortcuts();
    for(const [group,label] of Object.entries(labels)){
      const section=document.createElement('details');
      section.open=preferences().open?.[group]??group==='main';
@@ -2093,7 +2182,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
   if(window.jQuery)window.jQuery(form.elements.plan_id).trigger('change.select2');
   openModal('companyPlanModal');
  }));
- const renderUsers=(tid,name)=>{const list=q('#companyUsersList'),rows=window.ZYNKO_COMPANY_USERS?.[tid]||window.ZYNKO_COMPANY_USERS?.[String(tid)]||[];q('#companyUsersTitle').textContent=zynkoUiLang('Usuarios','Users')+' · '+name;if(!rows.length){list.innerHTML=`<div class="company-user-empty"><i class="fa-solid fa-user-slash"></i><b>${zynkoUiLang('Sin usuarios vinculados','No linked users')}</b></div>`;return}list.innerHTML=rows.map(u=>`<article class="company-user-card" data-user="${Number(u.id)}" data-tenant="${Number(tid)}"><div class="company-user-avatar">${esc((u.name||'U').split(/\s+/).slice(0,2).map(x=>x[0]||'').join('').toUpperCase())}</div><div class="company-user-copy"><div><b>${esc(u.name)}</b>${Number(u.is_owner)===1?'<span class="ui-badge info">'+zynkoUiLang('Principal','Primary')+'</span>':''}</div><small>${esc(u.email)}</small><em>${u.last_login_at?zynkoUiLang('Último acceso','Last sign-in')+' '+esc(u.last_login_at):zynkoUiLang('Sin accesos registrados','No sign-ins on record')} · ${Number(u.active_sessions||0)} ${zynkoUiLang("sesiones activas","active sessions")}</em></div><div class="company-user-controls"><select class="company-user-role" ${Number(u.is_owner)===1?'disabled':''}><option value="owner" ${u.role_code==='owner'?'selected':''}>Owner</option><option value="admin" ${u.role_code==='admin'?'selected':''}>Admin</option><option value="supervisor" ${u.role_code==='supervisor'?'selected':''}>Supervisor</option><option value="agent" ${u.role_code==='agent'?'selected':''}>${zynkoUiLang('Agente','Agent')}</option></select><select class="company-user-status" ${Number(u.is_owner)===1?'disabled':''}><option value="active" ${u.status==='active'?'selected':''}>${zynkoUiLang('Activo','Active')}</option><option value="disabled" ${u.status==='disabled'?'selected':''}>${zynkoUiLang('Deshabilitado','Disabled')}</option></select></div><div class="company-user-actions company-user-action-wrap"><button type="button" class="soft company-user-action-toggle" aria-expanded="false"><i class="fa-solid fa-list-check"></i><span>${zynkoUiLang('Acciones','Actions')}</span><i class="fa-solid fa-chevron-down action-chevron"></i></button><div class="company-user-action-menu"><button type="button" class="company-user-save" data-user="${Number(u.id)}" data-tenant="${Number(tid)}"><i class="fa-solid fa-floppy-disk"></i><span><b>${zynkoUiLang('Guardar cambios','Save changes')}</b><small>${zynkoUiLang('Rol y estado del usuario','User role and status')}</small></span></button><button type="button" class="company-user-password" data-user="${Number(u.id)}" data-tenant="${Number(tid)}"><i class="fa-solid fa-key"></i><span><b>${zynkoUiLang('Enviar enlace de acceso','Send sign-in link')}</b><small>${zynkoUiLang('Enviar un enlace de un solo uso al correo registrado','Send a one-time link to the registered email address')}</small></span></button><button type="button" class="company-user-assist" data-user="${Number(u.id)}" data-tenant="${Number(tid)}" ${u.status!=='active'?'disabled':''}><i class="fa-solid fa-right-to-bracket"></i><span><b>${zynkoUiLang('Entrar como usuario','Enter as user')}</b><small>${zynkoUiLang('Abrir ZYNKO en modo asistencia','Open ZYNKO in support mode')}</small></span></button></div></div></article>`).join('')};
+ const renderUsers=(tid,name)=>{const list=q('#companyUsersList'),rows=window.ZYNKO_COMPANY_USERS?.[tid]||window.ZYNKO_COMPANY_USERS?.[String(tid)]||[];q('#companyUsersTitle').textContent=zynkoUiLang('Usuarios','Users')+' · '+name;if(!rows.length){list.innerHTML=`<div class="company-user-empty"><i class="fa-solid fa-user-slash"></i><b>${zynkoUiLang('Sin usuarios vinculados','No linked users')}</b></div>`;return}list.innerHTML=rows.map(u=>`<article class="company-user-card" data-user="${Number(u.id)}" data-tenant="${Number(tid)}"><div class="company-user-avatar">${esc((u.name||'U').split(/\s+/).slice(0,2).map(x=>x[0]||'').join('').toUpperCase())}</div><div class="company-user-copy"><div><b>${esc(u.name)}</b>${Number(u.is_owner)===1?'<span class="ui-badge info">'+zynkoUiLang('Principal','Primary')+'</span>':''}</div><small>${esc(u.email)}</small><em>${u.last_login_at?zynkoUiLang('Último acceso','Last sign-in')+' '+esc(u.last_login_at):zynkoUiLang('Sin accesos registrados','No sign-ins on record')} · ${Number(u.active_sessions||0)} ${zynkoUiLang("sesiones activas","active sessions")}</em></div><div class="company-user-controls"><select class="company-user-role" ${Number(u.is_owner)===1?'disabled':''}><option value="owner" ${u.role_code==='owner'?'selected':''}>Owner</option><option value="admin" ${u.role_code==='admin'?'selected':''}>Admin</option><option value="supervisor" ${u.role_code==='supervisor'?'selected':''}>Supervisor</option><option value="agent" ${u.role_code==='agent'?'selected':''}>${zynkoUiLang('Agente','Agent')}</option></select><select class="company-user-status" ${Number(u.is_owner)===1?'disabled':''}><option value="active" ${u.status==='active'?'selected':''}>${zynkoUiLang('Activo','Active')}</option><option value="disabled" ${u.status==='disabled'?'selected':''}>${zynkoUiLang('Deshabilitado','Disabled')}</option></select></div><div class="company-user-actions company-user-action-wrap"><button type="button" class="soft company-user-action-toggle" aria-expanded="false"><i class="fa-solid fa-gear"></i><span>${zynkoUiLang('Acciones','Actions')}</span><i class="fa-solid fa-chevron-down action-chevron"></i></button><div class="company-user-action-menu"><button type="button" class="company-user-save" data-user="${Number(u.id)}" data-tenant="${Number(tid)}"><i class="fa-solid fa-floppy-disk"></i><span><b>${zynkoUiLang('Guardar cambios','Save changes')}</b><small>${zynkoUiLang('Rol y estado del usuario','User role and status')}</small></span></button><button type="button" class="company-user-password" data-user="${Number(u.id)}" data-tenant="${Number(tid)}"><i class="fa-solid fa-key"></i><span><b>${zynkoUiLang('Enviar enlace de acceso','Send sign-in link')}</b><small>${zynkoUiLang('Enviar un enlace de un solo uso al correo registrado','Send a one-time link to the registered email address')}</small></span></button><button type="button" class="company-user-assist" data-user="${Number(u.id)}" data-tenant="${Number(tid)}" ${u.status!=='active'?'disabled':''}><i class="fa-solid fa-right-to-bracket"></i><span><b>${zynkoUiLang('Entrar como usuario','Enter as user')}</b><small>${zynkoUiLang('Abrir ZYNKO en modo asistencia','Open ZYNKO in support mode')}</small></span></button></div></div></article>`).join('')};
  qa('.company-users-btn').forEach(b=>b.addEventListener('click',()=>{renderUsers(b.dataset.tenant,b.dataset.name||zynkoUiLang('Empresa','Company'));openModal('companyUsersModal')}));
  document.addEventListener('click',async e=>{const actionBtn=e.target.closest('.company-user-save,.company-user-password,.company-user-assist');if(!actionBtn)return;const tid=actionBtn.dataset.tenant||'',uid=actionBtn.dataset.user||'';const card=q(`.company-user-card[data-user="${CSS.escape(String(uid))}"][data-tenant="${CSS.escape(String(tid))}"]`);if(!card)return;
   if(actionBtn.classList.contains('company-user-save')){const fd=new FormData();fd.append('action','company_user_manage');fd.append('tenant_id',tid);fd.append('user_id',uid);fd.append('role',q('.company-user-role',card).value);fd.append('status',q('.company-user-status',card).value);try{const j=await post(fd);showNotify('success',zynkoUiLang('Usuario actualizado','User updated'),j.message);setTimeout(()=>location.reload(),400)}catch(err){showNotify('error',zynkoUiLang('No se pudo actualizar','Could not update the user'),err.message)}return}
@@ -2980,7 +3069,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.getElementById('runSe
  const failLoad=(msg)=>{clearTimeout(loadTimer);loading=false;sdkReady=false;notify('error',msg);};
  const initialize=()=>{if(sdkReady)return;try{if(typeof window.FB?.init!=='function'||typeof window.FB?.login!=='function')throw new Error('SDK initialization incomplete');window.FB.init({appId:document.getElementById('metaSignupPilot')?.dataset.appId||'1466181682143463',version:'v27.0',autoLogAppEvents:true,xfbml:true});sdkReady=true;loading=false;clearTimeout(loadTimer);status(tr('Autorización de Meta disponible.','Meta authorization available.'),'success');}catch(err){failLoad(diagnostic(err));}};
  const load=()=>{if(sdkReady||loading)return;if(window.FB?.init){initialize();return;}loading=true;window.fbAsyncInit=initialize;let script=document.getElementById('zynko-meta-sdk');if(script)script.remove();script=document.createElement('script');script.id='zynko-meta-sdk';script.src='https://connect.facebook.net/en_US/sdk.js';script.async=true;script.defer=true;script.crossOrigin='anonymous';script.onload=()=>{if(!sdkReady&&window.FB?.init)initialize();};script.onerror=()=>failLoad(tr('No se pudo cargar el SDK de Meta. Revise la conexión y los bloqueadores del navegador.','Could not load the Meta SDK. Check your connection and browser blockers.'));loadTimer=setTimeout(()=>{if(!sdkReady)failLoad(tr('El SDK de Meta no respondió. Intente nuevamente.','The Meta SDK did not respond. Try again.'));},20000);document.head.appendChild(script);};
- const api=async(action,data,f)=>{const fd=new FormData();fd.set('action',action);fd.set('csrf',f.csrf);fd.set('production',f.production?'1':'0');fd.set('mode',f.mode);if(f.intent)fd.set('intent',f.intent);for(const [k,v] of Object.entries(data))fd.set(k,v);const r=await fetch('?page=channels',{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},credentials:'same-origin',body:fd});let j;try{j=await r.json();}catch(_){throw new Error(tr('El servidor no devolvió una respuesta válida. Recargue e inicie sesión nuevamente si es necesario.','Invalid server response. Reload and sign in again if necessary.'));}if(!r.ok||!j.ok)throw new Error(j.message||tr('Meta no autorizó la operación.','Meta did not authorize the operation.'));return j.data;};
+ const api=async(action,data,f)=>{const fd=new FormData();fd.set('action',action);fd.set('csrf',f.csrf);fd.set('production',f.production?'1':'0');fd.set('mode',f.mode);if(f.intent)fd.set('intent',f.intent);if(f.reconnect)fd.set('reconnect_channel',f.reconnect);for(const [k,v] of Object.entries(data))fd.set(k,v);const r=await fetch('?page=channels',{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},credentials:'same-origin',body:fd});let j;try{j=await r.json();}catch(_){throw new Error(tr('El servidor no devolvió una respuesta válida. Recargue e inicie sesión nuevamente si es necesario.','Invalid server response. Reload and sign in again if necessary.'));}if(!r.ok||!j.ok)throw new Error(j.message||tr('Meta no autorizó la operación.','Meta did not authorize the operation.'));return j.data;};
  const end=(f,kind,msg)=>{if(flow!==f)return;clearTimeout(f.timer);flow=null;notify(kind,msg);};
  const complete=async(f)=>{
    if(flow!==f||!f.exchanged||!f.assets||f.verifying)return;
@@ -3033,7 +3122,7 @@ document.addEventListener('DOMContentLoaded',()=>{document.getElementById('runSe
  }
  delete b.dataset.metaPilotApproved;
  if(intent||b.closest('#channelCatalogModal'))window.ZynkoModal.close('#channelCatalogModal');
- const f={csrf:b.dataset.csrf,mode:b.dataset.metaPilot,production:b.dataset.production==='1',intent};
+ const f={csrf:b.dataset.csrf,mode:b.dataset.metaPilot,production:b.dataset.production==='1',intent,reconnect:Number(b.dataset.metaReconnect)||0};
  const configId=b.dataset.metaConfigId||document.getElementById('metaSignupPilot')?.dataset.configId||'1658678272382670';
  const extras=intent&&b.dataset.metaSignupVersion==='v5'
    ?{version:'v5'}
@@ -3085,7 +3174,7 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
 
 /* Vista de teléfono: conserva nodos y acciones existentes, incluso al navegar por AJAX. */
 (()=>{
- const mq=matchMedia('(max-width:600px), (max-height:500px) and (max-width:950px) and (pointer:coarse)');
+ const mq=matchMedia('(max-width:760px), (max-height:500px) and (max-width:950px) and (pointer:coarse)');
  const q=(s,r=document)=>r.querySelector(s), root=q('.app'), header=q('.main>header'); if(!root||!header)return;
  const en=document.documentElement.lang==='en', t=(es,english)=>en?english:es;
  const button=(label,icon,fn)=>{const b=document.createElement('button');b.type='button';b.className='soft phone-only';b.innerHTML=`<i class="fa-solid ${icon}" aria-hidden="true"></i> <span>${label}</span>`;b.addEventListener('click',fn);return b;};
@@ -3095,9 +3184,9 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  const restore=()=>{for(const [node,anchor] of moves){if(anchor.parentNode)anchor.replaceWith(node);}moves=[];menu?.remove();menu=null;document.body.classList.remove('zynko-phone');q('.inbox-layout')?.removeAttribute('data-phone-view');};
  function setupHeader(){if(menu)return;const actions=q('.header-actions',header), user=q('.user-menu-wrap',header);if(!actions||!user)return;menu=document.createElement('details');menu.className='phone-header-menu phone-only';menu.innerHTML=`<summary aria-label="${t('Más opciones','More options')}"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></summary><div class="phone-header-items"></div>`;actions.insertBefore(menu,user);
  const fs=q('#fullscreenBtn',header);if(fs){const anchor=document.createComment('phone fullscreen position');fs.before(anchor);moves.push([fs,anchor]);actions.insertBefore(fs,menu);}const dest=q('.phone-header-items',menu);for(const sel of ['.header-public-site','#realtimePill','#theme','.header-language','#helpBtn']){const node=q(sel,header);if(!node)continue;const anchor=document.createComment('phone header position');node.before(anchor);moves.push([node,anchor]);dest.append(node);if(node.matches('button')&&!node.querySelector('.phone-option-label')){const label=document.createElement('span');label.className='phone-option-label phone-only';label.textContent=node.id==='theme'?t('Tema','Theme'):node.id==='helpBtn'?t('Ayuda','Help'):t('Pantalla completa','Full screen');node.append(label);}}}
- function setView(next,scroll=false){const layout=q('.inbox-layout');if(!layout)return;view=next;if(!q('.chat[data-current-conversation]',layout)&&view!=='list')view='list';layout.dataset.phoneView=view;document.body.classList.toggle('phone-chat-active',mq.matches&&view!=='list');if(scroll){requestAnimationFrame(()=>{const box=q('#messages');if(view==='chat'&&box)box.scrollTop=box.scrollHeight;});}}
+ function setView(next,scroll=false){const layout=q('.inbox-layout');if(!layout)return;view=next;if(!q('.chat[data-current-conversation]',layout)&&view!=='list')view='list';layout.dataset.phoneView=view;document.dispatchEvent(new Event('zynko:inbox-phone-view'));document.body.classList.toggle('phone-chat-active',mq.matches&&view!=='list');if(scroll){requestAnimationFrame(()=>{const box=q('#messages');if(view==='chat'&&box)box.scrollTop=box.scrollHeight;});}}
  function setupInbox(){const layout=q('.inbox-layout');if(!layout)return;const toolbar=q('.inbox-premium-toolbar');if(toolbar)toolbar.classList.add('phone-filters-open');const chat=q('.chat-head',layout);if(chat&&!q('.phone-chat-nav',chat)){const nav=document.createElement('div');nav.className='phone-chat-nav phone-only';nav.append(button(t('Conversaciones','Conversations'),'fa-arrow-left',()=>setView('list')),button(t('Cliente','Contact'),'fa-address-card',()=>setView('info')));chat.prepend(nav);}const info=q('.info',layout);if(info&&!q('.phone-info-back',info)){const b=button(t('Volver al chat','Back to chat'),'fa-arrow-left',()=>setView('chat'));b.classList.add('phone-info-back');info.prepend(b);}lastId=q('.chat',layout)?.dataset.currentConversation||'';setView(view);}
- function sync(){if(!mq.matches){restore();document.body.classList.remove('phone-chat-active');return;}document.body.classList.add('zynko-phone');setupHeader();setupInbox();}
+ function sync(){if(!mq.matches){restore();document.body.classList.remove('phone-chat-active');document.dispatchEvent(new Event('zynko:inbox-phone-view'));return;}document.body.classList.add('zynko-phone');setupHeader();setupInbox();}
  mq.addEventListener?.('change',sync);sync();
  window.addEventListener('hashchange',()=>{
    if(!mq.matches)return;
@@ -3404,17 +3493,147 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
  form.addEventListener('submit',async e=>{e.preventDefault();const b=document.querySelector('[form="inboxContactNameForm"]');if(b.disabled)return;b.disabled=true;try{const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:new FormData(form)});const j=await r.json();showNotify(j.ok?'success':'error',j.ok?'Contacto':'Error',j.message);if(j.ok){window.ZynkoModal.close('#inboxContactNameModal');location.reload()}}catch(_){showNotify('error','Contacto','No se pudo guardar el contacto.')}finally{b.disabled=false}});
 })();
 
-/* Inbox layout preferences: per browser and per signed-in user, independent of conversation filters. */
-(()=>{if(!document.body.classList.contains('page-inbox'))return;const key=window.ZynkoInboxInitial?.key||'zynko.inbox.layout.'+(document.body.dataset.userId||document.querySelector('#inboxFilters')?.dataset.preferenceUser||'local');let prefs=window.ZynkoInboxInitial?.prefs||{};if(!window.ZynkoInboxInitial)try{const saved=JSON.parse(localStorage.getItem(key)||'{}');if(saved&&typeof saved==='object'&&!Array.isArray(saved))prefs=saved}catch(_){}const mobile=()=>document.body.classList.contains('zynko-phone');function sync(){const toolbar=document.querySelector('.inbox-premium-toolbar'),layout=document.querySelector('.inbox-layout');toolbar?.classList.toggle('inbox-filters-hidden',!!prefs.filters);layout?.classList.toggle('inbox-client-hidden',!!prefs.client&&!mobile());document.querySelectorAll('[data-inbox-toggle]').forEach(b=>{let hidden=!!prefs[b.dataset.inboxToggle];b.setAttribute('aria-expanded',String(!hidden));if(b.dataset.inboxToggle==='filters'){b.setAttribute('aria-label',hidden?'Mostrar filtros':'Ocultar filtros');b.querySelector('i').className='fa-solid '+(hidden?'fa-chevron-down':'fa-chevron-up')}else if(b.dataset.inboxToggle==='client'){const label=hidden?'Mostrar Cliente 360°':'Ocultar Cliente 360°';b.setAttribute('aria-label',label);b.title=label;b.querySelector('i').className='fa-solid '+(hidden?'fa-chevron-left':'fa-chevron-right')}})}document.addEventListener('click',e=>{const b=e.target.closest('[data-inbox-toggle]');if(!b)return;const keyName=b.dataset.inboxToggle;if(keyName==='client'&&matchMedia('(min-width:761px) and (max-width:1050px)').matches){
-  const layout=document.querySelector('.inbox-layout');
-  const visible=layout?.classList.toggle('tablet-client-visible');
-  const trigger=layout?.querySelector('.inbox-client-toggle');
-  trigger?.setAttribute('aria-expanded',String(visible));
-  if(visible)layout?.querySelector('.inbox-client-close')?.focus({preventScroll:true});
-  else trigger?.focus({preventScroll:true});
-  return;
-}if(keyName==='client'&&mobile()){document.querySelector('.phone-info-back')?.click();return}prefs[keyName]=!prefs[keyName];try{localStorage.setItem(key,JSON.stringify(prefs))}catch(_){}sync()});document.addEventListener('zynko:inbox-conversation-changed',sync);window.addEventListener('resize',sync);sync()})();
+/* Keep the workspace mounted when its panels change visibility. */
+(()=>{
+ const layout=()=>document.querySelector('.inbox-layout');
+ if(!layout())return;
+ const init=window.ZynkoInboxInitial;
+ const prefs=init?.prefs??{};
+ const preferenceKey=init?.key;
+ const tablet=matchMedia('(max-width:1050px)');
+ let expanded=init?.expanded??false;
+ let tabletClient=false;
+ let conversation=layout().querySelector('.chat')?.dataset.currentConversation;
+ const selectors={list:'.conv-list',chat:'.chat',client:'.info'};
+ const track={list:'var(--inbox-list-track)',chat:'minmax(0,1fr)',client:'var(--inbox-client-track)'};
+ const scrollPosition=new WeakMap();
+ const isPhone=()=>document.body.classList.contains('zynko-phone');
+ const show=(name,root)=>{
+   if(isPhone())return root.dataset.phoneView===({list:'list',chat:'chat',client:'info'}[name]);
+   if(expanded)return name==='chat';
+   if(name==='client'&&tablet.matches)return tabletClient;
+   return !prefs[name];
+ };
+ const store=()=>{if(preferenceKey)try{localStorage.setItem(preferenceKey,JSON.stringify(prefs))}catch(_){}};
+ const setExpanded=value=>{
+   expanded=value;
+   try{localStorage.setItem(preferenceKey+'.expanded',value?'1':'0')}catch(_){}
+ };
+ function sync(){
+   const root=layout();
+   if(!root)return;
+   const toolbar=document.querySelector('.inbox-premium-toolbar');
+   const scrolls={list:root.querySelector('.conversation-scroll'),chat:root.querySelector('#messages'),client:root.querySelector('.info')};
+   const returnScroll=[];
+   for(const [name,element] of Object.entries(scrolls)){
+     if(!element||isPhone())continue;
+     if(!show(name,root)&&element.getClientRects().length)scrollPosition.set(element,element.scrollTop);
+     if(show(name,root)&&scrollPosition.has(element)&&!element.getClientRects().length)returnScroll.push(element);
+   }
+   toolbar?.classList.toggle('inbox-filters-hidden',!!prefs.filters);
+   root.classList.toggle('chat-expanded',expanded);
+   root.classList.toggle('tablet-client-visible',!isPhone()&&!expanded&&tablet.matches&&tabletClient);
+   root.classList.toggle('inbox-no-panels',!Object.keys(selectors).some(name=>show(name,root)));
+   const columns=[];
+   for(const name of Object.keys(selectors)){
+     const visible=show(name,root);
+     root.classList.toggle('inbox-'+name+'-hidden',!isPhone()&&!visible);
+     if(visible&&!(name==='client'&&tablet.matches))columns.push(track[name]);
+   }
+   root.style.setProperty('--inbox-columns',columns.length>1?columns.join(' '):'minmax(0,1fr)');
+   for(const element of returnScroll)element.scrollTop=scrollPosition.get(element);
+   document.querySelectorAll('[data-inbox-toggle]').forEach(button=>{
+     const name=button.dataset.inboxToggle;
+     const filters=name==='filters';
+     const visible=filters?!prefs.filters:show(name,root);
+     const title=button.dataset.panelLabel??(filters?zynkoUiLang('filtros','filters'):'Cliente 360°');
+     const label=(visible?zynkoUiLang('Ocultar','Hide'):zynkoUiLang('Mostrar','Show'))+' '+title;
+     button.setAttribute('aria-expanded',String(visible));
+     button.setAttribute('aria-label',label);
+     button.title=label;
+     if(filters)button.querySelector('i').className='fa-solid '+(visible?'fa-chevron-up':'fa-chevron-down');
+   });
+   document.querySelectorAll('#chatExpandBtn,[data-chat-expand]').forEach(button=>{
+     const compact=button.id==='chatExpandBtn';
+     const label=expanded?(compact?zynkoUiLang('Restaurar','Restore'):zynkoUiLang('Restaurar conversación','Restore conversation'))
+       :(compact?zynkoUiLang('Expandir','Expand'):zynkoUiLang('Expandir conversación','Expand conversation'));
+     const icon=document.createElement('i');
+     icon.className='fa-solid '+(expanded?'fa-compress':'fa-expand');
+     icon.setAttribute('aria-hidden','true');
+     const text=document.createElement('span');
+     text.textContent=label;
+     button.replaceChildren(icon,text);
+     button.setAttribute('aria-expanded',String(expanded));
+     button.title=label;
+   });
+ }
+ document.addEventListener('click',event=>{
+   const button=event.target.closest('[data-inbox-toggle],#chatExpandBtn,[data-chat-expand]');
+   const root=layout();
+   if(!button||!root)return;
+   const name=button.dataset.inboxToggle;
+   if(name==='filters'){
+     prefs.filters=!prefs.filters;
+   }else if(!name){
+     setExpanded(!expanded);
+   }else if(isPhone()){
+     if(name==='client')root.querySelector('.phone-info-back')?.click();
+     return;
+   }else{
+     const visible=show(name,root);
+     if(expanded)setExpanded(false);
+     if(name==='client'&&tablet.matches)tabletClient=!visible;
+     else prefs[name]=visible;
+     if(visible&&root.querySelector(selectors[name])?.contains(button)){
+       document.querySelector('.inbox-panel-control[data-inbox-toggle="'+name+'"]')?.focus({preventScroll:true});
+     }
+   }
+   store();
+   sync();
+ });
+ document.addEventListener('zynko:inbox-conversation-changed',()=>{
+   const next=layout()?.querySelector('.chat')?.dataset.currentConversation;
+   if(next&&next!==conversation&&prefs.chat){
+     prefs.chat=false;
+     store();
+   }
+   conversation=next;
+   sync();
+ });
+ document.addEventListener('zynko:inbox-phone-view',sync);
+ function revealContactAnchor(){
+   if(location.hash!=='#contactProfileForm')return;
+   const form=document.getElementById('contactProfileForm');
+   if(!form)return;
+   const details=form.closest('details');
+   if(details)details.open=true;
+   if(!isPhone()){
+     setExpanded(false);
+     if(tablet.matches)tabletClient=true;
+     else prefs.client=false;
+   }
+   sync();
+ }
+ window.addEventListener('hashchange',revealContactAnchor);
+ window.addEventListener('resize',sync);
+ sync();
+ revealContactAnchor();
+})();
 /* Dismiss only the active format disclosure, without altering editor selection. */
+document.addEventListener('click',event=>{
+  const trigger=event.target.closest('[data-client-section]');
+  if(!trigger)return;
+  requestAnimationFrame(()=>{
+    const modal=document.querySelector('#client360DetailsModal.open');
+    const section=document.getElementById(trigger.dataset.clientSection);
+    if(!modal?.contains(section))return;
+    const disclosure=section.closest('details');
+    if(disclosure)disclosure.open=true;
+    section.scrollIntoView({block:'nearest'});
+    const focus=section.querySelector('.select2-selection,input:not([type=hidden]),button,summary');
+    if(focus?.getClientRects().length)focus.focus({preventScroll:true});
+  });
+});
 document.addEventListener('click',e=>{document.querySelectorAll('.zynko-rte-toolbar.rte-extra-open').forEach(t=>{if(!t.contains(e.target)){t.classList.remove('rte-extra-open');t.querySelector('.zynko-rte-more')?.setAttribute('aria-expanded','false')}})});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.zynko-rte-toolbar.rte-extra-open').forEach(t=>{t.classList.remove('rte-extra-open');t.querySelector('.zynko-rte-more')?.setAttribute('aria-expanded','false')})});
 

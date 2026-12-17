@@ -5,8 +5,8 @@ declare(strict_types=1);
 final class InboxAssets
 {
     public const PATHS=[
-        'assets/css/app.css','assets/css/zynko-ui.css','assets/css/inbox-composer.css',
-        'assets/js/zynko-ui.js','assets/js/app.js','assets/js/inbox-media.js','assets/js/inbox-send-media.js',
+        'assets/css/app.css','assets/css/zynko-ui.css','assets/css/inbox-composer.css','assets/css/client-directory.css',
+        'assets/js/zynko-ui.js','assets/js/app.js','assets/js/inbox-media.js','assets/js/inbox-send-media.js','assets/js/client-directory.js',
     ];
 
     public static function hashes(string $root): array

@@ -18,6 +18,33 @@ $expected=count(require 'app/Views/partials/communication-doc-topics.php')*2;
 $check($first['inserted']===$expected&&$again['unchanged']===$expected,'fuentes bilingües reejecutables');
 $ask=static fn(string $question, int $tenant=1, bool $english=false,string $previous='',bool $allowed=true)=>NivoEngine::approvedKnowledge(
     $db,$tenant,$question,'ES MULTISERVICIOS',['min_confidence'=>'medium'],previousTopic:$previous,allowed:$allowed,english:$english);
+if(in_array('--service-monitor',$argv,true)){
+    foreach([
+        ['¿Cómo diagnostico cURL 28 en la sonda API ZYNKO de Service Monitor?',false,'Sonda API ZYNKO y Service Monitor','¿Cómo funciona?'],
+        ['How do I troubleshoot cURL 28 with the ZYNKO API probe and Service Monitor?',true,'ZYNKO API probe and Service Monitor','Tell me more'],
+    ] as [$question,$english,$title,$followQuestion]){
+        $answer=$ask($question,english:$english);
+        $check(($answer['sources'][0]['name']??null)===$title,'guía de monitoreo '.($english?'EN':'ES'));
+        $next=$ask($followQuestion,english:$english,previous:$answer['topic']);
+        $check(($next['sources'][0]['name']??null)===$title,'seguimiento de monitoreo '.json_encode([$answer['topic'],$next['status'],$next['sources'][0]['name']??null],JSON_UNESCAPED_UNICODE));
+        $check($ask($question,tenant:2,english:$english)['sources']===[],'guía aislada por empresa');
+        $check($ask($question,english:$english,allowed:false)['status']==='forbidden','guía exige autorización');
+    }
+    exit(0);
+}
+if(in_array('--premium-layout',$argv,true)){
+    foreach([
+        ['¿Cómo valido WhatsApp Coexistencia y reviso el error de Meta y Graph?',false,'Validar WhatsApp Coexistencia','¿Cómo funciona?'],
+        ['How do I verify WhatsApp Coexistence and review the Meta Graph error?',true,'Verify WhatsApp Coexistence','Tell me more'],
+    ] as [$question,$english,$title,$followQuestion]){
+        $answer=$ask($question,english:$english);
+        $check(($answer['sources'][0]['name']??null)===$title,'guía de diagnóstico '.($english?'EN':'ES'));
+        $check(($ask($followQuestion,english:$english,previous:$answer['topic'])['sources'][0]['name']??null)===$title,'seguimiento de diagnóstico');
+        $check($ask($question,tenant:2,english:$english)['sources']===[],'guía aislada por empresa');
+        $check($ask($question,english:$english,allowed:false)['status']==='forbidden','guía exige autorización');
+    }
+    exit(0);
+}
 if(in_array('--inbox-views',$argv,true)){
     foreach([
         ['¿Cómo creo bandejas personalizadas y configuro sus clasificaciones?',false,'Clasificaciones y bandejas personalizadas','¿Cómo funciona?'],

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/ChannelIdentity.php';
+require_once __DIR__.'/MetaGraph.php';
 
 final class MetaCoexistence
 {
@@ -159,6 +160,65 @@ final class MetaCoexistence
         }
     }
 
+    /** Read-only validation shared with the same Graph version and asset rules used by signup. */
+    public static function diagnose(callable $graph, string $version, string $appId, #[\SensitiveParameter] string $secret,
+        #[\SensitiveParameter] string $token, string $phone, string $waba, string $expectedNumber): array
+    {
+        $stage='local_configuration';
+        $result=['graph_version'=>$version,'authorization_verified'=>false,'identity_verified'=>false,
+            'webhook_subscription_verified'=>false,'messaging_verified'=>false];
+        if (!preg_match('/^\d{5,30}$/D',$phone)||!preg_match('/^\d{5,30}$/D',$waba)||$phone===$waba) {
+            return [false,'Revisa los identificadores guardados de WABA y número de teléfono.',$result+['stage'=>$stage]];
+        }
+        if (!preg_match('/^\d{5,30}$/D',$appId)||$secret===''||$token==='') {
+            return [false,'Falta la autorización de Meta guardada para este canal.',$result+['stage'=>$stage]];
+        }
+        $proof=['appsecret_proof'=>hash_hmac('sha256',$token,$secret)];
+        $probe=static function(string $path,array $parameters,string $bearer)use(&$stage,&$result,$graph,$phone,$waba):array{
+            $stage=match($path){
+                'debug_token'=>'token_permissions',
+                $phone=>'phone_capabilities',
+                $waba.'/phone_numbers'=>'waba_phone_numbers',
+                $waba.'/subscribed_apps'=>'webhook_subscription',
+            };
+            $data=$graph($path,$parameters,$bearer);
+            if($path===$phone&&(string)($data['id']??'')===$phone&&is_bool($data['is_on_biz_app']??null)){
+                $result['business_app_link']=$data['is_on_biz_app'];
+            }
+            return $data;
+        };
+        try {
+            self::validateToken($probe,$appId,$secret,$token,$waba);
+            $result['authorization_verified']=true;
+            $asset=self::findAuthorizedPhone($probe,$waba,$phone,$token,$proof);
+            $number=ChannelIdentity::phone((string)($asset['display_phone_number']??''));
+            if ($number===''||($expectedNumber!==''&&$number!==$expectedNumber)) {
+                return [false,'El número devuelto por Meta no coincide con el canal guardado.',$result+['stage'=>$stage]];
+            }
+            self::validatePhone($probe,$token,$phone,$proof,$number);
+            $result['identity_verified']=true;
+            if (!self::webhookSubscribed($probe,$appId,$waba,$token,$proof)) {
+                return [false,'La app no está suscrita al webhook de esta WABA.',$result+['stage'=>$stage,'subscription_missing'=>true]];
+            }
+            $result['webhook_subscription_verified']=true;
+            return [true,'Meta confirmó la autorización, el número y la suscripción. Consulta la actividad de mensajería por separado.',$result];
+        } catch (ZynkoMetaGraphError $error) {
+            return [false,$error->getMessage(),$result+['stage'=>$stage,'meta_error'=>$error->diagnostic()]];
+        } catch (RuntimeException $error) {
+            return [false,$error->getMessage(),$result+['stage'=>$stage]];
+        }
+    }
+
+    public static function matchesRecovery(array $channel,int $tenantId,int $channelId,string $waba,string $phone,string $appId): bool
+    {
+        $settings=ChannelSecurity::settings($channel);
+        return $channelId>0&&(int)($channel['id']??0)===$channelId&&(int)($channel['tenant_id']??0)===$tenantId
+            &&($channel['type']??'')==='whatsapp'&&ChannelSecurity::mode($channel)==='meta_coexistence'
+            &&ChannelIdentity::phone((string)($channel['display_address']??''))===self::PHONE
+            &&($channel['external_account_id']??'')===$waba&&($channel['external_phone_id']??'')===$phone
+            &&($settings['meta_app_id']??$appId)===$appId;
+    }
+
     /** Meta can return the WABA without a phone number ID for app onboarding. */
     public static function findAuthorizedPhone(callable $graph, string $waba, string $phone, string $token, array $proof): array
     {
@@ -196,12 +256,25 @@ final class MetaCoexistence
     }
 
     /** Confirm Coexistence independently of the browser completion event. No send, registration or import. */
-    public static function validateAssets(callable $graph, string $appId, string $appSecret, string $token, string $phone, string $waba, array $proof): ?int
+    public static function validateAssets(callable $graph, string $appId, string $appSecret, string $token, string $phone, string $waba, array $proof, string $expectedNumber=self::PHONE): ?int
+    {
+        $deadline=self::validateToken($graph,$appId,$appSecret,$token,$waba);
+        self::validatePhone($graph,$token,$phone,$proof,$expectedNumber);
+        return $deadline;
+    }
+
+    private static function validateToken(callable $graph,string $appId,#[\SensitiveParameter] string $appSecret,
+        #[\SensitiveParameter] string $token,string $waba): ?int
     {
         $debug = $graph('debug_token', ['input_token' => $token], $appId.'|'.$appSecret)['data'] ?? [];
         $scopes = $debug['scopes'] ?? [];
-        if (($debug['is_valid'] ?? false) !== true || (string)($debug['app_id'] ?? '') !== $appId
-            || !is_array($scopes) || array_diff(['whatsapp_business_management', 'whatsapp_business_messaging'], $scopes)) {
+        if (($debug['is_valid'] ?? false) !== true) {
+            throw new RuntimeException('Meta informa que la autorización guardada no es válida.');
+        }
+        if ((string)($debug['app_id'] ?? '') !== $appId) {
+            throw new RuntimeException('La autorización corresponde a una aplicación de Meta distinta.');
+        }
+        if (!is_array($scopes) || array_diff(['whatsapp_business_management', 'whatsapp_business_messaging'], $scopes)) {
             throw new RuntimeException('Meta debe autorizar whatsapp_business_management y whatsapp_business_messaging para esta app.');
         }
         foreach ($debug['granular_scopes'] ?? [] as $grant) {
@@ -212,19 +285,26 @@ final class MetaCoexistence
             }
         }
 
-        $asset = $graph($phone, ['fields' => 'id,display_phone_number,is_on_biz_app,platform_type'] + $proof, $token);
-        if ((string)($asset['id'] ?? '') !== $phone || ($asset['is_on_biz_app'] ?? false) !== true
-            || ($asset['platform_type'] ?? '') !== 'CLOUD_API') {
-            throw new RuntimeException('Meta aún no confirma el uso simultáneo de WhatsApp Business y Cloud API para este número.');
-        }
-        self::requireNumber((string)($asset['display_phone_number'] ?? ''));
-
         $deadlines = array_filter([(int)($debug['expires_at'] ?? 0), (int)($debug['data_access_expires_at'] ?? 0)], fn (int $value): bool => $value > 0);
         $deadline = $deadlines ? min($deadlines) : null;
         if ($deadline !== null && $deadline <= time()) {
             throw new RuntimeException('La autorización de Meta venció. Abre nuevamente la vinculación.');
         }
         return $deadline;
+    }
+
+    private static function validatePhone(callable $graph,#[\SensitiveParameter] string $token,string $phone,
+        #[\SensitiveParameter] array $proof,string $expectedNumber): void
+    {
+        $asset = $graph($phone, ['fields' => 'id,display_phone_number,is_on_biz_app,platform_type'] + $proof, $token);
+        if ((string)($asset['id'] ?? '') !== $phone || ($asset['is_on_biz_app'] ?? false) !== true
+            || ($asset['platform_type'] ?? '') !== 'CLOUD_API') {
+            throw new RuntimeException('Meta aún no confirma el uso simultáneo de WhatsApp Business y Cloud API para este número.');
+        }
+        $number=ChannelIdentity::phone((string)($asset['display_phone_number']??''));
+        if($number===''||($expectedNumber!==''&&!hash_equals($expectedNumber,$number))){
+            throw new RuntimeException('El número devuelto por Meta no coincide con el canal guardado.');
+        }
     }
 
     public static function ensureWebhook(callable $graph, string $appId, string $waba, string $token, array $proof): void

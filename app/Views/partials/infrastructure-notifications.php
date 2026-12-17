@@ -89,7 +89,7 @@ $mailPageUrl=static fn(int $page):string=>$url('notifications',['mail_page'=>$pa
                 </div>
                 <span class="security-result <?=$tone?'security-result-'.$tone:''?>"><i class="fa-solid <?=$icon?>" aria-hidden="true"></i> <?=$mh($statusLabel)?></span>
                 <div class="user-action-wrap">
-                    <button class="soft user-action-toggle" type="button" aria-expanded="false"><i class="fa-solid fa-list-check" aria-hidden="true"></i> <?=$mt('Acciones','Actions')?> <i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button>
+                    <button class="soft user-action-toggle" type="button" aria-expanded="false"><i class="fa-solid fa-gear" aria-hidden="true"></i> <?=$mt('Acciones','Actions')?> <i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button>
                     <div class="user-action-menu">
                         <button type="button" data-mail-detail="<?=$mh($detail)?>"><i class="fa-solid fa-eye" aria-hidden="true"></i><span><b><?=$mt('Ver detalle','View details')?></b><small><?=$mt('Datos registrados del envío.','Recorded delivery information.')?></small></span></button>
                     </div>

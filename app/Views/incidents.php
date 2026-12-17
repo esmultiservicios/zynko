@@ -133,7 +133,7 @@ $renderPages=static function(int $current,int $last,string $key)use($filtersData
         <small><?=$h($row['owner_name'])?> · <?=(int)$row['conversations']?> <?=zynkoUiText('conversaciones')?> · <?=(int)$row['affected_contacts']?> <?=zynkoUiText('clientes')?></small>
       </div>
       <div class="user-action-wrap">
-        <button type="button" class="soft user-action-toggle" aria-expanded="false"><i class="fa-solid fa-list-check" aria-hidden="true"></i> <?=zynkoUiText('Acciones')?> <i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button>
+        <button type="button" class="soft user-action-toggle" aria-expanded="false"><i class="fa-solid fa-gear" aria-hidden="true"></i> <?=zynkoUiText('Acciones')?> <i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button>
         <div class="user-action-menu">
           <button type="button" data-incident-navigation="<?=$h($rowUrl)?>"><i class="fa-solid fa-eye" aria-hidden="true"></i><span><b><?=zynkoUiText('Ver seguimiento')?></b><small><?=zynkoUiText('Historial y vínculos auditados.')?></small></span></button>
           <?php if($manager):?><button type="button" data-incident-navigation="<?=$h($rowUrl.'&edit=1')?>"><i class="fa-solid fa-pen" aria-hidden="true"></i><span><b><?=zynkoUiText('Editar incidencia')?></b><small><?=zynkoUiText('Actualizar datos o cambiar el estado.')?></small></span></button><?php endif?>

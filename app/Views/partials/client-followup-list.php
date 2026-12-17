@@ -4,7 +4,11 @@ $mediaLabels=['internal'=>['Aviso interno','In-app reminder'],'email'=>['Correo'
 $deliveryLabels=['pending'=>['En cola','Queued'],'ready'=>['Disponible','Ready'],'seen'=>['Visto','Seen'],'processing'=>['En proceso','Processing'],
  'accepted'=>['Aceptado','Accepted'],'blocked'=>['Bloqueado','Blocked'],'uncertain'=>['Incierto','Uncertain'],'cancelled'=>['Cancelado','Cancelled']];
 ?>
-<?php if(!$clientAppointments['rows']):?><p><?=$ct('No hay seguimientos en esta vista.','There are no follow-ups in this view.')?></p><?php endif;?>
+<?php if(!$clientAppointments['rows']):
+ $emptyTitle=$ct('No hay seguimientos en esta vista.','There are no follow-ups in this view.');
+ $emptyDescription=$ct('Las actividades aparecen aquí cuando están programadas o registradas.','Activities appear here when scheduled or recorded.');
+ $emptyIcon='fa-calendar-days'; require __DIR__.'/premium-empty.php';
+ endif;?>
 <?php foreach($clientAppointments['rows'] as $meeting):
  $fid=(int)$meeting['id']; $person=(int)$meeting['client_id']; $editable=$clientWrite&&$meeting['status']==='pending'&&($clientManageAll||(int)$meeting['user_id']===$clientActor||(int)$meeting['created_by']===$clientActor);
  ?>
@@ -14,7 +18,7 @@ $deliveryLabels=['pending'=>['En cola','Queued'],'ready'=>['Disponible','Ready']
    <?php foreach($meeting['delivery'] as $medium=>$state):?><small><?=$ct(...($mediaLabels[$medium]??[$medium,$medium]))?> · <?=$ct(...($deliveryLabels[$state]??[$state,$state]))?></small><?php endforeach;?></div>
    <span class="ui-badge <?=$meeting['overdue']?'danger':($meeting['status']==='done'?'success':'muted')?>"><?=$meeting['overdue']?$ct('Vencido','Overdue'):$ct(...$followStates[$meeting['status']])?></span>
    <div class="user-action-wrap">
-      <button class="user-action-toggle" type="button" aria-haspopup="menu" aria-expanded="false"><i class="fa-solid fa-list-check" aria-hidden="true"></i> <?=$ct('Acciones','Actions')?> <i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button>
+      <button class="user-action-toggle" data-zynko-tone="primary" type="button" aria-haspopup="menu" aria-expanded="false"><i class="fa-solid fa-gear" aria-hidden="true"></i> <?=$ct('Acciones','Actions')?> <i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button>
       <div class="user-action-menu" role="menu">
         <?php if($meeting['conversation_id']&&zynkoInboxConversation($clientDb,$clientTenant,(int)$meeting['conversation_id'])):?><a role="menuitem" href="?page=inbox&amp;conversation=<?=(int)$meeting['conversation_id']?>"><i class="fa-solid fa-comments" aria-hidden="true"></i><span><b><?=$ct('Abrir conversación','Open conversation')?></b><small><?=$ct('Ir a Bandeja','Open Inbox')?></small></span></a><?php endif;?>
         <a role="menuitem" href="?page=clients&amp;contact=<?=$person?>#client-activities"><i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i><span><b><?=$ct('Consultar historial','View history')?></b><small><?=$ct('Ver la actividad del cliente','See this client’s activity')?></small></span></a>

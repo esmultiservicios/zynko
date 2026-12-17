@@ -45,23 +45,28 @@ $pagination=static function(array $result,array $params)use($ce,$ct):void{
     $product=(int)($_GET['product']??0);
     $clientList=$clientService->page($search,$filter,$product,(int)($_GET['p']??1));?>
     <div class="premium-kpis client-kpi">
-     <?php foreach([['address-book','Clientes','Clients',(int)$clientList['kpi']['total']],['circle-check','Activos','Active',(int)$clientList['kpi']['total']-(int)$clientList['kpi']['archived']],['box-archive','Archivados','Archived',(int)$clientList['kpi']['archived']]] as [$icon,$es,$en,$count]):?>
-      <article class="panel spaced"><span class="kpi-icon"><i class="fa-solid fa-<?=$icon?>" aria-hidden="true"></i></span><div><b><?=$count?></b><small><?=$ct($es,$en)?></small></div></article>
+     <?php foreach([['address-book','Clientes','Clients',(int)$clientList['kpi']['total'],'blue'],['circle-check','Activos','Active',(int)$clientList['kpi']['total']-(int)$clientList['kpi']['archived'],'teal'],['box-archive','Archivados','Archived',(int)$clientList['kpi']['archived'],'amber']] as [$icon,$es,$en,$count,$tone]):?>
+      <article class="panel"><span class="kpi-icon" data-tone="<?=$tone?>"><i class="fa-solid fa-<?=$icon?>" aria-hidden="true"></i></span><div><b><?=$count?></b><small><?=$ct($es,$en)?></small></div></article>
      <?php endforeach;?>
     </div>
     <form class="client-directory-filters" method="get">
      <input type="hidden" name="page" value="clients">
-     <label class="field"><span><?=$ct('Buscar cliente','Search for a client')?></span><span class="zynko-editor-input"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" name="q" value="<?=$ce($search)?>" maxlength="120"></span></label>
+     <label class="field"><span><?=$ct('Buscar cliente','Search for a client')?></span><span class="zynko-editor-input"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input type="search" name="q" value="<?=$ce($search)?>" maxlength="120"><?php if($search!==''):?><a href="?<?=$ce(http_build_query(['page'=>'clients','state'=>$filter,'product'=>$product]))?>" title="<?=$ct('Limpiar búsqueda','Clear search')?>" aria-label="<?=$ct('Limpiar búsqueda','Clear search')?>"><i class="fa-solid fa-xmark" aria-hidden="true"></i></a><?php endif?></span></label>
      <label class="field"><span><?=$ct('Estado','Status')?></span><select name="state" class="select2"><option value="active" <?=$filter==='active'?'selected':''?>><?=$ct('Activos','Active')?></option><option value="archived" <?=$filter==='archived'?'selected':''?>><?=$ct('Archivados','Archived')?></option></select></label>
      <label class="field"><span><?=$ct('Interés','Interest')?></span><select name="product" class="select2"><option value="0"><?=$ct('Todos','All')?></option><?php foreach($clientService->products() as $option):?><option value="<?=(int)$option['id']?>" <?=(int)$option['id']===$product?'selected':''?>><?=$ce($option['name'])?></option><?php endforeach;?></select></label>
      <button type="submit" data-zynko-tone="info"><i class="fa-solid fa-filter" aria-hidden="true"></i> <?=$ct('Filtrar','Filter')?></button>
      <?php if($clientWrite):?><button type="button" class="primary" data-open="clientNewModal" data-zynko-tone="primary"><i class="fa-solid fa-user-plus" aria-hidden="true"></i> <?=$ct('Nuevo cliente','New client')?></button><?php endif;?>
     </form>
-    <?php if(!$clientList['rows']):?><p><?=$ct('No se encontraron clientes.','No clients found.')?></p><?php endif;?>
+    <?php if(!$clientList['rows']):
+      $filtered=$search!==''||$product>0;
+      $emptyTitle=$filtered?$ct('Sin coincidencias','No matches'):$ct('Sin clientes en esta vista','No clients in this view');
+      $emptyDescription=$filtered?$ct('Ajusta la búsqueda o los filtros.','Adjust your search or filters.'):'';
+      $emptyIcon='fa-address-book';require __DIR__.'/partials/premium-empty.php';endif;?>
     <?php foreach($clientList['rows'] as $row):$id=(int)$row['id'];?>
-      <article class="client-list-row"><div><b><?=$ce($row['name']?:$ct('Cliente','Client'))?></b><small><?=$ce(implode(' · ',array_filter([$row['phone'],$row['email']])))?></small></div>
-       <span class="ui-badge <?=$row['open_count']?'success':'muted'?>"><?=(int)$row['open_count']?> <?=$ct('abiertas','open')?></span>
-       <div class="user-action-wrap"><button type="button" class="user-action-toggle" aria-haspopup="menu" aria-expanded="false"><i class="fa-solid fa-list-check" aria-hidden="true"></i> <?=$ct('Acciones','Actions')?> <i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button><div class="user-action-menu" role="menu">
+      <article class="client-list-row"><div class="client-record-title"><i class="fa-solid fa-user" aria-hidden="true"></i><div><b><?=$ce($row['name']?:$ct('Cliente','Client'))?></b><small><?=$ce(implode(' · ',array_filter([$row['phone'],$row['email']])))?></small></div></div>
+       <div class="client-record-status"><span class="ui-badge <?=$filter==='archived'?'muted':'success'?>"><?=$filter==='archived'?$ct('Archivado','Archived'):$ct('Activo','Active')?></span>
+       <span class="ui-badge <?=$row['open_count']?'info':'muted'?>"><?=(int)$row['open_count']?> <?=$ct('oportunidades abiertas','open opportunities')?></span></div>
+       <div class="user-action-wrap"><button type="button" class="user-action-toggle" data-zynko-tone="primary" aria-haspopup="menu" aria-expanded="false"><i class="fa-solid fa-gear" aria-hidden="true"></i> <?=$ct('Acciones','Actions')?> <i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button><div class="user-action-menu" role="menu">
         <a role="menuitem" href="?page=clients&amp;contact=<?=$id?>"><i class="fa-solid fa-address-card" aria-hidden="true"></i><span><b>Cliente 360°</b><small><?=$ct('Abrir la ficha comercial','Open the commercial record')?></small></span></a>
         <a role="menuitem" href="?page=clients&amp;view=agenda&amp;contact=<?=$id?>"><i class="fa-solid fa-calendar-days" aria-hidden="true"></i><span><b><?=$ct('Ver agenda','View agenda')?></b><small><?=$ct('Consultar las actividades del cliente','Review this client’s activities')?></small></span></a>
        </div></div>
@@ -76,13 +81,21 @@ $pagination=static function(array $result,array $params)use($ce,$ct):void{
    if($edit): $clientFollowup=$edit;$profileClientId=(int)$edit['client_id'];?>
       <section class="panel spaced"><h3><?=$ct('Reprogramar seguimiento','Reschedule follow-up')?> #<?=(int)$edit['id']?></h3><?php require __DIR__.'/partials/client-followup-fields.php';?></section>
    <?php elseif(!empty($_GET['appointment'])):?><p><?=$ct('Seguimiento no disponible.','Follow-up unavailable.')?></p><?php endif;?>
-   <nav class="client-profile-actions" aria-label="<?=$ct('Vistas de agenda','Agenda views')?>"><?php foreach($buckets as $code=>$label):?><a class="secondary-action" data-zynko-tone="<?=$bucket===$code?'primary':'info'?>" href="?page=clients&amp;view=agenda&amp;bucket=<?=$code?>&amp;contact=<?=$contactId?>" <?=$bucket===$code?'aria-current="page"':''?>><?=$ct(...$label)?></a><?php endforeach;?></nav>
+   <nav class="client-profile-actions" aria-label="<?=$ct('Vistas de agenda','Agenda views')?>"><?php $bucketIcons=['today'=>'calendar-day','next'=>'calendar-days','late'=>'clock','done'=>'circle-check','history'=>'clock-rotate-left'];foreach($buckets as $code=>$label):?><a class="secondary-action" data-zynko-tone="<?=$bucket===$code?'primary':($code==='late'?'warning':'info')?>" href="?page=clients&amp;view=agenda&amp;bucket=<?=$code?>&amp;contact=<?=$contactId?>" <?=$bucket===$code?'aria-current="page"':''?>><i class="fa-solid fa-<?=$bucketIcons[$code]?>" aria-hidden="true"></i> <?=$ct(...$label)?></a><?php endforeach;?></nav>
    <?php $clientAppointments=InboxFollowup::agenda($clientDb,$clientTenant,$clientActor,$clientManageAll,$bucket,(int)($_GET['p']??1),$contactId?:null);require __DIR__.'/partials/client-followup-list.php';
    $pagination($clientAppointments,['page'=>'clients','view'=>'agenda','bucket'=>$bucket,'contact'=>$contactId]);?>
- <?php else:?>
+ <?php else:
+   $catalogQuery=is_string($_GET['q']??null)?mb_substr(trim($_GET['q']),0,120):'';
+   $catalogItems=array_filter($clientService->products(),static fn($item)=>$catalogQuery===''||mb_stripos($item['name'],$catalogQuery)!==false);?>
    <section class="panel spaced"><h3><i class="fa-solid fa-tags" aria-hidden="true"></i> <?=$ct('Productos y servicios de interés','Products and services of interest')?></h3>
+   <form method="get" class="client-catalog-search">
+    <input type="hidden" name="page" value="clients"><input type="hidden" name="view" value="catalog">
+    <label class="field"><span><?=$ct('Buscar en el catálogo','Search the catalog')?></span><span class="zynko-editor-input"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i><input name="q" type="search" maxlength="120" value="<?=$ce($catalogQuery)?>"><?php if($catalogQuery!==''):?><a href="?page=clients&amp;view=catalog" aria-label="<?=$ct('Limpiar búsqueda','Clear search')?>"><i class="fa-solid fa-xmark" aria-hidden="true"></i></a><?php endif?></span></label>
+    <button type="submit" data-zynko-tone="info"><i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> <?=$ct('Buscar','Search')?></button>
+   </form>
    <?php if($clientOwner):?><form class="settings-grid" data-client-form><?php $newForm('client_product');?><label class="field"><span><?=$ct('Producto o servicio','Product or service')?> *</span><input name="name" required maxlength="120"></label><div class="full"><button type="submit" class="primary" data-zynko-tone="primary"><i class="fa-solid fa-plus" aria-hidden="true"></i> <?=$ct('Agregar al catálogo','Add to catalog')?></button></div></form><?php endif;?>
-   <?php foreach($clientService->products() as $item):?><details class="client-opportunity"><summary><?=$ce($item['name'])?> <span class="ui-badge <?=$item['active']?'success':'muted'?>"><?=$item['active']?$ct('Activo','Active'):$ct('Inactivo','Inactive')?></span></summary>
+   <?php if(!$catalogItems){$emptyIcon='fa-tags';$emptyTitle=$catalogQuery!==''?$ct('Sin coincidencias','No matches'):$ct('Catálogo sin registros','Empty catalog');$emptyDescription='';require __DIR__.'/partials/premium-empty.php';}?>
+   <?php foreach($catalogItems as $item):?><details class="premium-disclosure client-catalog-item"><summary data-tone="teal"><i class="fa-solid fa-tag" aria-hidden="true"></i><span><b><?=$ce($item['name'])?></b><small><?=$item['active']?$ct('Activo','Active'):$ct('Inactivo','Inactive')?></small></span></summary>
     <?php if($clientOwner&&str_starts_with($item['code'],'crm-')):?><form class="settings-grid" data-client-form><?php $newForm('client_product');?><input type="hidden" name="solution_id" value="<?=(int)$item['id']?>"><label class="field"><span><?=$ct('Nombre','Name')?> *</span><input name="name" value="<?=$ce($item['name'])?>" maxlength="120" required></label><label class="switch-line"><input type="checkbox" name="active" value="1" <?=$item['active']?'checked':''?>><span class="switch-control"></span><span class="switch-label-text"><?=$ct('Activo','Active')?></span></label><div class="full"><button type="submit" class="primary" data-zynko-tone="primary"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> <?=$ct('Guardar','Save')?></button></div></form>
     <?php else:?><p><?=$ct('Administrado en el catálogo de soluciones.','Managed in the solutions catalog.')?></p><?php endif;?>
    </details><?php endforeach;?></section>

@@ -372,7 +372,7 @@ $incidentAlerts=json_decode((string)($model['incident_alerts']??''),true)?:[];
             <small><?=$mt('Última','Last')?> <?=$mh($monitor['checked_at']??'—')?> · <?=$mt('Próxima','Next')?> <?=$mh($monitor['next_check_at'])?> UTC</small>
             <small><?=$mt('Disponibilidad por muestras','Sample availability')?> <?=$monitor['availability']===null?'—':$mh($monitor['availability']).'%'?></small></div><?php endif?>
             <div class="user-action-wrap">
-              <button type="button" class="soft user-action-toggle" aria-expanded="false"><i class="fa-solid fa-list-check"></i> <?=$mt('Acciones','Actions')?> <i class="fa-solid fa-chevron-down action-chevron"></i></button>
+              <button type="button" class="soft user-action-toggle" aria-expanded="false"><i class="fa-solid fa-gear"></i> <?=$mt('Acciones','Actions')?> <i class="fa-solid fa-chevron-down action-chevron"></i></button>
               <div class="user-action-menu">
                 <?php foreach([
                   [$url('history',['monitor_history'=>$id]),'fa-eye',$mt('Detalle e historial','Details and history')],

@@ -67,7 +67,7 @@ $opportunityForm=static function(array $item)use($ct,$ce,$hidden,$states,$client
   </form>
   <?php else:foreach($clientProducts as $product):if(!in_array((int)$product['id'],array_map('intval',$clientProfile['interests']),true))continue;?><span class="ui-badge muted"><?=$ce($product['name'])?></span><?php endforeach;endif;?>
  </section>
- <section class="panel spaced"><h3><i class="fa-solid fa-briefcase" aria-hidden="true"></i> <?=$ct('Oportunidades comerciales','Sales opportunities')?></h3>
+ <section class="panel spaced" id="client-opportunities"><h3><i class="fa-solid fa-briefcase" aria-hidden="true"></i> <?=$ct('Oportunidades comerciales','Sales opportunities')?></h3>
   <?php if($clientWrite&&!$archived):?><details><summary><i class="fa-solid fa-plus" aria-hidden="true"></i> <?=$ct('Nueva oportunidad','New opportunity')?></summary><?php $opportunityForm([]);?></details><?php endif;?>
   <?php foreach($clientProfile['opportunities'] as $item):?>
   <details class="client-opportunity"><summary><b><?=$ce($item['title'])?></b> <span class="ui-badge <?=$item['state']==='won'?'success':($item['state']==='lost'?'danger':'muted')?>"><?=$ct(...$states[$item['state']])?></span><small><?=$ce(implode(' · ',array_filter([$item['product_name'],$item['agent_name'],$item['tentative_date']])))?></small></summary>

@@ -21,14 +21,14 @@ $subscriptionText = htmlspecialchars(zynkoUiText($statusLabel), ENT_QUOTES, 'UTF
 ?>
 <div class="aside-company">
     <div class="aside-company-card">
-        <div class="aside-company-heading" title="<?=$companyText?>">
+        <div class="aside-company-heading" data-sidebar-tooltip title="<?=$companyText?>">
             <i class="aside-company-symbol fa-solid fa-building" aria-hidden="true"></i>
             <div class="aside-company-identity">
                 <small><?=$institutional?(($lang??'es')==='en'?'Institutional company':'Empresa institucional'):zynkoUiText('Empresa actual')?></small>
                 <b><?=$companyText?></b>
             </div>
         </div>
-        <div class="aside-company-subscription" title="<?=$planText?> · <?=$subscriptionText?>">
+        <div class="aside-company-subscription" data-sidebar-tooltip title="<?=$planText?> · <?=$subscriptionText?>">
             <div class="aside-company-plan">
                 <i class="fa-solid <?=$institutional?'fa-shield-halved':'fa-layer-group'?>" aria-hidden="true"></i>
                 <b><?=$planText?></b>
@@ -38,7 +38,7 @@ $subscriptionText = htmlspecialchars(zynkoUiText($statusLabel), ENT_QUOTES, 'UTF
                 <span><?=$subscriptionText?></span>
             </span>
         </div>
-        <?php if($institutional):?><small class="aside-institutional-note"><i class="fa-solid fa-infinity" aria-hidden="true"></i> <?=($lang??'es')==='en'?'All modules and channels':'Todos los módulos y canales'?></small><?php endif?>
+        <?php if($institutional):$allAccess=($lang??'es')==='en'?'All modules and channels':'Todos los módulos y canales';?><small class="aside-institutional-note" data-sidebar-tooltip title="<?=$allAccess?>"><i class="fa-solid fa-infinity" aria-hidden="true"></i> <span><?=$allAccess?></span></small><?php endif?>
     </div>
-    <small class="app-version"><i class="fa-solid fa-code-branch" aria-hidden="true"></i> ZYNKO v<?=htmlspecialchars($appVersion)?></small>
+    <small class="app-version" data-sidebar-tooltip title="ZYNKO v<?=htmlspecialchars($appVersion,ENT_QUOTES)?>"><i class="fa-solid fa-code-branch" aria-hidden="true"></i> <span>ZYNKO v<?=htmlspecialchars($appVersion)?></span></small>
 </div>

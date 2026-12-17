@@ -58,13 +58,10 @@ final class ZynkoServiceMonitor
     public function run(bool $sendNotifications = true, bool $allowRecovery = true): array
     {
         $lock=$this->pdo->query("SELECT GET_LOCK('zynko_service_monitor_run',0)");
-        if((int)$lock->fetchColumn()!==1){
-            $counts=['up'=>0,'degraded'=>0,'down'=>0,'inactive'=>0];$services=[];
-            foreach($this->currentStates() as $state){
-                $services[]=$this->service($state['service_key'],$state['service_name'],$state['current_status'],$state['detail']??'');
-                $counts[$state['current_status']]=($counts[$state['current_status']]??0)+1;
-            }
-            return ['services'=>$services,'changes'=>[],'counts'=>$counts,'checked_at'=>date('Y-m-d H:i:s')];
+        $acquired=$lock->fetchColumn();
+        if($acquired===false||$acquired===null)throw new RuntimeException('No se pudo verificar el bloqueo del monitor.');
+        if((int)$acquired===0){
+            return ['services'=>[],'changes'=>[],'counts'=>[],'checked_at'=>null,'skipped'=>true,'alerts'=>null];
         }
         try{return $this->runLocked($sendNotifications,$allowRecovery);}
         finally{$this->pdo->query("SELECT RELEASE_LOCK('zynko_service_monitor_run')");}
@@ -86,7 +83,7 @@ final class ZynkoServiceMonitor
         }
         if ($wsInitialDown) {
             usleep(700000);
-            $confirmed = $this->probeServices();
+            $confirmed = $this->probeServices(true);
             foreach ($confirmed as $confirmation) {
                 if ($confirmation['key'] !== 'websocket') continue;
                 foreach ($services as &$svc) {
@@ -124,8 +121,7 @@ final class ZynkoServiceMonitor
         }
 
         // Autorrecuperación: si WebSocket está caído, intenta levantarlo y espera
-        // hasta 10 segundos. Luego vuelve a sondear TODOS los servicios para dejar
-        // persistido el estado final y registrar la transición DOWN -> UP.
+        // hasta 10 segundos. Solo repite WebSocket para registrar su transición final.
         $manualStop = is_file($this->root . '/storage/websocket.manual-stop');
         if ($allowRecovery && !$manualStop && !is_file($this->root . '/storage/websocket.systemd') && ($settings['monitor_auto_recover_ws'] ?? '1') === '1') {
             $wsDown = false;
@@ -142,7 +138,7 @@ final class ZynkoServiceMonitor
                     $deadline = microtime(true) + 10.0;
                     do {
                         usleep(500000);
-                        $after = $this->probeServices();
+                        $after = $this->probeServices(true);
                         $wsUp = false;
                         foreach ($after as $svc) {
                             if ($svc['key'] === 'websocket' && $svc['status'] === 'up') {
@@ -151,7 +147,12 @@ final class ZynkoServiceMonitor
                             }
                         }
                         if ($wsUp || microtime(true) >= $deadline) {
-                            $services = $after;
+                            if($after){
+                                foreach($services as &$service){
+                                    if($service['key']==='websocket')$service=$after[0];
+                                }
+                                unset($service);
+                            }
                             break;
                         }
                     } while (true);
@@ -175,6 +176,7 @@ final class ZynkoServiceMonitor
             }
         }
 
+        $alerts=null;
         if ($sendNotifications && ($settings['monitor_enabled'] ?? '1') === '1' && $changes) {
             $notifyRecovery = ($settings['monitor_notify_recovery'] ?? '1') === '1';
             $relevant = array_values(array_filter($changes, static function(array $change) use ($notifyRecovery): bool {
@@ -182,7 +184,7 @@ final class ZynkoServiceMonitor
                 return !in_array($change['new'], ['up','inactive'], true);
             }));
             if ($relevant) {
-                $this->sendSummary($services, $relevant, $settings);
+                $alerts=$this->sendSummary($services, $relevant, $settings);
             }
         }
 
@@ -193,10 +195,12 @@ final class ZynkoServiceMonitor
             'changes' => $changes,
             'counts' => $counts,
             'checked_at' => date('Y-m-d H:i:s'),
+            'skipped' => false,
+            'alerts' => $alerts,
         ];
     }
 
-    private function probeServices(): array
+    private function probeServices(bool $onlyWebSocket=false): array
     {
         $services = [];
         $operationPending=ZynkoWebSocketRuntime::operationPending($this->root);
@@ -210,6 +214,8 @@ final class ZynkoServiceMonitor
         if(!$operationPending&&!ZynkoWebSocketRuntime::operationPending($this->root)&&$before===ZynkoWebSocketRuntime::read($this->root))$services[] = $this->service('websocket', 'WebSocket · Tiempo real',
             ($ws['status']??'')==='ok'?'up':(($localWs['status']??'')==='ok'?'degraded':'down'),
             (string)($ws['detail']??'Sin diagnóstico WebSocket.'));
+
+        if($onlyWebSocket)return $services;
 
         $db = $healthMap['db'] ?? [];
         $services[] = $this->service('database', 'Base de datos', (($db['status'] ?? '') === 'ok') ? 'up' : 'down', (string)($db['detail'] ?? 'Sin diagnóstico de base de datos.'));
@@ -262,8 +268,8 @@ final class ZynkoServiceMonitor
         }
         $widgetEnabled=$this->scalar("SELECT COUNT(*) FROM webchat_widgets WHERE tenant_id=? AND enabled=1",[$this->platformTenantId])>0;
         $webchat=$widgetEnabled?$this->httpFunctional($base,'webchat'):['status'=>'inactive','detail'=>'El Widget está desactivado por configuración.'];
-        return [$this->service('api','API de ZYNKO',$api['status'],$api['detail']),
-            $this->service('nivo_webchat','NIVO Web Chat',$webchat['status'],$webchat['detail'])];
+        return [$api+['key'=>'api','name'=>'API de ZYNKO'],
+            $webchat+['key'=>'nivo_webchat','name'=>'NIVO Web Chat']];
     }
 
     public function checkIntegrationApi(string $credential): array
@@ -335,7 +341,7 @@ final class ZynkoServiceMonitor
         curl_setopt_array($ch,$request+[
             CURLOPT_PROTOCOLS=>CURLPROTO_HTTPS,CURLOPT_PROXY=>'',CURLOPT_FOLLOWLOCATION=>false,
             CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,
-            CURLOPT_TIMEOUT=>5,CURLOPT_CONNECTTIMEOUT=>3,
+            CURLOPT_TIMEOUT=>8,CURLOPT_CONNECTTIMEOUT=>3,
             CURLOPT_USERAGENT=>'ZYNKO-Service-Monitor',CURLOPT_HTTPHEADER=>$headers,
             CURLOPT_WRITEFUNCTION=>static function($handle,string $part)use(&$body):int{
                 if(strlen($body)+strlen($part)>32768)return 0;
@@ -343,23 +349,40 @@ final class ZynkoServiceMonitor
             },
         ]);
         curl_exec($ch);
-        $errno=curl_errno($ch);$code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);unset($ch);
-        if($errno||$code===0)return ['status'=>'down','stage'=>'connectivity','detail'=>'Conectividad: no se completó HTTPS con certificado válido (cURL '.$errno.'). Revisa DNS, red y CA.'];
-        if($code>=500||$code===404)return ['status'=>'down','stage'=>'functional','http_status'=>$code,'detail'=>'Disponibilidad funcional: HTTP '.$code.'. Revisa la ruta, PHP y las tablas requeridas.'];
-        if(!$configured)return ['status'=>'degraded','stage'=>'configuration','http_status'=>$code,'detail'=>'HTTPS disponible (HTTP '.$code.'). Configura la credencial dedicada en Monitoreo operativo y alertas.'];
+        $errno=curl_errno($ch);
+        $code=(int)curl_getinfo($ch,CURLINFO_RESPONSE_CODE);
+        $elapsed=(int)round(1000*curl_getinfo($ch,CURLINFO_TOTAL_TIME));
+        $tls=curl_getinfo($ch,CURLINFO_APPCONNECT_TIME_T)>0;
+        $tcp=curl_getinfo($ch,CURLINFO_CONNECT_TIME_T)>0;
         $data=json_decode($body,true);
+        unset($ch);
+        $metrics=['elapsed_ms'=>$elapsed,'http_status'=>$code,'curl_errno'=>$errno];
+        if($errno===CURLE_OPERATION_TIMEDOUT){
+            $stage=$tls?($code?'response_body':'response_wait'):($tcp?'tls_handshake':'connectivity');
+            $phase=match($stage){'response_body'=>'recepción del cuerpo HTTPS','response_wait'=>'espera de la respuesta HTTPS',
+                'tls_handshake'=>'negociación TLS',default=>'resolución o conexión TCP'};
+            return $metrics+['status'=>'down','stage'=>$stage,'detail'=>'Tiempo agotado durante '.$phase.' (cURL 28, '.$elapsed.' ms).'];
+        }
+        if($errno||$code===0){
+            $stage=$tls?'response_body':'connectivity';
+            return $metrics+['status'=>'down','stage'=>$stage,'detail'=>'No se completó el intercambio HTTPS (cURL '.$errno.', '.$elapsed.' ms).'];
+        }
+        if($code>=500||$code===404)return $metrics+['status'=>'down','stage'=>'functional','detail'=>'Disponibilidad funcional: HTTP '.$code.'. Revisa la ruta, PHP y las tablas requeridas.'];
+        if(!$configured)return $metrics+['status'=>'degraded','stage'=>'configuration','detail'=>'HTTPS disponible (HTTP '.$code.'). Configura la credencial dedicada en Monitoreo operativo y alertas.'];
+        if($code===429)return $metrics+['status'=>'degraded','stage'=>'rate_limit','detail'=>'HTTPS disponible. La API limitó las solicitudes de esta credencial (HTTP 429).'];
         if(in_array($code,[401,403],true)){
             $auth=$code===401||($data['error']['code']??'')==='NATIVE_INSTALLATION_DENIED';
-            return ['status'=>'degraded','stage'=>$auth?'authentication':'permissions','http_status'=>$code,
+            return $metrics+['status'=>'degraded','stage'=>$auth?'authentication':'permissions',
                 'detail'=>$path!==null?($auth?'Firma, vigencia o IP de la instalación rechazada.':'Empresa, módulo o sitio sin autorización para el sondeo.')
                     :('HTTPS disponible. Acceso rechazado (HTTP '.$code.'). Revisa la credencial y sus permisos.')];
         }
-        if($path!==null&&$code===424)return ['status'=>'degraded','stage'=>'functional','http_status'=>$code,'detail'=>'No hay una fuente aprobada y lista en Facturación.'];
+        if($path!==null&&$code===424)return $metrics+['status'=>'degraded','stage'=>'functional','detail'=>'No hay una fuente aprobada y lista en Facturación.'];
         if($code!==200||($data['ok']??false)!==true||($data['data']['probe']??'')!==$service
             ||(int)($data['data']['tenant_id']??0)!==$this->platformTenantId){
-            return ['status'=>'degraded','stage'=>'functional','http_status'=>$code,'detail'=>'HTTPS disponible. Resultado funcional inesperado (HTTP '.$code.'). Revisa la versión y la empresa asignada.'];
+            return $metrics+['status'=>'degraded','stage'=>'functional','detail'=>'HTTPS disponible. Resultado funcional inesperado (HTTP '.$code.'). Revisa la versión y la empresa asignada.'];
         }
-        return ['status'=>'up','stage'=>'functional','http_status'=>$code,'detail'=>'HTTPS válido, autorización aceptada y lectura funcional comprobada.'];
+        if($elapsed>=5000)return $metrics+['status'=>'degraded','stage'=>'latency','detail'=>'Autorización y lectura funcional comprobadas con latencia alta ('.$elapsed.' ms).'];
+        return $metrics+['status'=>'up','stage'=>'functional','detail'=>'HTTPS válido, autorización aceptada y lectura funcional comprobada ('.$elapsed.' ms).'];
     }
 
     private function scalar(string $sql, array $params = []): int
@@ -415,11 +438,11 @@ final class ZynkoServiceMonitor
         return ['attempted'=>$code!==6,'ok'=>$code===0,'detail'=>trim(implode("\n",$out))];
     }
 
-    private function sendSummary(array $services, array $changes, array $settings): void
+    private function sendSummary(array $services, array $changes, array $settings): bool
     {
         $to = trim((string)($settings['monitor_email'] ?? ''));
         if (!filter_var($to, FILTER_VALIDATE_EMAIL)) $to = $this->platformAdminEmail();
-        if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return;
+        if (!filter_var($to, FILTER_VALIDATE_EMAIL)) return false;
 
         // A run may capture a fall and recovery in its own recovery cycle.
         // Use the FINAL measured status, not a historical transition, for the
@@ -457,19 +480,24 @@ final class ZynkoServiceMonitor
         $lines[] = '';
         $lines[] = 'Revisión: ' . date('d/m/Y H:i:s') . '.';
         try {
-            (new NotificationService($this->pdo, $this->root))->sendAdministrativeEvent(
+            $result=(new NotificationService($this->pdo, $this->root))->sendAdministrativeEvent(
                 $this->platformTenantId,
                 $to,
                 $title,
                 implode("\n", $lines),
                 ['page'=>'settings','event'=>'service_monitor','changes'=>$changes]
             );
+            if(empty($result['success']))return false;
             $keys = array_column($changes, 'key');
             if ($keys) {
                 $marks = implode(',', array_fill(0, count($keys), '?'));
                 $this->pdo->prepare("UPDATE service_monitor_state SET last_notified_at=NOW() WHERE service_key IN ($marks)")->execute($keys);
             }
-        } catch (Throwable $e) {}
+            return true;
+        } catch (Throwable $e) {
+            error_log('ZYNKO service monitor alert: '.get_class($e));
+            return false;
+        }
     }
 
     private function platformAdminEmail(): string

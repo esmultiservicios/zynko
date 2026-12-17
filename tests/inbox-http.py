@@ -31,6 +31,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--php", required=True)
     parser.add_argument("--navigation-only", action="store_true")
+    parser.add_argument("--mobile-pending", action="store_true")
+    parser.add_argument("--service-monitor-qa", metavar="OPENSSL")
+    parser.add_argument("--monitor-docs-only", action="store_true")
     parser.add_argument("--mail-center", action="store_true")
     parser.add_argument("--email-api", action="store_true")
     parser.add_argument("--phase-one-docs", action="store_true")
@@ -45,6 +48,7 @@ def main():
     parser.add_argument("--composer-visual", action="store_true")
     parser.add_argument("--composer-regression", action="store_true")
     parser.add_argument("--inbox-views", action="store_true")
+    parser.add_argument("--premium-layout", action="store_true")
     parser.add_argument("--phase-one-docs-only", action="store_true")
     parser.add_argument("--email-api-visual-only", action="store_true")
     parser.add_argument("--list-only",action="store_true")
@@ -75,11 +79,11 @@ def main():
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
-    if args.composer_close or args.composer_visual or args.composer_regression or args.inbox_views:
+    if args.composer_close or args.composer_visual or args.composer_regression or args.inbox_views or args.premium_layout:
         args.inline_composer = True
     if args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
         sys.stdout.reconfigure(encoding="utf-8")
-    args.navigation_only |= args.mail_center
+    args.navigation_only |= args.mail_center or args.mobile_pending
     args.phase_one_docs |= args.phase_one_docs_only
     args.email_api |= args.email_api_visual_only or args.phase_one_docs
     args.nivo_native_turn |= args.nivo_universal
@@ -211,7 +215,7 @@ def main():
                 (app / "bin").mkdir()
                 shutil.copy(ROOT / "bin/inbox-recover-clock.php", app / "bin")
                 shutil.copy(ROOT / "bin/inbox-followups.php", app / "bin")
-            if args.api_rotation or args.navigation_only or args.email_api or args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
+            if args.api_rotation or args.navigation_only or args.service_monitor_qa or args.email_api or args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
                 shutil.copy(ROOT/"bin/security-preflight.php",app/"bin")
                 shutil.copy(ROOT/"composer.lock",app)
             if args.inline_composer:
@@ -270,7 +274,7 @@ def main():
                 f'WS_HOST="127.0.0.1"\nWS_PORT="{ws_port}"\nWS_PUBLIC_URL="ws://127.0.0.1:{ws_port}/"\n'
                 'ZYNKO_TRUSTED_HTTPS_PROXIES="127.0.0.1"\nZYNKO_PLATFORM_TENANT_ID="1"\nZYNKO_INSTITUTIONAL_TENANT_UUID="db3ff951-e88a-4631-a664-0321dfa24982"\n',
                 encoding="utf-8")
-            if args.api_rotation or args.navigation_only or args.email_api or args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
+            if args.api_rotation or args.navigation_only or args.service_monitor_qa or args.email_api or args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
                 with env_file.open("a") as cfg:
                     cfg.write(f'ZYNKO_TOTP_KEY="{secrets.token_hex(32)}"\n')
             if args.threads:
@@ -427,6 +431,10 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                         return subprocess.check_output([args.php, *params], cwd=app,
                             env=app_env, input=None if stdin is None else stdin.encode()).decode()
 
+                    if args.monitor_docs_only:
+                        print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--service-monitor"),flush=True)
+                        return
+
                     if args.consumer_adapters:
                         consumer.prepare(path)
                     if args.outgoing_events:
@@ -442,7 +450,7 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                     else:
                         templates = None
 
-                    if args.navigation_only or args.email_api or args.nivo_native_turn or args.webchat_universal or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
+                    if args.navigation_only or args.service_monitor_qa or args.email_api or args.nivo_native_turn or args.webchat_universal or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
                         if args.webchat_universal:
                             sql("""ALTER TABLE webchat_installations DROP INDEX uq_widget_domain, DROP COLUMN application_code,
                                 DROP COLUMN profile_json, ADD UNIQUE INDEX uq_widget_domain(widget_id,domain);
@@ -461,10 +469,29 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8")
                         print(result.stdout,flush=True)
                         result.check_returncode()
+                        if args.service_monitor_qa:
+                            import runpy
+                            runpy.run_path(str(ROOT/"tests/service-monitor-qa.py"))["check"](
+                                sql, run_qa, app, address, args.service_monitor_qa)
+                            print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--service-monitor"),flush=True)
+                            return
                         if args.webchat_delta_only and not args.clients_commercial:
                             pass
                         elif args.inline_composer:
                             import runpy
+                            if args.premium_layout:
+                                if not args.edge:
+                                    parser.error("--premium-layout requires --edge")
+                                sql("""INSERT INTO channels(id,tenant_id,uuid,type,name,status,external_account_id,external_phone_id,settings_json)
+                                    VALUES(4,1,UUID(),'whatsapp','Coexistence QA','disconnected','100000003','100000004',JSON_OBJECT('provider_mode','meta_coexistence'));""")
+                                subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+                                    input=json.dumps({"password":password,"premiumLayout":True,"premiumLayoutBaseline":bool(args.revision),
+                                        "inlineComposer":True}),text=True,check=True,timeout=240)
+                                assert sql("SELECT COUNT(*) FROM channels WHERE id=4 AND tenant_id=1 AND status='disconnected'")=="1"
+                                print("OK Coexistence validation without a stored token preserves disconnected status",flush=True)
+                                if not args.revision:
+                                    print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--premium-layout"),flush=True)
+                                return
                             if args.inbox_views:
                                 runpy.run_path(str(ROOT/"tests/inbox-views-qa.py"))["check"](origin,sql,password,run_qa,app,args.edge,args.evidence,args.baseline)
                                 print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--inbox-views"),flush=True)
@@ -560,7 +587,9 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                             if args.mail_center:
                                 print(run_qa("-d","display_errors=1",str(ROOT/"tests/mail-center-qa.php")),flush=True)
                             subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
-                                input=json.dumps({"password":password,"navigationOnly":not args.mail_center,"mailCenter":args.mail_center}),text=True,check=True,timeout=220)
+                                input=json.dumps({"password":password,"navigationOnly":"mobile-pending" if args.mobile_pending else not args.mail_center,"mailCenter":args.mail_center}),text=True,check=True,timeout=220)
+                            if args.mobile_pending:
+                                return
                     elif args.session_only:
                         import array
                         import math

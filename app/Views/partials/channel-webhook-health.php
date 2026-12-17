@@ -30,7 +30,8 @@ try{
         (SELECT MAX(m.sent_at) FROM conversations c JOIN messages m ON m.tenant_id=c.tenant_id AND m.conversation_id=c.id
           WHERE c.tenant_id=ch.tenant_id AND c.channel_id=ch.id AND m.direction='out' AND m.status IN ('sent','delivered','read')) AS outbound_at
         FROM channels ch LEFT JOIN channel_webhook_health h ON h.tenant_id=ch.tenant_id AND h.channel_id=ch.id
-        WHERE ch.tenant_id=? AND ch.type IN ('whatsapp','messenger') AND ch.status<>'disconnected'
+        WHERE ch.tenant_id=? AND ch.type IN ('whatsapp','messenger')
+          AND (ch.status<>'disconnected' OR JSON_UNQUOTE(JSON_EXTRACT(ch.settings_json,'$.provider_mode'))='meta_coexistence')
           AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(ch.settings_json,'$.provider_mode')),'meta_cloud')<>'qr_bridge'
         ORDER BY ch.id DESC LIMIT 30");
     $whQuery->execute([(int)$_SESSION['user']['tenant_id']]);
@@ -68,13 +69,15 @@ try{
         <h3><?=$whEscape($wh['name'])?></h3><p><?=$whEscape($whReason)?></p>
         <dl>
             <dt><?=$whText('Acceso comercial','Commercial access')?></dt><dd><?=zynkoPlanAllowsChannel($zynkoPlanContext,$wh['bound_type'])?$whText('Autorizado','Authorized'):$whText('Excluido · channel_plan','Excluded · channel_plan')?></dd>
-            <dt><?=$whText('Proveedor','Provider')?></dt><dd><?=$wh['token_expires_at']&&strtotime($wh['token_expires_at'])<=time()?$whText('Credencial vencida. Reconecte.','Expired credential. Reconnect.'):$whEscape($wh['status'])?></dd>
+            <dt><?=$whText('Estado local','Local status')?></dt><dd><?=$whEscape(zynkoUiText($statusLabels[$wh['status']]??'Estado no disponible'))?></dd>
+            <dt><?=$whText('Vigencia de la credencial guardada','Stored credential validity')?></dt>
+            <dd><?=$wh['token_expires_at']?$whEscape($wh['token_expires_at']):$whText('Sin vencimiento informado','No expiry reported')?></dd>
             <dt><?=$whText('Extremo a extremo','End to end')?></dt><dd><?=$whText('Confirme entrada y respuesta entregada en Bandeja. Si hay rechazo, revise permisos y suscripción de la página.','Confirm inbound and delivered reply in Inbox. Check permissions and Page subscription if rejected.')?></dd>
             <dt><?=$whText('Conectividad entrante','Inbound connectivity')?></dt>
             <dd><?=$wh['last_received_at']?$whText('Se recibió un evento firmado.','Signed event received.'):$whText('Sin evidencia de recepción','No receipt evidence')?></dd>
             <dt><?=$whText('Último webhook','Last webhook')?></dt><dd><?=$whEscape($wh['last_received_at']??'—')?><?=!empty($wh['last_received_at'])?' UTC':''?></dd>
             <dt><?=$whText('Último mensaje entrante','Latest incoming message')?></dt><dd><?=$whEscape($wh['inbound_at']??'—')?></dd>
-            <dt><?=$whText('Último mensaje saliente','Latest outgoing message')?></dt><dd><?=$whEscape($wh['outbound_at']??'—')?></dd>
+            <dt><?=$whText('Último saliente registrado','Latest recorded outbound')?></dt><dd><?=$whEscape($wh['outbound_at']??'—')?></dd>
             <dt><?=$whText('Último evento procesado','Last processed event')?></dt><dd><?=$whEscape($wh['last_processed_at']??'—')?><?=!empty($wh['last_processed_at'])?' UTC':''?></dd>
             <dt>HTTP</dt><dd><?=$whEscape($wh['last_http']??'—')?></dd>
             <dt><?=$whText('Procesados / omitidos / rechazados','Processed / skipped / rejected')?></dt>

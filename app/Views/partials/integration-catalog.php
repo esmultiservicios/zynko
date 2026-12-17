@@ -67,7 +67,7 @@ foreach(IntegrationConnections::CATALOG as $product=>[,,$state]){
         <div class="ic-catalog-actions">
             <?php if($central&&$state!=='future'):?>
             <div class="user-action-wrap">
-                <button type="button" class="user-action-toggle" aria-haspopup="menu" aria-expanded="false"><i class="fa-solid fa-list-check" aria-hidden="true"></i><span><?=$it('Acciones','Actions')?></span><i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button>
+                <button type="button" class="user-action-toggle" aria-haspopup="menu" aria-expanded="false"><i class="fa-solid fa-gear" aria-hidden="true"></i><span><?=$it('Acciones','Actions')?></span><i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button>
                 <div class="user-action-menu" role="menu">
                     <button type="button" role="menuitem" data-ic-command="catalog" data-product="<?=$product?>" data-enabled="<?=$enabled?'0':'1'?>">
                         <i class="fa-solid <?=$enabled?'fa-ban':'fa-circle-check'?>" aria-hidden="true"></i>

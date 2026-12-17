@@ -19,6 +19,9 @@
 
 ## Diseño
 
+- Mantener la navegación administrativa en un solo menú lateral. En escritorio contraído mostrar solo iconos, con nombres accesibles. Mantener fijos el logotipo, el único control de expansión y el bloque institucional. Desplazar solo los módulos y reservar espacio para su scrollbar turquesa de 4 px.
+- En Bandeja, conservar montados la conversación, sus borradores y Cliente 360° al cambiar visibilidad. El estado accesible de cada control debe coincidir con el panel que realmente se muestra. Expandir/Restaurar conserva la selección de paneles. Usar verde para Asignar, violeta para Transferir, ámbar para Expandir/Restaurar y el botón turquesa con ajustes y flecha para Acciones. Mostrar solo capacidades de comunicación implementadas y autorizadas.
+
 - Reutilizar la identidad, tokens y componentes ZYNKO en claro y oscuro. Usar el mismo encabezado, cuerpo ajustable y pie compacto de los modales oficiales. Cerrar con X, Cancelar o ESC según el flujo. El clic fuera no debe cerrar modales.
 - Usar Input Group con segmentos reales, campo de 42–44 px y padding de 12 px. Separar iconos de texto, mantener etiquetas visibles y marcar campos requeridos con asterisco rojo.
 - Aplicar 8 px entre acciones independientes, 12–16 px entre campos y 16–24 px entre secciones. Reutilizar las clases de espaciado de ZYNKO y mantener unidos los segmentos intencionales de Input Group.
@@ -101,6 +104,8 @@
 
 - Reutilizar las secciones de información, credenciales, ajustes avanzados y conectividad. En estos formularios, usar altura común de 40 px para campos, Select2 y controles integrados. Conservar una sola región desplazable y las acciones persistentes. Las pantallas de NIVO Web Chat y correo reutilizan la altura de los controles propios de configuración.
 - Validar las configuraciones nuevas o con credenciales modificadas mediante el servicio existente. Separar autorización e identidad verificadas de una prueba real de mensajería. Conservar la configuración ante fallos. Cualquier alta o cambio de webhook requiere una acción explícita cuando altera la configuración del proveedor.
+- En Coexistencia, usar la misma versión Graph que Embedded Signup para comprobar WABA, número, permisos y suscripción por lectura. Un rechazo del diagnóstico no cambia el estado local. Mostrar la etapa y el error saneado únicamente al rol autorizado. Comparar la actividad firmada por separado de la ventana de atención.
+- Una reautorización de Coexistencia iniciada en un canal existente debe quedar ligada a su empresa, WABA, Phone Number ID y aplicación durante todo el flujo. Verificar el acceso a la cuenta de mensajería por separado del acceso a la cuenta de WhatsApp y de la suscripción al webhook. Añadir un socio solo con evidencia de que un portafolio distinto requiere ese acceso.
 - Reutilizar el diálogo de identidad con foco en la contraseña, Enter en entradas de credenciales, Tab y Shift + Tab, Escape cuando se admite y un solo envío durante la validación. Excluir textarea, editores enriquecidos, Select2 abiertos y confirmaciones destructivas sin entrada de credenciales. Mantener Enter y Ctrl + Enter en el editor de Bandeja según sus preferencias.
 
 ## Directorios de trabajo y entrega

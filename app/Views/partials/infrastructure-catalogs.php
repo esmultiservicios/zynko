@@ -66,7 +66,7 @@ $catalogFilters=static function(string $omit='')use($catalogQueries,$mh):void{
                 </div>
               </div>
               <div class="user-action-wrap">
-                <button type="button" class="soft user-action-toggle" aria-expanded="false"><i class="fa-solid fa-list-check" aria-hidden="true"></i> <?=$mt('Acciones','Actions')?> <i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button>
+                <button type="button" class="soft user-action-toggle" aria-expanded="false"><i class="fa-solid fa-gear" aria-hidden="true"></i> <?=$mt('Acciones','Actions')?> <i class="fa-solid fa-chevron-down action-chevron" aria-hidden="true"></i></button>
                 <div class="user-action-menu">
                   <?php foreach([
                     ['detail','fa-eye',$mt('Ver detalle','View details'),$mt('Consultar los datos guardados.','View saved details.')],

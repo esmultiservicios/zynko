@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const [edge, origin, evidence] = process.argv.slice(2);
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder, channelPremium, threads, threadsCatalog, outgoingEvents, navigationOnly, mailCenter, emailApiVisual, nivoPresence, nivoUniversal, webchatUniversal, clientsCommercial, whatsAppFactor, inlineComposer, composerClose, composerVisual, inboxViewsVisual } = JSON.parse(input);
+const { password, incoming, echoes, sessionKey, listOnly, mediaOnly, sample, realAudio, composeMedia, noticeReply, reminder, channelPremium, threads, threadsCatalog, outgoingEvents, navigationOnly, mailCenter, emailApiVisual, nivoPresence, nivoUniversal, webchatUniversal, clientsCommercial, whatsAppFactor, inlineComposer, composerClose, composerVisual, inboxViewsVisual, premiumLayout, premiumLayoutBaseline } = JSON.parse(input);
 const profile = await mkdtemp(join(tmpdir(), 'zynko-edge-'));
 const browser = spawn(edge, ['--headless=new', '--no-first-run', '--no-proxy-server',
     '--disable-background-networking', '--disable-extensions', '--disable-breakpad',
@@ -71,8 +71,8 @@ try {
         const id = ++next;
         const timer = setTimeout(() => {
             tasks.delete(id);
-            reject(Error('DevTools timeout: ' + method));
-        }, nivoUniversal?30000:15000);
+            reject(Error('DevTools timeout: ' + method + (method==='Page.navigate' ? ' ' + new URL(params.url).search : '')));
+        }, nivoUniversal||navigationOnly?30000:15000);
         tasks.set(id, { resolve, reject, timer });
         ws.send(JSON.stringify({ id, method, params }));
     });
@@ -85,7 +85,7 @@ try {
     const navigate = path => command('Page.navigate', { url: origin + path });
     await command('Runtime.enable');
     await command('Network.enable');
-    if(navigationOnly||mailCenter||emailApiVisual||nivoUniversal)await command('Network.setBlockedURLs',{urls:['https://*']});
+    if(navigationOnly||mailCenter||emailApiVisual||nivoUniversal||premiumLayout)await command('Network.setBlockedURLs',{urls:['https://*']});
     await command('Page.enable');
     if(webchatUniversal){
         await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
@@ -194,6 +194,131 @@ try {
         throw Error('QA_WHATSAPP_FACTOR_COMPLETE');
     }
     await waitFor("location.search.includes('dashboard') && document.readyState === 'complete'", 'authenticated dashboard');
+    if(premiumLayout){
+        const metrics=(width,height=920)=>command('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<761});
+        const capture=async name=>{
+            if(!evidence)return;
+            await mkdir(evidence,{recursive:true});
+            await writeFile(join(evidence,name+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        };
+        if(premiumLayoutBaseline){
+            for(const width of [1440,390]){
+                await metrics(width);
+                await navigate('?page=inbox&conversation=1');
+                await waitFor("document.readyState==='complete' && !!document.querySelector('#messageForm .zynko-rte-editor')",'baseline Inbox');
+                if(width===1440){
+                    await capture('antes-menu-expandido-1440');
+                    await evaluate("document.querySelector('#sideCollapse').click()");
+                    await waitFor("document.body.classList.contains('sidebar-collapsed')",'baseline collapsed');
+                    await capture('antes-menu-contraido-1440');
+                }else await capture('antes-bandeja-390');
+            }
+            if(errors.length)throw Error(errors.join('\n'));
+            console.log('OK authenticated baseline screenshots');
+            throw Error('QA_PREMIUM_LAYOUT_COMPLETE');
+        }
+        const panelIds=['inboxListPanel','inboxChatPanel','inboxClientPanel'];
+        const controls=['list','chat','client'];
+        const rendered=id=>`document.getElementById(${JSON.stringify(id)})?.getClientRects().length>0`;
+        const change=name=>evaluate(`document.querySelector('.inbox-panel-control[data-inbox-toggle="${name}"]').click(); true`);
+        const mask=()=>evaluate(`[${panelIds.map(rendered).join(',')}].reduce((n,x,i)=>n+(x?1<<i:0),0)`);
+        const layout=async expected=>{
+            await waitFor(`[${panelIds.map(rendered).join(',')}].reduce((n,x,i)=>n+(x?1<<i:0),0)===${expected}`,'panel mask '+expected);
+            const state=await evaluate("Array.from(document.querySelectorAll('.inbox-panel-control'),b=>b.getAttribute('aria-expanded')==='true')");
+            if(state.some((visible,i)=>visible!==Boolean(expected&1<<i)))throw Error('Panel label differs from rendered viewport '+expected);
+        };
+        const ready=()=>waitFor("document.readyState==='complete' && !!document.querySelector('#inboxChatPanel .zynko-rte-editor')",'Inbox loaded');
+        await metrics(1440);
+        await navigate('?page=inbox&conversation=1');
+        await ready();
+        const filters="document.querySelector('[data-inbox-toggle=filters]')";
+        await evaluate(`if(${filters}.getAttribute('aria-expanded')==='true') ${filters}.click()`);
+        await layout(7);
+        const formats=[['[data-rte-cmd=strikeThrough]','~Formato QA~'],
+            ['[data-rte-block=BLOCKQUOTE]','> Formato QA'],['[data-rte-block=PRE]','```Formato QA```']];
+        for(const [button,expected] of formats){
+            const value=await evaluate(`(()=>{
+                const editor=document.querySelector('#inboxChatPanel .zynko-rte-editor');
+                editor.textContent='Formato QA';editor.focus();
+                const range=document.createRange();range.selectNodeContents(editor);
+                getSelection().removeAllRanges();getSelection().addRange(range);
+                document.querySelector('#messageForm ${button}').click();
+                return document.getElementById('messageInput').value.trim();
+            })()`);
+            if(value!==expected)throw Error('Unexpected composer format '+button+': '+value);
+        }
+        await evaluate("document.querySelector('#inboxChatPanel .zynko-rte-editor').textContent=''");
+        await evaluate("document.querySelector('#inboxChatPanel .zynko-rte-editor').focus()");
+        await command('Input.insertText',{text:'Borrador QA Premium'});
+        for(let target=0;target<8;target++){
+            const current=await mask();
+            for(let i=0;i<3;i++)if((current^target)&1<<i)await change(controls[i]);
+            await layout(target);
+        }
+        await change('client');
+        await layout(3);
+        await evaluate("document.querySelector('#chatExpandBtn').click()");
+        await layout(2);
+        await capture('bandeja-expandida-1440');
+        await evaluate("document.querySelector('#chatExpandBtn').click()");
+        await layout(3);
+        await change('client');
+        await layout(7);
+        if(!await evaluate("document.querySelector('#messageInput').value==='Borrador QA Premium' && document.querySelector('#messageForm [name=conversation_id]').value==='1'"))throw Error('Draft or conversation lost');
+        await evaluate("document.querySelector('#sideCollapse').click()");
+        await waitFor("document.body.classList.contains('sidebar-collapsed') && document.querySelector('#sideCollapse').getAttribute('aria-expanded')==='false'",'collapsed');
+        for(const height of [1000,530]){
+            await metrics(1440,height);
+            await waitFor('innerHeight==='+height,'sidebar geometry');
+            const state=await evaluate("(()=>{const rail=document.querySelector('#sidebar'), nav=rail.querySelector('nav'), item=nav.querySelector('a'), icon=item.querySelector('span').getBoundingClientRect();return {overflow:nav.scrollHeight>nav.clientHeight,gap:nav.getBoundingClientRect().right-icon.right,hidden:Array.from(rail.querySelectorAll('nav a b,.aside-company-identity,.aside-company-plan,.aside-company-status span,.app-version span,.aside-institutional-note span')).every(e=>e.getClientRects().length===0)}})()");
+            if(state.overflow!==(height===530)||state.gap<7||!state.hidden)throw Error('Sidebar overflow, spacing or text '+JSON.stringify(state));
+        }
+        await metrics(1440);
+        await navigate('?page=clients');
+        await waitFor("!!document.querySelector('.client-workspace') && document.body.classList.contains('sidebar-collapsed')",'rail persisted outside Inbox');
+        await evaluate("document.querySelector('[data-menu=channels]').focus();document.querySelector('[data-menu=channels]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));true");
+        await waitFor("!!document.querySelector('#flyout.open a')",'collapsed submenu');
+        await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true");
+        await navigate('?page=inbox&conversation=1');await ready();
+        await capture('bandeja-menu-contraido-1440');
+        await evaluate("document.querySelector('#sideCollapse').click()");
+        for(const theme of ['light','dark']){
+            await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
+            for(const width of [320,390,820,1440,1920]){
+                await metrics(width);
+                await navigate('?page=inbox&conversation=1');await ready();
+                if(width===820){
+                    await layout(3);
+                    await change('client');await layout(7);await capture('cliente360-tablet-'+theme);
+                    await evaluate("document.querySelector('.inbox-client-close').click()");await layout(3);
+                }
+                if(width<761){
+                    await waitFor("document.querySelector('.inbox-layout')?.dataset.phoneView==='chat'",'phone conversation');
+                    await evaluate("document.querySelector('.phone-chat-nav button:last-child').click()");
+                    await waitFor(rendered('inboxClientPanel'),'phone Client 360');
+                    await evaluate("document.querySelector('.phone-info-back').click()");
+                }
+                const bounds=await evaluate("(()=>{const form=document.querySelector('#messageForm'),r=form.getBoundingClientRect();return [...form.querySelectorAll('button,textarea,.zynko-rte-editor')].filter(el=>el.getClientRects().length&&!el.closest('[hidden]')).map(el=>[el.id||el.className,el.getBoundingClientRect()]).filter(([,box])=>box.width>0&&(box.left<r.left-1||box.right>r.right+1)).map(([label])=>label)})()");
+                if(bounds.length)throw Error('Composer control overflow '+width+' '+theme+' '+bounds);
+                if(await evaluate("document.querySelector('button.chat-communication')!==null"))throw Error('Unavailable call controls exposed');
+                await capture('bandeja-'+theme+'-'+width);
+            }
+        }
+        await metrics(390);
+        for(const [path,name] of [['?page=clients','directorio'],['?page=clients&view=agenda','seguimientos'],['?page=clients&view=catalog','catalogo'],['?page=channels','canales']]){
+            await navigate(path);
+            await waitFor("document.readyState==='complete' && !!document.querySelector('.client-workspace,#channel-directory')",name);
+            await capture(name+'-390');
+        }
+        const button="[data-channel-type=whatsapp] .channel-validate[data-id='4']";
+        await waitFor(`!!document.querySelector(${JSON.stringify(button)})`,'Coexistence QA validation');
+        await evaluate(`document.querySelector(${JSON.stringify(button)}).click()`);
+        await waitFor("Array.from(document.querySelectorAll('[data-meta-validation]')).some(node=>node.dataset.metaValidation===String(4)&&node.open)",'local diagnostic shown');
+        if(await evaluate("document.body.textContent.includes('QA secreto ajeno')"))throw Error('Cross-tenant fixture exposed');
+        if(errors.length)throw Error(errors.join('\n'));
+        console.log('OK Edge 320/390/820/1440/1920 light and dark, 8 panel states, sidebar overflow and persistence, CRM, Coexistence validation');
+        throw Error('QA_PREMIUM_LAYOUT_COMPLETE');
+    }
     if(inboxViewsVisual){
         await navigate('?page=inbox&conversation=2');
         await waitFor("!!document.querySelector('#messageForm .zynko-rte-editor')",'inbox composer');
@@ -430,7 +555,7 @@ try {
                 expression:"window.ZynkoComposeFiles.saveDraft(document.querySelector('#messageForm'))",
                 awaitPromise:true,returnByValue:true
             });
-            if(saved.exceptionDetails||!saved.result.value)throw Error('Draft retry failed');
+            if(saved.exceptionDetails||!saved.result.value)throw Error('Draft retry failed: '+(saved.exceptionDetails?.exception?.description||saved.exceptionDetails?.text||'no revision'));
             await navigate('?page=inbox&conversation=2');
             await waitFor("document.querySelector('#chatFile')?.files.length===2 && document.querySelector('#messageInput')?.value.includes('QA texto recuperado')",'recovered text, PDF and audio after reload');
             await evaluate("document.querySelector('.inbox-stage-card.is-voice .av-bar button').click()");
@@ -647,12 +772,38 @@ try {
         if(errors.length)throw Error(errors.join('\n'));
         throw Error('QA_MAIL_CENTER_COMPLETE');
     }
+    if(navigationOnly==='mobile-pending'){
+        await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+        for(const [route,key] of [['settings#identity','settings'],['incidents','platform'],['documentation','help']]){
+            await navigate('?page='+route);
+            await waitFor(`document.readyState==='complete' && document.querySelector('#sidebar nav .active')?.dataset.menu===${JSON.stringify(key)}`,key);
+            if(evidence){await mkdir(evidence,{recursive:true});await writeFile(join(evidence,key+'-390.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));}
+        }
+        await navigate('?page=inbox&conversation=2');
+        await waitFor("!!window.ZynkoComposeFiles && !!document.querySelector('#messageForm .zynko-rte-editor')",'composer');
+        await evaluate(`(()=>{const editor=document.querySelector('#messageForm .zynko-rte-editor'), files=new DataTransfer();
+            files.items.add(new File(['%PDF-1.4 QA solo vista previa'],'Factura.pdf',{type:'application/pdf'}));
+            editor.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:files}));})()`);
+        await waitFor("document.querySelector('.inbox-stage-card')?.textContent.includes('Factura.pdf')",'prepared PDF');
+        await command('Emulation.setDeviceMetricsOverride',{width:390,height:480,deviceScaleFactor:1,mobile:true});
+        const bounds=`(()=>{const form=document.querySelector('#messageForm');const r=form.querySelector('.composer-send-btn').getBoundingClientRect();
+            const channel=form.querySelector('.inbox-compose-channel > summary').getBoundingClientRect();
+            const head=document.getElementById('inboxConversationHeader').getBoundingClientRect();
+            return {width:innerWidth,height:innerHeight,channelTop:channel.top,headerBottom:head.bottom,sendWidth:r.width,sendRight:r.right,sendBottom:r.bottom};})()`;
+        try{
+            await waitFor(`(b=>b.height===480 && b.channelTop>=b.headerBottom-1 && b.sendWidth>0 && b.sendRight<=b.width && b.sendBottom<=b.height+1)(${bounds})`,
+                'channel and send visible above virtual keyboard');
+        }catch(error){throw Error(error.message+' '+JSON.stringify(await evaluate(bounds)));}
+        if(evidence)await writeFile(join(evidence,'adjunto-teclado-390.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
+        console.log('OK pending mobile navigation and composer with prepared PDF and simulated keyboard');
+        throw Error('QA_NAVIGATION_COMPLETE');
+    }
     if(navigationOnly){
         const groups=['dashboard','inbox','clients','channels','chatbot','webchat','automations','integrations',
                       'reports','billing','settings','platform','help'];
         const routes=[
             ['inicio','dashboard','dashboard'],['bandeja','inbox&conversation=1','inbox'],
-            ['clientes','inbox#contact-directory','clients'],['comunicaciones','channels','channels'],
+            ['clientes','clients','clients'],['comunicaciones','channels','channels'],
             ['nivo','chatbot','chatbot'],['webchat','webchat','webchat'],
             ['automatizacion','chatbot#conversation-flows','automations'],
             ['integraciones','integrations#api-credentials','integrations'],
@@ -1572,7 +1723,7 @@ try {
     }
     if(errors.length)throw Error(errors.join('\n'));
 } catch (error) {
-    if(!['QA_MEDIA_COMPLETE','QA_EVENTS_COMPLETE','QA_NAVIGATION_COMPLETE','QA_THREADS_CATALOG_COMPLETE','QA_MAIL_CENTER_COMPLETE','QA_EMAIL_API_VISUAL_COMPLETE','QA_NIVO_PRESENCE_COMPLETE','QA_NIVO_UNIVERSAL_COMPLETE','QA_WEBCHAT_UNIVERSAL_COMPLETE','QA_CLIENTS_COMMERCIAL_COMPLETE','QA_WHATSAPP_FACTOR_COMPLETE','QA_INLINE_COMPOSER_COMPLETE'].includes(error.message)){console.error(error);process.exitCode=1;}
+    if(!['QA_MEDIA_COMPLETE','QA_EVENTS_COMPLETE','QA_NAVIGATION_COMPLETE','QA_THREADS_CATALOG_COMPLETE','QA_MAIL_CENTER_COMPLETE','QA_EMAIL_API_VISUAL_COMPLETE','QA_NIVO_PRESENCE_COMPLETE','QA_NIVO_UNIVERSAL_COMPLETE','QA_WEBCHAT_UNIVERSAL_COMPLETE','QA_CLIENTS_COMMERCIAL_COMPLETE','QA_WHATSAPP_FACTOR_COMPLETE','QA_INLINE_COMPOSER_COMPLETE','QA_PREMIUM_LAYOUT_COMPLETE'].includes(error.message)){console.error(error);process.exitCode=1;}
 } finally {
     // Close the complete browser before deleting the profile, including Chromium's child processes.
     if (command && ws?.readyState === WebSocket.OPEN) {
@@ -1590,4 +1741,4 @@ try {
     await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 }
 // Some Edge builds leave the DevTools socket referenced after closing the browser.
-if(nivoPresence||nivoUniversal||webchatUniversal||clientsCommercial||whatsAppFactor||inlineComposer||inboxViewsVisual)process.exit(process.exitCode??0);
+if(nivoPresence||nivoUniversal||webchatUniversal||clientsCommercial||whatsAppFactor||inlineComposer||inboxViewsVisual||premiumLayout)process.exit(process.exitCode??0);

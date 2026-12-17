@@ -246,16 +246,21 @@ def close_gaps(fields,request,csrf,pdf,png,sql,app,run_qa,edge,evidence,root,ori
     # Browser discards the audio and PDF. Restage a fresh fixture to test reference promotion.
     current=json.loads(draft("read")[2])["data"]
     if current["files"]:
-        assert json.loads(draft("save",revision=current["revision"])[2])["ok"]
+        cleared=json.loads(draft("save",revision=current["revision"])[2])
+        assert cleared["ok"],cleared
+        current=cleared["data"]
     asset=secrets.token_hex(16)
-    revision=prepare(asset)["data"]["revision"]
+    registered=prepare(asset,current["revision"])
+    assert registered["ok"],registered
+    revision=registered["data"]["revision"]
     before={file.name for file in previous.iterdir()}
     result=json.loads(fields("?page=inbox",dict(action="message_send",csrf=csrf,conversation_id=2,
         body="QA referencias persistentes",draft_revision=revision,send_request=str(uuid.uuid4())))[2])
     assert result["ok"],result
     assert before=={file.name for file in previous.iterdir()}
-    assert not json.loads(draft("read")[2])["data"]["files"]
-    leased=prepare(secrets.token_hex(16))
+    sent_draft=json.loads(draft("read")[2])["data"]
+    assert not sent_draft["files"]
+    leased=prepare(secrets.token_hex(16),sent_draft["revision"])
     assert leased["ok"],leased
     journal=app/"storage/tmp/inbox-uploads"
     stale=journal/("thumb-"+"a"*32+".png");stale.write_bytes(b"temporary")

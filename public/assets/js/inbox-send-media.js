@@ -1,6 +1,14 @@
 (() => {
   const t = zynkoUiLang;
   const form = () => document.getElementById('messageForm');
+  const wideFormat=matchMedia('(min-width:1300px)');
+  function syncFormat(target){
+    const toggle=target?.querySelector('[data-compose-format]');
+    if(!toggle)return;
+    const open=target.dataset.formatChoice?target.dataset.formatChoice==='open':wideFormat.matches;
+    target.classList.toggle('compose-format-open',open);
+    toggle.setAttribute('aria-expanded',String(open));
+  }
   const categories = {
     image:[ 'fa-image','Imágenes','Images' ], video:[ 'fa-video','Videos','Videos' ],
     audio:[ 'fa-headphones','Audio','Audio' ], document:[ 'fa-file-lines','Documentos','Documents' ],
@@ -63,6 +71,10 @@
     if(active&&!active.form.isConnected)close();
     const current=form();
     restoreDraft(current);
+    if(current&&!current.dataset.formatInitialized){
+      current.dataset.formatInitialized='1';
+      syncFormat(current);
+    }
     const mic=current?.querySelector('[data-inbox-record]');
     if(mic) {
       const hidden = !recordType(capabilities(current));
@@ -615,8 +627,8 @@
     const format=event.target.closest('[data-compose-format]');
     if(format){
       const target=format.form;const opening=!target.classList.contains('compose-format-open');
-      target.classList.toggle('compose-format-open',opening);
-      format.setAttribute('aria-expanded',String(opening));
+      target.dataset.formatChoice=opening?'open':'closed';
+      syncFormat(target);
       if(expanded){expanded.setAttribute('aria-expanded','false');expanded.focus({preventScroll:true});}
       return;
     }
@@ -639,10 +651,11 @@
       window.ZynkoFocusInboxEditor?.({form:target});
       return;
     }
-    const trigger=event.target.closest('#attachBtn,[data-inbox-record],[data-compose-image]');
-    if(trigger?.matches('[data-compose-image]')){
+    const trigger=event.target.closest('#attachBtn,[data-inbox-record],[data-compose-image],[data-compose-document]');
+    if(trigger?.matches('[data-compose-image],[data-compose-document]')){
+      const format=trigger.hasAttribute('data-compose-image')?'image':'document';
       event.preventDefault();open(trigger);
-      if(active?.caps.formats.image)choose('image');
+      if(active?.caps.formats[format])choose(format);
       return;
     }
     if(trigger){event.preventDefault();if(active?.trigger===trigger&&modal.dataset.presentation==='popover'){close();return;}open(trigger,trigger.hasAttribute('data-inbox-record'));}
@@ -676,6 +689,8 @@
   viewport?.addEventListener('resize',fitComposer,{passive:true});
   document.addEventListener('focusin',fitComposer);
   document.addEventListener('focusout',()=>requestAnimationFrame(fitComposer));
+  wideFormat.addEventListener('change',()=>syncFormat(form()));
+  syncFormat(form());
   restoreDraft(form());
   const mic=form()?.querySelector('[data-inbox-record]');
   if(mic)mic.hidden=!recordType(capabilities(form()));

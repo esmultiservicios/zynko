@@ -6,13 +6,14 @@ final class AttachmentMime
 {
     public static function file(string $path): string
     {
-        if (!is_file($path) || !is_readable($path)) return 'application/octet-stream';
+        if (!is_file($path)) return 'application/octet-stream';
         if (class_exists('finfo')) {
-            return (new finfo(FILEINFO_MIME_TYPE))->file($path) ?: 'application/octet-stream';
+            // Use the actual content read. The Windows permission probe can disagree with Fileinfo.
+            return @(new finfo(FILEINFO_MIME_TYPE))->file($path) ?: 'application/octet-stream';
         }
         $size = filesize($path);
         if ($size === false || $size < 1 || $size > 20 * 1024 * 1024) return 'application/octet-stream';
-        $bytes = file_get_contents($path);
+        $bytes = @file_get_contents($path);
         return $bytes === false ? 'application/octet-stream' : self::fallback($bytes);
     }
 

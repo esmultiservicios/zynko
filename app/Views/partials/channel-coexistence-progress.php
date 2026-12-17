@@ -38,8 +38,11 @@ $lifecycle = $rowSettings['coexistence_lifecycle'] ?? [];
         <small><?=zynkoUiText('Lotes por procesar')?> · <?=(int)($syncJobs['queued']??0)?>
             · <?=zynkoUiText('Lotes con incidencias')?> · <?=(int)($syncJobs['blocked']??0)?></small>
     <?php endif;?>
-    <?php if(in_array($status,['warning','disconnected'],true)&&!empty($lifecycle['event'])):?>
-        <small><?=zynkoUiText('Revisa WhatsApp Business y valida la autorización del canal existente.')?></small>
+    <?php if(!empty($lifecycle['event'])):?>
+        <small><?=$linkText('Último cambio comunicado por Meta','Latest account change reported by Meta')?> ·
+            <?=htmlspecialchars((string)$lifecycle['event'])?>
+            <?php if(!empty($lifecycle['time'])):?> · <?=gmdate('Y-m-d H:i:s',(int)$lifecycle['time'])?> UTC<?php endif?>
+            <?php if(!empty($lifecycle['reason'])):?> · <?=htmlspecialchars((string)$lifecycle['reason'])?><?php endif?></small>
     <?php endif;?>
 </div>
 

@@ -346,14 +346,14 @@ final class NivoEngine
             $scan=['consulted'=>0];
             $contextTopic=$inheritsTopic?$result['topic']:'';
             $ranked=$words?self::rankedKnowledge($pdo,$tenantId,implode(' ',$words),$words,3,$scopeId,$scan,$eligible,$contextTopic,$moduleId,$publicSite):[];
-            if(!$ranked&&$inheritsTopic&&!$selected&&$previousTopic!==''&&$moduleId===null&&$publicSite===null){
+            if($inheritsTopic&&!$selected&&$previousTopic!==''&&$moduleId===null&&$publicSite===null){
                 $topicWords=self::expandedWords(self::knowledgeTerms($previousTopic));
                 if($topicWords){
                     $guideOnly=static fn(array $row):bool=>str_starts_with((string)$row['source_ref'],NivoDocumentationSources::PREFIX)
                         &&NivoDocumentationSources::matchesLanguage($row,$english)
                         &&self::norm((string)$row['name'])===self::norm($previousTopic);
-                    $ranked=self::rankedKnowledge($pdo,$tenantId,$previousTopic,$topicWords,1,null,$scan,$guideOnly);
-                    if($ranked)$words=$topicWords;
+                    $guide=self::rankedKnowledge($pdo,$tenantId,$previousTopic,$topicWords,1,null,$scan,$guideOnly);
+                    if($guide){$ranked=$guide;$words=$topicWords;}
                 }
             }
             if(isset($scan['error']))return array_replace($result,['status'=>'retrieval_error']);
@@ -386,8 +386,10 @@ final class NivoEngine
                 }else{
                     $reply=self::relevantExcerpt(strip_tags((string)$best['content']),$words,$limit);
                 }
+                $approvedGuide=str_starts_with((string)$best['source_ref'],NivoDocumentationSources::PREFIX);
+                $answerTopic=$approvedGuide&&($result['topic']===''||($scope===null&&$subject===''))?$best['name']:$result['topic'];
                 if($reply!=='')return array_replace($result,[
-                    'topic'=>$result['topic']!==''?$result['topic']:(str_starts_with((string)$best['source_ref'],NivoDocumentationSources::PREFIX)?$best['name']:''),
+                    'topic'=>$answerTopic,
                     'reply'=>$reply,'status'=>'answered','source'=>'knowledge-entity:'.$best['name'],
                     'sources'=>array_map(static fn(array $row):array=>['id'=>(int)$row['id'],'name'=>mb_substr((string)$row['name'],0,180),'type'=>'knowledge'], $ranked),
                 ]);

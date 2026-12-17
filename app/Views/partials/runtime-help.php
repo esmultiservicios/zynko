@@ -25,8 +25,8 @@ $runtimeText=static fn(string $es,string $en):string=>htmlspecialchars(zynkoLang
     'As the institutional owner, open Incident Center → Operational monitoring and alerts → Settings. Create a dedicated key in Integrations with a connected channel, an expiry date and only health:read. Save it and select Test API. Select an authorized HTTPS NIVO site, save it and select Test NIVO. Saving the site replaces the private token. Revoking invalidates the NIVO token or dedicated API key and disables legacy environment fallback. HTTP 401 means rejected authentication, 403 means insufficient permission or an unauthorized installation, and an HTTPS failure or HTTP 5xx requires an availability check.'
 )?></p>
 <p><?=$runtimeText(
-    'En WEB01, systemd supervisa WebSocket y ejecuta publicaciones. El Cron de Service Monitor conserva sus comprobaciones y alertas. Para diagnosticar las sondas desde consola, usa el PHP del proyecto con bin/service-monitor.php --functional-only. No instales una tarea adicional para reiniciar WebSocket.',
-    'On WEB01, systemd supervises WebSocket and executes deployments. Service Monitor Cron retains its scheduled checks and alerts. For CLI probe diagnostics, use the project PHP with bin/service-monitor.php --functional-only. Do not add a separate job to restart WebSocket.'
+    'En WEB01, systemd supervisa WebSocket y ejecuta publicaciones. El Cron de Service Monitor conserva sus comprobaciones y alertas. Para diagnosticar las sondas desde consola, usa el PHP del proyecto con bin/service-monitor.php --functional-only. Revisa etapa, HTTP, cURL y duración. Una ejecución solapada no produce una muestra.',
+    'On WEB01, systemd supervises WebSocket and executes deployments. Service Monitor Cron retains its scheduled checks and alerts. For CLI probe diagnostics, use the project PHP with bin/service-monitor.php --functional-only. Review the stage, HTTP status, cURL code and elapsed time. An overlapping run does not create a sample.'
 )?></p>
 
 <b><?=$runtimeText('Inventario de monitoreo institucional','Institutional monitoring inventory')?></b>

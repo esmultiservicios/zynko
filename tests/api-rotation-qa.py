@@ -14,11 +14,13 @@ from urllib.parse import urlencode
 
 
 @contextmanager
-def tls_origin(path, openssl, backends, consumer_mode=False):
+def tls_origin(path, openssl, backends, consumer_mode=False, monitor_delay=None):
     cert, key = path / "tls.crt", path / "tls.key"
     config = path / "openssl.cnf"
     config.write_text("[req]\ndistinguished_name=dn\n[dn]\n", encoding="ascii")
     names = "DNS:zynko.test,DNS:zynkocloud.app" if consumer_mode else "DNS:zynko.test"
+    if monitor_delay is not None:
+        names += ",IP:127.0.0.1"
     subprocess.run([openssl, "req", "-config", str(config), "-x509", "-newkey", "rsa:2048", "-nodes",
         "-subj", "/CN=zynko.test", "-addext", "subjectAltName="+names,
         "-days", "2", "-keyout", str(key), "-out", str(cert)],
@@ -45,6 +47,8 @@ def tls_origin(path, openssl, backends, consumer_mode=False):
                 request.request(self.command, self.path, payload if self.command == "POST" else None, headers)
                 result = request.getresponse()
                 content = result.read()
+                if monitor_delay is not None:
+                    monitor_delay()
                 if consumer_mode and self.headers.get("User-Agent") == "Zynko-QA-Lose-Ack" and result.status == 202:
                     self.send_response(502)
                     self.send_header("Content-Length", "0")
@@ -57,7 +61,11 @@ def tls_origin(path, openssl, backends, consumer_mode=False):
                 self.send_header("Content-Length", str(len(content)))
                 self.end_headers()
                 if self.command != "HEAD":
-                    self.wfile.write(content)
+                    try:
+                        self.wfile.write(content)
+                    except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
+                        if monitor_delay is None:
+                            raise
             finally:
                 request.close()
 
@@ -68,7 +76,8 @@ def tls_origin(path, openssl, backends, consumer_mode=False):
         thread = Thread(target=proxy.serve_forever, daemon=True)
         thread.start()
         try:
-            yield f"https://zynko.test:{proxy.server_port}/", ssl.create_default_context(cafile=str(cert))
+            host = "127.0.0.1" if monitor_delay is not None else "zynko.test"
+            yield f"https://{host}:{proxy.server_port}/", ssl.create_default_context(cafile=str(cert))
         finally:
             proxy.shutdown()
             thread.join()

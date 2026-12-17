@@ -542,11 +542,15 @@ class ZynkoCpanelDeployment
             if($ok){
                 $assetHelper=$this->live.'/app/Support/InboxAssets.php';
                 if(is_file($assetHelper)){
-                    require_once $assetHelper;
-                    $versionHash=InboxAssets::version($this->live);
+                    // A failed release can restore a different helper at the same path.
+                    // Read each installed revision in an isolated process, free of PHP class and static state.
+                    $inventory=$this->required([PHP_BINARY,'-r',
+                        'require $argv[1]."/app/Support/InboxAssets.php"; echo json_encode([InboxAssets::version($argv[1]),InboxAssets::hashes($argv[1])], JSON_THROW_ON_ERROR);',
+                        $this->live],'inventario instalado de Bandeja');
+                    [$versionHash,$hashes]=json_decode($inventory,true,512,JSON_THROW_ON_ERROR);
                     if(($data['inbox_assets']??null)!==$versionHash)
                         throw new RuntimeException('La sonda HTTPS de PHP no confirma el conjunto instalado de Bandeja.');
-                    foreach(InboxAssets::hashes($this->live) as $path=>$hash){
+                    foreach($hashes as $path=>$hash){
                         [$status,$bytes]=$this->http('/'.$path.'?v='.$versionHash);
                         if($status!==200||!hash_equals($hash,hash('sha256',$bytes)))
                             throw new RuntimeException('El dominio sirve un recurso de Bandeja distinto al instalado: '.$path);

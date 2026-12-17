@@ -720,3 +720,6 @@ The installer records the platform tenant identifier in the private deployment c
 El [contrato de NIVO Universal](docs/CONTRATO_NIVO_CONTINUIDAD.md) describe la vinculación privada, el descubrimiento de capacidades, la consulta mediante APIs del consumidor y la continuidad entre módulos para IZZY Empresarial, Restaurante POS, CAMI, MoniSys y otras aplicaciones. Administre el acceso en **APIs e Integraciones → Conexiones → NIVO privado**.
 
 Para sitios públicos, use **NIVO Web Chat → Instalación en sitios web**. Cada instalación utiliza un código, un perfil y una selección de conocimiento público propios. El [contrato de instalación de NIVO Web Chat](docs/CONTRATO_NIVO_WEB_CHAT.md) cubre dominios, diagnóstico, Bandeja y publicación.
+### Bandeja, navegación y diagnóstico de Coexistencia
+
+Los controles de Bandeja conservan la conversación al cambiar de panel. Cliente 360° enlaza con los mismos formularios que usa el expediente comercial. En Comunicaciones, la validación de Coexistencia muestra el resultado de Meta por separado del estado local y la actividad de mensajes. [Guía de diagnóstico ES/EN](docs/WEB01-COEXISTENCIA-DIAGNOSTICO.md) · [Procedimiento de publicación](docs/CPANEL_GIT_DEPLOYMENT.md#eliminación-controlada-y-recuperación-del-publicador-web01).

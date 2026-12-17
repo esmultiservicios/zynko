@@ -1,6 +1,7 @@
 <?php
 require_once __DIR__.'/../../Support/MonitorProbeCredentials.php';
 if(!isMainOwnerOnly()||zynkoIsImpersonating()||mainTenantId(false)<1)return;
+require __DIR__.'/integration-diagnostic-labels.php';
 $trProbe=static fn(string $es,string $en):string=>htmlspecialchars(zynkoLanguage()==='en'?$en:$es,ENT_QUOTES,'UTF-8');
 $probeCsrf=htmlspecialchars(authCsrfToken(),ENT_QUOTES,'UTF-8');
 $probeSites=[];
@@ -52,11 +53,14 @@ unset($stored);
      $display=$probe==='api'?$apiKey:$probeOrigin;
      $probeConfigured=$display!=='';
      $lastProbe=$probeConfigured?($probeResults[$probe]??[]):[];
+     $verified=($lastProbe['status']??'')==='up'||($lastProbe['stage']??'')==='latency';
+     $stageLabel=$integrationStages[$lastProbe['stage']??'']??null;
  ?>
  <article class="infra-probe-card">
    <div class="infra-probe-heading"><h3><i class="fa-solid <?=$probe==='api'?'fa-cloud':'fa-comments'?>" aria-hidden="true"></i> <?=$trProbe($nameEs,$nameEn)?></h3>
      <span class="status-badge <?=($lastProbe['status']??'')==='up'?'connected':'warning'?>"><?=match(true){
       ($lastProbe['status']??'')==='up'=>$trProbe('Prueba operativa','Passed'),
+      ($lastProbe['stage']??'')==='latency'=>$trProbe('Lectura con latencia alta','Read with high latency'),
       !$probeConfigured=>$trProbe('Pendiente de configurar','Configuration pending'),
       !empty($lastProbe)=>$trProbe('Prueba no superada','Test failed'),
       default=>$trProbe('Pendiente de probar','Test pending'),
@@ -67,12 +71,15 @@ unset($stored);
      <div><dt><?=$probe==='api'?$trProbe('Credencial','Credential'):$trProbe('Sitio autorizado','Authorized site')?></dt><dd><?=htmlspecialchars($display?:'—',ENT_QUOTES,'UTF-8')?></dd></div>
      <?php if($probe==='api'&&$probeExpiry!==''):?><div><dt><?=$trProbe('Vencimiento','Expiry')?></dt><dd><?=htmlspecialchars($probeExpiry,ENT_QUOTES,'UTF-8')?></dd></div><?php endif?>
      <div><dt><?=$trProbe('Última prueba','Last test')?></dt><dd><?=htmlspecialchars((string)($lastProbe['time']??'—'),ENT_QUOTES,'UTF-8')?></dd></div>
+     <?php if($stageLabel):?><div><dt><?=$trProbe('Etapa','Stage')?></dt><dd><?=$trProbe(...$stageLabel)?></dd></div><?php endif?>
+     <?php if(isset($lastProbe['elapsed_ms'])):?><div><dt><?=$trProbe('Duración','Duration')?></dt><dd><?=(int)$lastProbe['elapsed_ms']?> ms</dd></div><?php endif?>
+     <?php if(!empty($lastProbe['curl_errno'])):?><div><dt>cURL</dt><dd><?=(int)$lastProbe['curl_errno']?></dd></div><?php endif?>
      <div><dt><?=$trProbe('Autenticación','Authentication')?></dt><dd><?=match(true){
-      ($lastProbe['status']??'')==='up'=>$trProbe('Aceptada','Accepted'),
+      $verified=>$trProbe('Aceptada','Accepted'),
       ($lastProbe['stage']??'')==='authentication'=>$trProbe('Rechazada','Rejected'),
       default=>$trProbe('Sin confirmar','Unconfirmed'),
      }?></dd></div>
-     <div><dt><?=$trProbe('Lectura funcional','Functional read')?></dt><dd><?=($lastProbe['status']??'')==='up'?$trProbe('Comprobada','Verified'):$trProbe('Sin confirmar','Unconfirmed')?></dd></div>
+     <div><dt><?=$trProbe('Lectura funcional','Functional read')?></dt><dd><?=$verified?$trProbe('Comprobada','Verified'):$trProbe('Sin confirmar','Unconfirmed')?></dd></div>
    </dl>
    <div class="zynko-settings-save-actions">
      <button class="primary" type="button" data-open="probeSetup-<?=$probe?>"><i class="fa-solid fa-gear" aria-hidden="true"></i> <?=$trProbe('Configurar','Configure')?></button>

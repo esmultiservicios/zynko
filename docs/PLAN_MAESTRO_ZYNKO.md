@@ -85,3 +85,9 @@ La API expone identidades verificadas, plantillas versionadas, correo HTML o tex
 ## Pendientes históricos
 
 Conservar el alcance y las condiciones ya registrados para NIVO IA, NIVO Web Chat, seguimiento comercial, recordatorios al responsable, 2FA WhatsApp, pagos y los demás bloques históricos. Mantener los avances del catálogo REST de plantillas y de webhooks salientes y sus validaciones externas pendientes. [Continuidad](ZYNKO-2.31.165-r12-continuidad.md) · [Plan NIVO](NIVO-MENUS-Y-CONOCIMIENTO.md) · [Plan condicional de WhatsApp](WHATSAPP-COMPARTIDO-MULTIEMPRESA.md) · [Contratos de integración](CONTRATO_INTEGRACION_APLICACIONES.md).
+## Consolidación Premium de v2.31.198
+
+- Navegación compartida con preferencia previa al render, barra compacta y desplazamiento interno de los módulos.
+- Bandeja con paneles recuperables, Cliente 360° con accesos a las mismas fichas y formularios comerciales, y editor con accesos de archivo compatibles con el canal.
+- Directorio, Seguimientos, Productos y servicios y Canales reutilizan controles Premium y estados comprobables. La validación de Coexistencia distingue el resultado de Graph, el estado local y la actividad de mensajería.
+- Pendientes externos de esta entrega. Contrastar la próxima validación del 6844 con la traza de Meta y la recepción registrada. Completar el preflight y la sonda HTTPS del SHA que se autorice en WEB01. Las capacidades de llamadas, videollamadas y compartir pantalla mantienen su planificación previa.
