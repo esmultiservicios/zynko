@@ -1208,3 +1208,11 @@ La Bandeja montaba el textarea de 202 px antes de crear el editor enriquecido al
 El contenedor administrativo usa la altura útil restante y crece con el contenido. Los KPI y las tarjetas se alinean por fila. Los controles convencionales de formulario y confirmación comparten radio, altura y espaciado.
 
 Detalle y Miniaturas cambian la presentación de los mismos registros en Directorio, Seguimientos, Productos y servicios, Canales, Usuarios, Empresas y Planes. El selector reutiliza las preferencias del usuario y el componente global de tooltip. Los filtros, permisos y acciones conservan su origen. Se mantienen los reportes, el historial técnico y la presentación especializada de Bandeja. Las guías ES/EN están en el catálogo de documentación vigente. [Publicación en WEB01](CPANEL_GIT_DEPLOYMENT.md).
+
+## 2026-12-17 · v2.31.198 · Publicador WEB01 · Incidencia abierta
+
+Activo comunicado `8cdf432`. Candidato rechazado `b2d7c555`. Los ocho recursos públicos consultados por HTTPS coincidieron con el activo. El diagnóstico anterior agrupaba diferencias de identidad y el filtro podía reservar el motivo. La causa concreta de ese intento en el servidor sigue pendiente de evidencia del ejecutor.
+
+Corrección local aceptada. Se conservan los cambios Premium. El asistente de Staging `ops/web01-verify.php` reúne la comprobación del supervisor real y la consulta del recibo tras Deploy HEAD Commit. Solo se probó de nuevo la lectura y correlación añadida, con registros sintéticos. Evidencias locales en `storage/qa-evidence/web01-supervisor/`. Sin delta SQL, eliminaciones, dependencias nuevas ni modificación de unidades. La automatización de DDL sigue desactivada. Propuesta GitHub → WEB01 pendiente de aprobación en el Plan Maestro.
+
+Siguiente paso tras aprobar y subir el nuevo SHA, seguir el [procedimiento único](CPANEL_GIT_DEPLOYMENT.md). Mantener el incidente abierto hasta verificar en WEB01 el supervisor, el recibo de publicación, los SHA, HTTPS, WSS y la aceptación del propietario. No se ha intervenido producción.

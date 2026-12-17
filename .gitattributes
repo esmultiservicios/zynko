@@ -1,0 +1,4 @@
+/bin/cpanel-deploy.sh text eol=lf
+/bin/manage-websocket.sh text eol=lf
+/bin/zynko-php.sh text eol=lf
+/tests/release-supervisor.sh text eol=lf

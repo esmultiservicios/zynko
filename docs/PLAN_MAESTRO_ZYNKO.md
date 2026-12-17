@@ -106,3 +106,14 @@ Conservar el alcance y las condiciones ya registrados para NIVO IA, NIVO Web Cha
 - Bandeja con paneles recuperables, Cliente 360° con accesos a las mismas fichas y formularios comerciales, y editor con accesos de archivo compatibles con el canal.
 - Directorio, Seguimientos, Productos y servicios y Canales reutilizan controles Premium y estados comprobables. La validación de Coexistencia distingue el resultado de Graph, el estado local y la actividad de mensajería.
 - Pendientes externos de esta entrega. Contrastar la próxima validación del 6844 con la traza de Meta y la recepción registrada. Completar el preflight y la sonda HTTPS del SHA que se autorice en WEB01. Las capacidades de llamadas, videollamadas y compartir pantalla mantienen su planificación previa.
+
+### GitHub → WEB01 · Propuesta pendiente de aprobación
+
+Conservar el flujo actual de [validación y publicación en cPanel](CPANEL_GIT_DEPLOYMENT.md). La propuesta futura tiene cuatro etapas.
+
+1. **Preparar.** GitHub valida en la rama protegida el SHA completo, las dependencias bloqueadas, el delta desde el activo, el manifiesto y las pruebas dirigidas. Registrar evidencias por SHA. Un push solo genera un candidato.
+2. **Autorizar.** El propietario aprueba el SHA exacto y la ventana. WEB01 consulta el candidato autorizado por una conexión saliente con permisos mínimos. Comparar la revisión, su ascendencia y el checkout limpio. Caducar la autorización si cambia el activo o HEAD. Mantener secretos de producción en WEB01.
+3. **Ejecutar.** Validar primero en staging la interfaz de cPanel disponible para actualizar el repositorio y solicitar Deploy HEAD Commit. Si no se acredita esa interfaz, mantener ambos botones manuales. Reutilizar el único buzón firmado, temporizador, bloqueo, respaldo y rescate actuales. Tratar un mismo intento una sola vez. Requerir aprobación separada para eliminaciones, DDL y cambios de infraestructura.
+4. **Conciliar.** Asociar SHA, ID, recibo, estado real de cPanel, activo y pruebas HTTPS/WSS. Bloquear nuevas publicaciones ante resultados inciertos. Emitir una alerta por transición, consultar el intento previo antes de reintentar y registrar la recuperación. Devolver a GitHub solo el estado y referencias saneadas.
+
+Para aprobar la automatización, demostrar primero en un entorno aislado la publicación normal, el rechazo, la interrupción y el rescate. La primera validación real en WEB01 se realiza con intervención del propietario. Esta propuesta no instala workflows ni modifica servicios, credenciales o políticas.

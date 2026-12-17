@@ -59,8 +59,11 @@ owns_pid() {
     fi
     [[ "${owner:-}" == "$EUID" ]] || return 1
     if [ -r "/proc/$pid/cmdline" ]; then
-        local command=()
-        mapfile -d '' -t command < "/proc/$pid/cmdline" || return 1
+        local command=() arg
+        while IFS= read -r -d '' arg; do
+            command+=("$arg")
+            (( ${#command[@]} <= 2 )) || return 1
+        done < "/proc/$pid/cmdline" || return 1
         [ "${#command[@]}" -eq 2 ] || return 1
         executable="${command[0]##*/}"
         args="${command[1]}"
@@ -110,10 +113,55 @@ port_listens() {
     (exec 9<>"/dev/tcp/$host/$port") >/dev/null 2>&1
 }
 
+supervisor_conflict() {
+    printf 'CONFLICT supervisor-mismatch reason=%s pid=%s main=%s\n' "$1" "$2" "$3"
+    return 5
+}
+
 is_supervised() {
+    local pid="$1" properties key value main=0 group='' state='' hierarchy controllers path member=0
+    local exe expected argv0 pinned=/opt/cpanel/ea-php85/root/usr/bin/php
+    runtime=current
     (( SYSTEMD == 0 )) && return 0
-    [[ "$1" == "$(/usr/bin/systemctl show -p MainPID --value "$UNIT")" &&
-       "/proc/$1/exe" -ef "$PHP_CLI" ]]
+    # Read one snapshot. Older systemctl versions do not implement show --value.
+    properties="$(/usr/bin/systemctl --no-pager show -p MainPID -p ActiveState -p ControlGroup "$UNIT")" ||
+        { supervisor_conflict unit-query "$pid" 0; return 5; }
+    while IFS='=' read -r key value; do
+        case "$key" in
+            MainPID) [[ "$value" =~ ^[1-9][0-9]*$ ]] && main="$value" ;;
+            ControlGroup) group="$value" ;;
+            ActiveState) state="$value" ;;
+        esac
+    done <<< "$properties"
+    [[ "$state" == active && "$main" != 0 ]] || { supervisor_conflict unit-state "$pid" "$main"; return 5; }
+    [[ "$pid" == "$main" ]] || { supervisor_conflict main-pid "$pid" "$main"; return 5; }
+    if [[ "$group" == /*/"$UNIT" && -r "/proc/$pid/cgroup" ]]; then
+        while IFS=: read -r hierarchy controllers path; do
+            if [[ "$path" == "$group" && ( "$hierarchy:$controllers" == 0: || ",$controllers," == *,name=systemd,* ) ]]; then
+                member=1
+            fi
+        done < "/proc/$pid/cgroup"
+    fi
+    (( member )) || { supervisor_conflict unit-cgroup "$pid" "$main"; return 5; }
+    owns_pid "$pid" || { supervisor_conflict process-changed "$pid" "$main"; return 5; }
+    [[ "/proc/$pid/exe" -ef "$PHP_CLI" ]] && return 0
+    exe="$(readlink "/proc/$pid/exe")" || { supervisor_conflict exe-unreadable "$pid" "$main"; return 5; }
+    expected="$(readlink -f "$pinned")" || { supervisor_conflict php-executable "$pid" "$main"; return 5; }
+    # An EasyApache package update can unlink the running inode. Only the
+    # authenticated, leased gate process may be drained, never adopted at start.
+    if [[ "$exe" == "$expected (deleted)" && "$PHP_CLI" -ef "$pinned" ]]; then
+        if [[ "$DEPLOY_CHECK" == 1 && ( "$ACTION" == status || "$ACTION" == stop ) &&
+              "$probe" == authenticated && "/proc/$pid/fd/9" -ef "$STORAGE/websocket.lease.lock" &&
+              ! -L "$STORAGE/websocket.lease.lock" ]] &&
+              IFS= read -r -d '' argv0 < "/proc/$pid/cmdline" && [[ "$argv0" == "$pinned" ]]; then
+            runtime=refresh
+            echo 'CHECK runtime=refresh'
+            return 0
+        fi
+        supervisor_conflict refresh-unverified "$pid" "$main"
+        return 5
+    fi
+    supervisor_conflict php-executable "$pid" "$main"
 }
 
 report() {
@@ -125,13 +173,15 @@ report() {
     fi
     if [ "${#pids[@]}" -eq 1 ]; then
         pid="${pids[0]}"
-        is_supervised "$pid" || { echo 'CONFLICT supervisor-mismatch'; return 5; }
+        is_supervised "$pid" || return 5
         kill -0 "$pid" 2>/dev/null || { echo 'ERROR signal-denied'; return 2; }
         if [ "$probe" = authenticated ] && port_listens; then
             daemon_php="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
             daemon_version=''
-            if [[ -n "$daemon_php" ]]; then
-                daemon_version="$("/proc/$pid/exe" -n -r 'echo PHP_VERSION;' 2>/dev/null || true)"
+            if [[ "$runtime" == current && "/proc/$pid/exe" -ef "$PHP_CLI" ]]; then
+                daemon_version="$("$PHP_CLI" -n -r 'echo PHP_VERSION;' 2>/dev/null || true)"
+            elif [[ "$runtime" == refresh ]]; then
+                daemon_php=refresh-required
             fi
             echo "RUNNING pid=$pid owner=$(id -un) host=$host port=$port php=${daemon_php:-unknown} php_version=${daemon_version:-unknown} uptime=$(ps -p "$pid" -o etime= | tr -d '[:space:]')"
             return 0
@@ -149,7 +199,7 @@ report() {
 }
 
 stop_owned() {
-    local pid
+    local pid marked=0
     inspect
     if (( ${#pids[@]} > 1 )); then echo 'CONFLICT multiple-owned-processes'; return 5; fi
     if [ "${#pids[@]}" -eq 0 ] && { port_listens || [[ "$probe" != unreachable ]]; }; then
@@ -157,11 +207,17 @@ stop_owned() {
         return 5
     fi
     if (( SYSTEMD )); then
-        for pid in "${pids[@]}"; do is_supervised "$pid" || { echo 'CONFLICT supervisor-mismatch'; return 5; }; done
-        touch "$MANUAL_STOP" || return 4
+        for pid in "${pids[@]}"; do is_supervised "$pid" || return 5; done
+        if [[ ! -e "$MANUAL_STOP" ]]; then
+            touch "$MANUAL_STOP" || return 4
+            marked=1
+        fi
     fi
     for pid in "${pids[@]}"; do
-        owns_pid "$pid" && is_supervised "$pid" && kill -TERM "$pid" || return 4
+        if ! owns_pid "$pid" || ! is_supervised "$pid" || ! kill -TERM "$pid"; then
+            if (( marked )); then rm -f -- "$MANUAL_STOP"; fi
+            return 5
+        fi
     done
     for attempt in 1 2 3 4 5 6 7 8 9 10; do
         local pending=0
@@ -187,14 +243,23 @@ start_owned() {
         SYSTEMD=1
     fi
     if (( SYSTEMD )); then
-        if report >/dev/null; then rm -f -- "$MANUAL_STOP"; return $?; fi
+        report
+        status=$?
+        case "$status" in
+            0) rm -f -- "$MANUAL_STOP"; return $? ;;
+            3|4|6) ;;
+            *) return "$status" ;;
+        esac
         rm -f -- "$MANUAL_STOP" || return 4
         local deadline=$((SECONDS + 15))
         while ((SECONDS < deadline)); do
-            if report >/dev/null; then
+            if report; then
                 (umask 077; printf '%s\n' "${pids[0]}" > "$PID_FILE") || return 4
                 touch "$MARKER" || return 4
                 return 0
+            else
+                status=$?
+                case "$status" in 3|4|6) ;; *) return "$status" ;; esac
             fi
             sleep .35
         done

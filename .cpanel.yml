@@ -2,4 +2,4 @@
 deployment:
   tasks:
     # Submit the signed HEAD and wait synchronously for the verified result from systemd.
-    - /bin/bash "$HOME/repositories/zynko/bin/cpanel-deploy.sh" --submit </dev/null
+    - /bin/bash "$HOME/repositories/zynko/bin/cpanel-deploy.sh" --submit </dev/null || exit $?

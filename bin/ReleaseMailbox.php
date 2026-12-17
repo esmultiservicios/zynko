@@ -57,32 +57,47 @@ final class ReleaseMailbox
         return $error instanceof DomainException ? self::safeMessage($error->getMessage()) : 'Error interno del ejecutor. Consulta su registro privado.';
     }
 
-    public function submit(string $sha): int
+    public function receipt(string $id): array
     {
+        if (!preg_match('/^[a-f0-9]{32}$/D',$id)) throw new DomainException('ID de publicación inválido.');
+        $file=releaseTarget($this->dir,"receipt-$id.json");
+        if (!is_file($file)) throw new DomainException('Resultado no confirmado. Falta el recibo firmado.');
+        $result=$this->read($file);
+        $request=$result[1]??null;
+        if (($result[0]??null)!=='result' || !is_array($request) || count($request)!==4
+            || !in_array($request[0]??null,['deploy','verify'],true)
+            || !is_string($request[1]??null) || !preg_match('/^[a-f0-9]{40}$/D',$request[1])
+            || ($request[2]??null)!==$id || !is_int($request[3]??null)
+            || !in_array($result[2]??null,[0,1,75],true)) throw new DomainException('Resultado ajeno o inválido.');
+        return $result;
+    }
+
+    public function submit(string $sha, Closure $confirmActive, string $operation='deploy'): int
+    {
+        if (!in_array($operation,['deploy','verify'],true)) throw new DomainException('Operación inválida.');
         if (!preg_match('/^[a-f0-9]{40}$/D', $sha)) throw new DomainException('SHA inválido.');
         $lock = $this->lock('submit');
         foreach (['request','claimed','pending'] as $name) {
             if (file_exists(releaseTarget($this->dir, $name.'.json'))) throw new DomainException('Hay una publicación o recuperación pendiente.');
         }
         $id = bin2hex(random_bytes(16));
-        $request = ['deploy', $sha, $id, time()];
+        $request = [$operation, $sha, $id, time()];
         $receipt = releaseTarget($this->dir, "receipt-$id.json");
         $this->write(releaseTarget($this->dir, 'request.json'), $request);
-        echo "ZYNKO SHA=$sha id=$id esperando al ejecutor".PHP_EOL;
+        echo "ZYNKO SHA=$sha id=$id operación=$operation esperando al ejecutor".PHP_EOL;
         $start = hrtime(true);
         while (hrtime(true) - $start < 1650e9) {
             clearstatcache();
             if (is_file($receipt)) {
-                $result=$this->read($receipt);
-                [$kind,$original,$code] = $result;
-                if ($kind !== 'result' || $original !== $request || !in_array($code,[0,1,75],true)) {
+                $result=$this->receipt($id);
+                [, $original,$code] = $result;
+                if ($original !== $request) {
                     throw new DomainException('Resultado ajeno o inválido.');
                 }
-                echo "ZYNKO SHA=$sha id=$id resultado=$code".PHP_EOL;
-                if ($code!==0) {
-                    $detail=$result[3]??null;
-                    echo 'ZYNKO diagnóstico: '.(is_string($detail)?self::safeMessage($detail):'Consulta el registro privado del ejecutor.').PHP_EOL;
-                }
+                if ($code===0 && $operation==='deploy') $confirmActive($sha);
+                $detail=$result[3]??null;
+                if ($code!==0 || is_string($detail)) echo 'ZYNKO diagnóstico: '.(is_string($detail)?self::safeMessage($detail):'Consulta el registro privado del ejecutor.').PHP_EOL;
+                echo "ZYNKO SHA=$sha id=$id resultado=$code operación=$operation".PHP_EOL;
                 return $code;
             }
             if (time() > $request[3]+65 && is_file($this->dir.'/request.json')) {
@@ -93,7 +108,7 @@ final class ReleaseMailbox
         throw new DomainException('Resultado no confirmado. Verificar recibo privado '.$id);
     }
 
-    public function consume(Closure $publish, Closure $recover): int
+    public function consume(Closure $publish, Closure $recover, Closure $verify): int
     {
         $lock = $this->lock('executor');
         $incoming = releaseTarget($this->dir, 'request.json');
@@ -113,7 +128,7 @@ final class ReleaseMailbox
         try {
             $request = $this->read($claim);
             [$kind,$sha,$id,$at] = $request;
-            if (count($request)!==4 || $kind!=='deploy' || !preg_match('/^[a-f0-9]{40}$/D',$sha)
+            if (count($request)!==4 || !in_array($kind,['deploy','verify'],true) || !preg_match('/^[a-f0-9]{40}$/D',$sha)
                 || !preg_match('/^[a-f0-9]{32}$/D',$id) || !is_int($at)) throw new DomainException('Solicitud inválida.');
         } catch (Throwable $error) {
             if (!rename($claim, $this->dir.'/rejected-'.bin2hex(random_bytes(12)))) throw new DomainException('No se pudo aislar la solicitud.');
@@ -129,9 +144,13 @@ final class ReleaseMailbox
         if (!$interrupted && $at <= time() && time()-$at <= 60) {
             try {
                 echo "ZYNKO SHA=$sha id=$id".PHP_EOL;
-                $publish($sha);
+                if ($kind==='verify') {
+                    $detail=self::safeMessage($verify($sha));
+                } else {
+                    $publish($sha);
+                    $detail=null;
+                }
                 $code = 0;
-                $detail=null;
             } catch (Throwable $e) {
                 $code = 1;
                 $detail=self::diagnostic($e);

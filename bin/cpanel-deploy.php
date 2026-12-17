@@ -59,7 +59,7 @@ class ZynkoCpanelDeployment
         }finally{fclose($lock);}
     }
 
-    public function verifySupervisor(): void
+    public function verifySupervisor(): string
     {
         $lock=fopen(releaseTarget($this->live,'storage/deployment.orchestration.lock'),'c+e');
         if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))throw new DomainException('Publicación ocupada.');
@@ -67,10 +67,11 @@ class ZynkoCpanelDeployment
             if($this->readState('pending')!==null||ZynkoMaintenanceMode::active($this->live))throw new DomainException('La comprobación requiere el sitio abierto.');
             [, $from,,, $active]=$this->identify();
             $this->contract->verify($this->policy['drain_seconds']);
-            $this->wsRequired('status');
+            $detail=$this->wsRequired('status');
             $this->verifySocket(false);
             $this->ready($from,$active['entry']??null,true);
             if((int)$this->database()->query('SELECT 1')->fetchColumn()!==1)throw new DomainException('Base no disponible.');
+            return 'Supervisor, HTTPS y WSS verificados. '.$detail;
         }finally{fclose($lock);}
     }
 
@@ -91,6 +92,7 @@ class ZynkoCpanelDeployment
         try{
             $pending=$this->readState('pending');
             if($pending!==null){
+                if($onlyRecovery&&($pending['retry_after']??0)>time())return;
                 if(!$onlyRecovery&&($this->policy['diagnose_only']??false))throw new DomainException('Diagnóstico suspendido hasta completar el rescate pendiente.');
                 $job=$this->jobPath($pending);
                 $this->currentJob=$job;
@@ -304,6 +306,38 @@ class ZynkoCpanelDeployment
         }
     }
 
+    public function confirmedActive(?string $expected=null): string
+    {
+        clearstatcache(true);
+        if(is_file(releaseTarget($this->private,'pending.json')) || ZynkoMaintenanceMode::active($this->live))
+            throw new DomainException('Hay mantenimiento o rescate pendiente.');
+        $active=$this->readState('active');
+        if(!is_string($active['sha']??null)||!preg_match('/^[a-f0-9]{40}$/D',$active['sha'])
+            || !isset($active['entry'],$active['to']))throw new DomainException('No se puede confirmar el SHA activo.');
+        $this->assertActive($active);
+        if($expected!==null&&!hash_equals($expected,$active['sha']))
+            throw new DomainException('El recibo no coincide con el SHA activo '.$active['sha'].'.');
+        return $active['sha'];
+    }
+
+    public function status(ReleaseMailbox $queue,string $id,?string $panelSha): int
+    {
+        [,[$kind,$sha],$code,$detail]=$queue->receipt($id);
+        $head=$this->candidateCommit();
+        echo "ZYNKO operación=$kind SHA=$sha id=$id recibo=$code HEAD=$head".PHP_EOL;
+        if(is_string($detail))echo 'ZYNKO diagnóstico: '.ReleaseMailbox::safeMessage($detail).PHP_EOL;
+        foreach(['request','claimed','pending'] as $name){
+            if(is_file(releaseTarget($this->private,$name.'.json')))throw new DomainException('Ejecutor ocupado: '.$name.'.');
+        }
+        $active=$this->confirmedActive();
+        echo "ZYNKO activo=$active".PHP_EOL;
+        if($panelSha!==null&& !hash_equals($active,$panelSha))throw new DomainException('Last Deployed SHA informado difiere del activo.');
+        if($kind!=='deploy')throw new DomainException('Este recibo verifica el supervisor. No acredita publicación.');
+        if($code===0&&$sha!==$active)throw new DomainException('El SHA del recibo ya no coincide con el activo.');
+        if($code===0&&$sha!==$head)throw new DomainException('El recibo corresponde a otro HEAD de Staging.');
+        return $code;
+    }
+
     protected function verifyHandlers(string $origin): void
     {
         foreach(['.htaccess','public/.htaccess'] as $path){
@@ -463,7 +497,7 @@ class ZynkoCpanelDeployment
     {
         $job=$this->jobPath($state);
         $plan=json_decode(releaseRead($job.'/release.json'),true,512,JSON_THROW_ON_ERROR);
-        if($state['phase']==='healthy'){
+        if($state['phase']==='healthy'&&$plan['phase']==='resumed'){
             $healthy=false;
             try{
                 $this->ready($state['to'],$state['entry'],$state['ws']);
@@ -490,24 +524,23 @@ class ZynkoCpanelDeployment
         }
         // Approved migrations are backward compatible. Never import a backup over later writes.
         try{
-            $db=$this->database();
-            if($state['previous_db_version']!==null){
-                $q=$db->prepare("UPDATE system_settings SET setting_value=? WHERE setting_key='app_version' AND setting_value=?");
-                $q->execute([$state['previous_db_version'],$state['to']]);
-            }
-            if($state['ws']){
-                try{$this->wsRequired('start');}catch(RuntimeException $error){
-                    // The site was originally running. Allow its existing monitor to recover it.
-                    releaseRemove(releaseTarget($this->live,'storage/websocket.manual-stop'));
-                    throw $error;
+            if($state['phase']!=='reopened'){
+                $db=$this->database();
+                if($state['previous_db_version']!==null&&$state['previous_db_version']!==$state['to']){
+                    $q=$db->prepare("UPDATE system_settings SET setting_value=? WHERE setting_key='app_version' AND setting_value=?");
+                    $q->execute([$state['previous_db_version'],$state['to']]);
                 }
+                $state['phase']='reopened';
+                $this->saveState('pending',$state);
             }
+            if($state['ws'])$this->wsRequired('start');
             $this->ready($state['from'],$state['previous_entry'],$state['ws']);
             $this->verifyStaticDelta($plan['entries'],'old');
         }catch(Throwable $error){
-            $this->log($job,'reopened_verification_pending',['reason'=>$this->reason($error)]);
-            releaseRemove($this->private.'/pending.json');
-            throw new DomainException('El sitio anterior fue reabierto. Su salud o WebSocket requiere revisión.');
+            if(!isset($state['retry_after']))$this->log($job,'reopened_verification_pending',['reason'=>$this->reason($error)]);
+            $state['retry_after']=time()+60;
+            $this->saveState('pending',$state);
+            throw new DomainException('El sitio anterior fue reabierto. Falta confirmar su salud y WebSocket.');
         }
         $this->log($job,'recovered',['duration'=>time()-$state['started']]);
         releaseRemove($this->private.'/pending.json');
@@ -714,17 +747,23 @@ class ZynkoCpanelDeployment
     protected function ws(string $action): array
     {
         [$code,$output,$diagnostic]=$this->command(['/bin/bash',$this->source.'/bin/manage-websocket.sh',$action,'--cpanel-deployment'],35);
-        preg_match_all('/^CHECK tcp=(open|closed) owned=\d+ signal=(allowed|denied|unverified) probe=[a-z_]+$/m',$output,$checks);
-        preg_match_all('/^(?:RUNNING pid=\d+|STOPPED|BROKEN|CONFLICT [a-z-]+|BUSY|ERROR [a-z-]+)/m',$output,$states);
-        $detail=implode(' ',[...$checks[0],...$states[0],$diagnostic]);
+        $detail=self::websocketDiagnostic($output,$diagnostic);
         if($this->currentJob)$this->log($this->currentJob,'websocket',['action'=>$action,'code'=>$code,'detail'=>$detail]);
         return [$code,$detail];
     }
 
-    private function wsRequired(string $action): void
+    public static function websocketDiagnostic(string $output,string $diagnostic): string
+    {
+        // Only project known protocol fields. Raw process output stays private.
+        preg_match_all('/^(?:CHECK tcp=(?:open|closed) owned=\d+ signal=(?:allowed|denied|unverified) probe=[a-z_]+$|CHECK runtime=refresh$|RUNNING pid=\d+|STOPPED|BROKEN|CONFLICT [a-z-]+(?: reason=[a-z-]+ pid=\d+ main=\d+)?|BUSY|ERROR [a-z-]+)/m',$output,$matches);
+        return str_replace('=',':',implode(' ',[...array_slice($matches[0],-5),$diagnostic]));
+    }
+
+    private function wsRequired(string $action): string
     {
         [$code,$detail]=$this->ws($action);
-        if($code!==0)throw new RuntimeException("WebSocket $action ($code) ".$detail);
+        if($code!==0)throw new DomainException("WebSocket $action ($code) ".$detail);
+        return $detail;
     }
 
     protected function command(array $args,int $timeout,?string $output=null,?array $environment=null,?string $cwd=null): array
@@ -831,7 +870,7 @@ if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;
 
 try{
     $operation=$argv[1]??'--deploy';
-    if(!in_array($operation,['--deploy','--recover','--enroll-writers','--consume','--check-executor','--check-candidate'],true))throw new DomainException('Operación de despliegue no válida.');
+    if(!in_array($operation,['--deploy','--recover','--enroll-writers','--consume','--check-executor','--check-candidate','--check-supervisor','--status'],true))throw new DomainException('Operación de despliegue no válida.');
     if(PHP_OS_FAMILY!=='Linux'||!function_exists('posix_geteuid')||posix_geteuid()===0)throw new DomainException('Ejecuta desde la cuenta cPanel de ZYNKO, sin root.');
     if(PHP_VERSION_ID<80513||PHP_VERSION_ID>=80600||realpath(PHP_BINARY)!==realpath('/opt/cpanel/ea-php85/root/usr/bin/php'))throw new DomainException('WEB01 requiere el PHP 8.5 autorizado de EasyApache.');
     $home=releasePath((string)getenv('HOME'));
@@ -844,6 +883,7 @@ try{
     $env=parse_ini_file($config,false,INI_SCANNER_RAW);
     if(!is_array($env)||rtrim((string)($env['APP_URL']??''),'/')!=='https://zynkocloud.app'||!preg_match('/^[A-Za-z0-9_]+$/D',$env['DB_DATABASE']??''))throw new DomainException('La configuración privada no corresponde a ZYNKO en WEB01.');
     $policy=json_decode(releaseRead($policyPath),true,512,JSON_THROW_ON_ERROR);
+    if($operation==='--status'&&!is_dir($home.'/credentials/zynko/releases'))throw new DomainException('Registro privado no disponible.');
     $deployment=new ZynkoCpanelDeployment($source,$live,$home,$env,$policy);
     if($operation==='--enroll-writers'){
         $limit=filter_var($argv[2]??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>175]]);
@@ -866,9 +906,14 @@ try{
             }
             return $head;
         };
-        if($operation==='--deploy'){
+        if($operation==='--status')exit($deployment->status($queue,$argv[2]??'',$argv[3]??null));
+        if(in_array($operation,['--deploy','--check-supervisor'],true)){
             if(releaseGit($source,'status','--porcelain','--untracked-files=normal')!=='')throw new DomainException('Staging contiene cambios locales.');
-            exit($queue->submit($authorizedHead()));
+            $head=$authorizedHead();
+            exit($queue->submit($head,static function(string $sha)use($deployment,$authorizedHead){
+                $deployment->confirmedActive($sha);
+                if($authorizedHead()!==$sha)throw new DomainException('HEAD cambió durante la publicación. Verifica el recibo.');
+            },$operation==='--deploy'?'deploy':'verify'));
         }
         if($operation==='--check-candidate'){
             $deployment->checkCandidate($authorizedHead());
@@ -894,7 +939,13 @@ try{
             if(!is_file($live.'/storage/websocket.systemd'))throw new DomainException('Supervisor de ZYNKO no habilitado.');
             $deployment->execute(false,$sha);
             if($policy['diagnose_only']??false)throw new DomainException('Solo diagnóstico. No se publicó.');
-        },fn()=>$deployment->execute(true,null,false)));
+            $deployment->confirmedActive($sha);
+        },fn()=>$deployment->execute(true,null,false),function(string $sha)use($deployment,$authorizedHead,$live,$policy){
+            if($authorizedHead()!==$sha||!is_file($live.'/storage/websocket.systemd'))throw new DomainException('Candidato o supervisor inválido.');
+            if($policy['drain_seconds']!==130||$policy['allow_additive']!==false||($policy['diagnose_only']??false))throw new DomainException('Revisa la política privada de WEB01.');
+            $deployment->checkCandidate($sha);
+            return $deployment->verifySupervisor();
+        }));
     }
 }catch(Throwable $error){
     $diagnostic=ReleaseMailbox::diagnostic($error);

@@ -1,3 +1,44 @@
+## WEB01 · Recuperación desde 8cdf432 · Incidencia abierta
+
+El propietario informó activo `8cdf4327972cf854457cbdd9b0e466a6f87936e9` y rechazado `b2d7c5559df89f5b5929355e26b1d4134822103a`. La lectura HTTPS del 17 de diciembre de 2026 confirmó que los ocho CSS y JS del delta coincidían con el primero. El SHA del sitio se acredita con el registro privado y el recibo firmado. Sigue pendiente obtener el resultado del supervisor real.
+
+Para este origen, el delta acumulado conserva el SQL, el manifiesto, las dependencias, las unidades y el temporizador. No requiere plan de eliminación, reinstalar systemd, modificar Cron, renovar credenciales ni aplicar los pasos históricos de actualización desde v2.31.197. Se mantienen el mantenimiento y el ciclo de parada y arranque del WebSocket supervisado que realiza el ejecutor durante la publicación normal.
+
+### Una sola secuencia para el propietario
+
+1. Antes de cambiar Staging, confirmar en cPanel que terminó el intento anterior y que no hay rescate en curso. Conservar los registros. Tras aprobar, confirmar en Git y subir el **nuevo** commit, usar **Git Version Control → ZYNKO → Update from Remote**. Abrir Terminal con la cuenta de la aplicación. El script nuevo está en el checkout, fuera del sitio publicado.
+2. Ejecutar este bloque una sola vez. El argumento es el **activo esperado**. El candidato se obtiene de HEAD.
+
+```bash
+cd "$HOME/repositories/zynko" &&
+  /opt/cpanel/ea-php85/root/usr/bin/php ops/web01-verify.php 8cdf4327972cf854457cbdd9b0e466a6f87936e9
+```
+
+3. El asistente valida la rama, la limpieza, el origen y la ascendencia. Solicita `--check-supervisor` mediante el buzón firmado y el temporizador existentes. El servicio real comprueba el candidato, los handlers, el entorno, el contrato de escritores, el esquema, el estado del daemon, la base, HTTPS y WSS. Esta comprobación crea un registro privado de tipo `verify`. No activa el candidato ni reinicia servicios. Si falla o el HEAD mostrado difiere del aprobado, detenerse.
+4. Cuando lo indique el asistente, dejar abierta la terminal y pulsar **Deploy HEAD Commit** una vez en otra pestaña. Esperar el resultado final. Pegar en la terminal el **Last Deployed SHA** completo que muestra cPanel para contrastarlo. Enter sin valor deja ese cotejo pendiente.
+5. El asistente lee únicamente el nuevo registro completo de `$HOME/credentials/zynko/releases/launcher.jsonl`, exige un solo intento con el SHA esperado y extrae automáticamente `id`, `sha` y `exit`. El registro localiza el recibo. El comando existente `--status` comprueba su firma, operación, resultado, PHP activo, ausencia de rescate y coincidencia de SHA. El valor de la pantalla de cPanel es independiente del SHA obtenido del lanzador. El ID de `verify` nunca acredita una publicación.
+6. Si se cerró Terminal o se pulsó Enter antes de finalizar, volver a ejecutar el mismo bloque sustituyendo el argumento hexadecimal por `--receipt`. Consulta solo el último intento registrado para cotejarlo con HEAD y exige que coincida. No vuelve a solicitar el despliegue. Corroborar hora, ID y **Last Deployed SHA** en cPanel. Si el último intento carece de ID, hay ambigüedad o cambió Staging, revisar el registro privado. No buscar un recibo exitoso anterior.
+
+### Rechazo y rescate
+
+| Resultado | Siguiente acción |
+| --- | --- |
+| `unit-query`, `unit-state` | El operador de WEB01 debe comprobar visibilidad de systemd y MainPID desde la unidad de publicación. |
+| `main-pid`, `unit-cgroup`, `process-changed`, procesos múltiples | Cotejar propietario, MainPID, grupo de control y ruta del servidor con la unidad. Conservar el proceso existente. Autorizar por separado cualquier intervención sobre servicios. |
+| `php-executable`, `exe-unreadable`, `refresh-unverified` | Revisar visibilidad de procfs, PHP de EasyApache y el descriptor del supervisor. Mantener el bloqueo. |
+| `runtime:refresh` | El binario anterior quedó retirado de la ruta fijada. El drenaje exige identidad, descriptor de la unidad y handshake verificados. El nuevo arranque exige el ejecutable vigente. |
+| Salida 1 o 75, falta de recibo o discrepancia de SHA | Conservar ID, hora y diagnóstico saneado. Un rechazo previo a mantenimiento conserva el sitio. Si existe rescate, dejar actuar al ejecutor. Tras reabrir, una verificación fallida queda pendiente y se reintenta al cabo de un minuto. No borrar marcadores ni restaurar la base por un error del supervisor. |
+
+Si cPanel continúa ocupado o sus datos contradicen el recibo, el administrador debe correlacionar `~/.cpanel/logs/vc_TIMESTAMP_git_deploy.log`, `~/.cpanel/logs/user_task_runner.log`, el diario de `zynko-release.service` y el evento privado `websocket` de la ventana. No editar metadatos de cPanel. Consultar la [guía de diagnóstico de Git de cPanel](https://docs.cpanel.net/knowledge-base/web-services/guide-to-git-advanced-configuration-and-troubleshooting/). El motivo histórico preciso del rechazo sigue sin confirmar.
+
+**Cierre.** Exigir salida 0 del lanzador y del recibo firmado de tipo deploy, igualdad de HEAD, activo y Last Deployed SHA, verificación HTTPS del delta y WSS, y aceptación del propietario. Si el activo no corresponde al origen esperado, detener esta secuencia y recalcular el delta.
+
+### Migraciones y automatización
+
+El planificador contrasta los hashes de `database/deployment-migrations.json`, `schema.sql` y `upgrade-omnichannel.sql`, los registros de ejecución y las estructuras exigidas, incluidas las bandejas guardadas. El manifiesto actual tiene `steps: []`. El ejecutor contempla columnas anulables e índices no únicos autorizados sobre MariaDB 10.11.20 o posterior de la serie 10.11. El perfil WEB01 requiere `allow_additive=false` y 130 segundos de drenaje. Las migraciones automáticas permanecen deshabilitadas en ese perfil. Si faltan estructuras históricas, el preflight detiene el proceso. No habilitar DDL para corregir un fallo de supervisor.
+
+**English.** After approval and push of the corrected commit, update ZYNKO staging from Remote. Run the single block above with the expected active SHA. Compare the printed HEAD with the approved revision. The signed supervisor check uses the actual service without deploying. At the prompt, use Deploy HEAD Commit once in another tab. Wait for completion and paste the full Last Deployed SHA for independent comparison. The helper automatically extracts the new request ID and SHA, then verifies the signed deployment receipt. To resume after losing the terminal, replace the hash argument with `--receipt` and cross-check the latest logged attempt. Keep the incident open until the launcher, signed result, active SHA, cPanel, HTTPS, WSS and owner acceptance agree. No schema changes or systemd reinstall are required for this delta. Automated migrations remain disabled under the current policy.
+
 ## Actualización a v2.31.198 desde v2.31.197
 
 1. Preparar el candidato separado con las dependencias bloqueadas y verificar respaldo, configuración privada y claves. Pausar escritores mediante el procedimiento vigente.
