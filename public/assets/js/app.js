@@ -165,15 +165,12 @@ function zynkoClearSentMessage(input,sentBody){
 
 }
 
-// Preferencias de interfaz por usuario: la BD es la fuente principal; localStorage queda como cache/fallback para carga inmediata.
+// Preferencias de interfaz por usuario: la BD es la fuente principal.
 const zynkoUiPrefs=(()=>{
   const server=(window.ZYNKO_UI_PREFS&&typeof window.ZYNKO_UI_PREFS==='object')?window.ZYNKO_UI_PREFS:{};
   const legacy={
     'sidebar.hidden':'zynko.sidebar.hidden',
-    'sidebar.collapsed':'zynko.sidebar.collapsed',
-    'directory.users':'zynko.directory.view.users',
-    'directory.companies':'zynko.directory.view.companies',
-    'directory.billing':'zynko.directory.view.billing'
+    'sidebar.collapsed':'zynko.sidebar.collapsed'
   };
   const saveRemote=(key,value)=>{try{const fd=new FormData();fd.append('action','ui_preference');fd.append('csrf',document.querySelector('meta[name=zynko-identity-csrf]')?.content||'');fd.append('key',key);fd.append('value',String(value));zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:fd}).catch(()=>{});}catch(_){}};
   const get=(key,fallback='')=>{
@@ -1190,23 +1187,22 @@ document.querySelectorAll('.upload-zone').forEach(zone=>{const input=zone.queryS
   document.addEventListener('zynko:conversation-list-updated',render);
   render(true);
  })();
- // Directory views: detail / mini, persisted per module.
+ // All record layouts switch the same mounted records and authorized actions.
  $$('.directory-view-toggle').forEach(group=>{
-   const directory=group.dataset.directory||'directory';
-   const panel=group.closest('.panel')||document;
-   const list=directory==='companies'?document.querySelector('#companyGrid'):(directory==='billing'?document.querySelector('#billingPlanDirectory'):panel.querySelector('.users-directory-list,.card-list'));
+   const control=group.querySelector('.directory-view-btn');
+   const list=document.getElementById(control?.getAttribute('aria-controls')||'');
    if(!list)return;
-   const key='zynko.directory.view.'+directory;
+   const key='directory.'+group.dataset.directory;
    const apply=(view,persist=true)=>{
      const safe=view==='mini'?'mini':'detail';
+     if(persist)window.ZynkoActionMenu?.close(list);
      list.classList.toggle('view-mini',safe==='mini');
      list.classList.toggle('view-detail',safe==='detail');
      group.querySelectorAll('.directory-view-btn').forEach(btn=>{const active=btn.dataset.view===safe;btn.classList.toggle('active',active);btn.setAttribute('aria-pressed',active?'true':'false')});
-     document.querySelectorAll(`[data-directory="${directory}"]`).forEach(g=>g.querySelectorAll('.directory-view-btn').forEach(btn=>{const active=btn.dataset.view===safe;btn.classList.toggle('active',active);btn.setAttribute('aria-pressed',active?'true':'false')}));
-     const exportScope=panel.closest('.panel')||panel;exportScope.querySelectorAll('[data-export-base]').forEach(a=>{a.href=(a.dataset.exportBase||a.getAttribute('href').split('&view=')[0])+'&view='+safe});
+     group.parentElement.querySelectorAll('[data-export-base]').forEach(a=>{a.href=a.dataset.exportBase+'&view='+safe});
      if(persist)zynkoUiPrefs.set(key,safe)
    };
-   const saved=zynkoUiPrefs.get(key,'detail')||'detail'
+   const saved=zynkoUiPrefs.get(key,group.dataset.defaultView||'detail');
    apply(saved,false);
    group.addEventListener('click',e=>{const btn=e.target.closest('.directory-view-btn');if(btn)apply(btn.dataset.view)});
  });

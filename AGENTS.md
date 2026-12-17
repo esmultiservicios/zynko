@@ -19,6 +19,10 @@
 
 ## Diseño
 
+- Usar Detalle y Miniaturas en listados compatibles. Montar una sola colección de registros, compartir filtros, selección, paginación, permisos y Acciones y guardar la vista por usuario y módulo en las preferencias existentes. Conservar las vistas especializadas de Bandeja, editores, registros técnicos y reportes. Miniaturas representa registros y usa recursos existentes o iconos semánticos. El editor mantiene las fichas de adjuntos y el visor a petición.
+- Usar una separación de 12–16 px entre componentes y 8 px entre acciones. Los botones convencionales de formularios, modales y confirmaciones comparten radio de 8 px, altura y colores semánticos. Mantener la altura natural de los contenidos, la igualdad por fila en cuadrículas y el desplazamiento normal de las páginas administrativas.
+- Las dimensiones y el formato inicial del editor de Bandeja deben estar listos antes del primer cuadro visible. Verificar recarga y navegación con mediciones del DOM desde el primer cuadro.
+
 - Ningún módulo debe duplicar un componente Premium existente para resolver una necesidad equivalente. Usar el menú Acciones de Facturación y pagos, cuyo activador, apariencia y portal compartidos también sirven a Clientes, Canales y Bandeja. Conservar clases de integración, permisos, foco y acciones reales.
 
 - Mantener la navegación administrativa en un solo menú lateral. En escritorio contraído mostrar solo iconos, con nombres accesibles. Mantener fijos el logotipo, el único control de expansión y el bloque institucional. Desplazar solo los módulos y reservar espacio para su scrollbar turquesa de 4 px.

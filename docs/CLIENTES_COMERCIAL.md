@@ -6,6 +6,7 @@
 2. En **Clientes → Productos y servicios**, un propietario o administrador agrega, cambia de nombre o desactiva los productos y servicios comerciales. Los elementos existentes de NIVO se administran en su catálogo original. Desactive una opción para retirarla de nuevas selecciones y conservar el historial.
 3. En Cliente 360° seleccione los intereses. Registre una oportunidad con título, producto, responsable y estado. La fecha tentativa comercial y las observaciones son opcionales. El historial conserva los cambios al archivar o restaurar.
 4. Programe un seguimiento con responsable, fecha y hora de la empresa, y seleccione los medios disponibles. En **Clientes → Seguimientos** puede abrir la conversación vinculada, reprogramar, completar o consultar el historial. **Hoy** muestra lo pendiente para el resto de hoy. **Próximos** comienza mañana. **Vencidos** incluye las citas pendientes cuya hora ya pasó. **Completados** e **Historial** conservan las actividades cerradas.
+5. Junto a los filtros o a las vistas de agenda, seleccione **Detalle** para filas o **Miniaturas** para tarjetas. Cada módulo recuerda su elección. Los resultados y las acciones autorizadas permanecen disponibles en ambas vistas.
 
 ## Daily workflow
 
@@ -13,6 +14,7 @@
 2. In **Clients → Products and services**, an owner or administrator adds, renames or deactivates commercial products and services. Existing NIVO entries remain governed by their original catalog. Deactivation removes an option from new selections and preserves history.
 3. Select interests in Client 360°. Create an opportunity with a title, product, owner and status. The target date and notes are optional. Archiving and restoring retain the recorded changes.
 4. Schedule a follow-up for an owner using the company's date and time. Select the available reminder methods. In **Clients → Follow-ups**, open the linked conversation, reschedule, complete or review the history. **Today** shows pending work for the rest of today. **Upcoming** begins tomorrow. **Overdue** shows pending appointments past their scheduled time. **Completed** and **History** retain closed activities.
+5. Next to filters or agenda controls, choose **Detail** for rows or **Thumbnails** for cards. Each module remembers your choice. The same results and authorized actions are available in both views.
 
 ## Operación y diagnóstico · Operations and troubleshooting
 

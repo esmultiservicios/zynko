@@ -1,5 +1,9 @@
 # Plan Maestro de ZYNKO
 
+## Acabados Premium y vistas de registros
+
+El editor de Bandeja monta el formato enriquecido durante el render inicial. El espacio útil de administración crece con el contenido, y KPI, tarjetas y botones consumen las reglas de espaciado compartidas. Las preferencias de Detalle y Miniaturas se guardan por usuario y módulo en Directorio, Seguimientos, Productos y servicios, Canales, Usuarios, Empresas y Planes. Las vistas especializadas de Bandeja y reportes conservan su presentación.
+
 ## Bandeja Premium · Distribución y editor
 
 En escritorio y tablet, los paneles ocupan el espacio disponible según su visibilidad. La barra permite restaurar la distribución y el editor puede plegarse sin descartar el borrador. Teléfono conserva un panel a la vez. Los controles de voz, video y pantalla compartida muestran su indisponibilidad mediante el tooltip compartido. La implementación de las comunicaciones avanzadas sigue pendiente en Fase 6E. [Guía ES/EN](EDITOR_OMNICANAL.md).

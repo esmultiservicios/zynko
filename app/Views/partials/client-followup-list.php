@@ -12,10 +12,10 @@ $deliveryLabels=['pending'=>['En cola','Queued'],'ready'=>['Disponible','Ready']
 <?php foreach($clientAppointments['rows'] as $meeting):
  $fid=(int)$meeting['id']; $person=(int)$meeting['client_id']; $editable=$clientWrite&&$meeting['status']==='pending'&&($clientManageAll||(int)$meeting['user_id']===$clientActor||(int)$meeting['created_by']===$clientActor);
  ?>
- <article class="client-list-row">
-   <div><b><?=$ce($meeting['client_name']?:$ct('Cliente','Client'))?></b><small><?=$ce(substr($meeting['display_at'],0,16))?> · <?=$ce($meeting['zone'])?> · <?=$ce($meeting['responsible_name']??'')?></small>
+ <article class="client-list-row premium-record-item">
+   <div class="client-record-title"><i class="fa-solid fa-calendar-check" data-tone="<?=$meeting['overdue']?'amber':'blue'?>" aria-hidden="true"></i><div><b><?=$ce($meeting['client_name']?:$ct('Cliente','Client'))?></b><small><?=$ce(substr($meeting['display_at'],0,16))?> · <?=$ce($meeting['zone'])?> · <?=$ce($meeting['responsible_name']??'')?></small>
    <?php if($meeting['note']):?><p><?=$ce($meeting['note'])?></p><?php endif;?>
-   <?php foreach($meeting['delivery'] as $medium=>$state):?><small><?=$ct(...($mediaLabels[$medium]??[$medium,$medium]))?> · <?=$ct(...($deliveryLabels[$state]??[$state,$state]))?></small><?php endforeach;?></div>
+   <?php foreach($meeting['delivery'] as $medium=>$state):?><small><?=$ct(...($mediaLabels[$medium]??[$medium,$medium]))?> · <?=$ct(...($deliveryLabels[$state]??[$state,$state]))?></small><?php endforeach;?></div></div>
    <span class="ui-badge <?=$meeting['overdue']?'danger':($meeting['status']==='done'?'success':'muted')?>"><?=$meeting['overdue']?$ct('Vencido','Overdue'):$ct(...$followStates[$meeting['status']])?></span>
    <div class="user-action-wrap">
       <?php $actionsToggleClass='user-action-toggle'; require __DIR__.'/premium-actions-toggle.php';?>

@@ -58,6 +58,19 @@ if(in_array('--inbox-views',$argv,true)){
     }
     exit(0);
 }
+if(in_array('--premium-finish',$argv,true)){
+    foreach([
+        ['¿Cómo uso las vistas Detalle y Miniaturas?',false,'Vistas Detalle y Miniaturas','¿Cómo funciona?'],
+        ['How do I use Detail and Thumbnail views?',true,'Detail and Thumbnail views','Tell me more'],
+    ] as [$question,$english,$title,$followQuestion]){
+        $answer=$ask($question,english:$english);
+        $check(($answer['sources'][0]['name']??null)===$title,'guía de vistas de registros '.($english?'EN':'ES'));
+        $check(($ask($followQuestion,english:$english,previous:$answer['topic'])['sources'][0]['name']??null)===$title,'seguimiento de vistas de registros');
+        $check($ask($question,tenant:2,english:$english)['sources']===[],'guía aislada por empresa');
+        $check($ask($question,english:$english,allowed:false)['status']==='forbidden','guía exige autorización');
+    }
+    exit(0);
+}
 if(in_array('--inline-composer',$argv,true)){
     foreach([
         ['¿Cómo recupero adjuntos PDF y notas de voz al recargar el editor omnicanal?',false,'Editor omnicanal, archivos y notas de voz','¿Cómo funciona?'],

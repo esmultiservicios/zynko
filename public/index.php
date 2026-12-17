@@ -1864,9 +1864,11 @@ if($_SERVER['REQUEST_METHOD']==='POST' && isset($_SESSION['user']) && str_starts
   if($action==='ui_preference'){
     $key=trim((string)($_POST['key']??''));$value=(string)($_POST['value']??'');
     assertAuthCsrf();
-    $allowed=['sidebar.hidden','sidebar.collapsed','directory.users','directory.companies','directory.billing','inbox.enter','inbox.alerts'];
+    $allowed=['sidebar.hidden','sidebar.collapsed','directory.users','directory.companies','directory.billing',
+        'directory.clients','directory.followups','directory.products','directory.channels','inbox.enter','inbox.alerts'];
     if(!in_array($key,$allowed,true))throw new RuntimeException('Preferencia de interfaz no permitida.');
-    if(mb_strlen($value)>40||($key==='inbox.enter'&&!in_array($value,['send','newline'],true))
+    if(mb_strlen($value)>40||(str_starts_with($key,'directory.')&&!in_array($value,['detail','mini'],true))
+        ||($key==='inbox.enter'&&!in_array($value,['send','newline'],true))
         ||($key==='inbox.alerts'&&(!preg_match('/^[01]{5}:(?:100|[1-9]?[0-9])(?::[0-5]{3})?$/D',$value)||zynkoIsImpersonating())))
         throw new RuntimeException('Valor de preferencia inválido.');
     $uid=(int)$_SESSION['user']['id'];

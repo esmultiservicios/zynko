@@ -606,6 +606,7 @@
   }));
   ta.addEventListener('invalid',()=>{setTimeout(()=>editor.focus(),0)});ta.form?.addEventListener('submit',sync,true);render();
  };
+ window.ZynkoRichText={mount:enhance};
  const scan=root=>root.querySelectorAll?.('textarea:not(.legal-html-source):not([hidden]):not([data-no-rte])').forEach(enhance);
  const start=()=>{scan(document);new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{if(n.nodeType===1){if(n.matches?.('textarea'))enhance(n);scan(n)}}))).observe(document.body,{childList:true,subtree:true})};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
@@ -642,6 +643,7 @@
   $select.on('select2:select.zynkoRte',()=>{restore();select.dispatchEvent(new Event('change',{bubbles:true}));remember();});
  };
  const scan=root=>{if(root.matches?.(selector))enhance(root);root.querySelectorAll?.(selector).forEach(enhance);};
+ window.ZynkoRichText.mountFormat=scan;
  const start=()=>{scan(document);new MutationObserver(records=>records.forEach(record=>record.addedNodes.forEach(node=>{if(node.nodeType===1)scan(node);}))).observe(document.body,{childList:true,subtree:true});};
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 })();

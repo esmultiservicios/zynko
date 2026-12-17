@@ -10,7 +10,9 @@ $options->execute([$tid,(int)$selected['contact_id'],(int)$selected['id']]);
 $accounts=array_filter($options->fetchAll(PDO::FETCH_ASSOC),static fn(array $row):bool=>zynkoPlanAllowsChannel($inboxPlan,$row['type']));
 $scm=channelMeta($selected['channel_type']);
 $hasFiles=(bool)$sendMedia['formats'];
+$initialComposer=!$zynkoInboxFragment;
 ?>
+<?php if($initialComposer):?><template id="initialInboxComposer"><?php endif?>
 <form class="composer pro-composer inbox-premium-compose" id="messageForm" <?=$isThreads?'data-threads-public':''?>
     <?=zynkoIsImpersonating()?'':'data-private-drafts data-draft-scope="'.hash('sha256',$tid.':'.$uid.':'.$selected['id']).'"'?>
     data-send-media="<?=$composerText(json_encode($sendMedia,JSON_THROW_ON_ERROR))?>">
@@ -84,7 +86,7 @@ $hasFiles=(bool)$sendMedia['formats'];
             <i class="fa-solid fa-paper-plane" aria-hidden="true"></i><span><?=$isThreads?$say('Publicar','Publish'):$say('Enviar','Send')?></span>
         </button>
         <div class="inbox-compose-metrics" data-compose-metrics>
-            <span class="composer-tip" id="composerKeyHint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> <?=$say('para enviar','to send')?></span>
+            <span class="composer-tip" id="composerKeyHint"><?php if(($uiPreferences['inbox.enter']??'')==='send'):?><kbd>Enter</kbd> <?=$say('envía · Shift+Enter nueva línea','sends · Shift+Enter new line')?><?php else:?><kbd>Ctrl</kbd> + <kbd>Enter</kbd> <?=$say('para enviar','to send')?><?php endif?></span>
         </div>
     </div>
     <div class="inbox-compose-upload" data-compose-upload hidden>
@@ -95,9 +97,22 @@ $hasFiles=(bool)$sendMedia['formats'];
     <div class="inbox-compose-context">
         <button class="soft" type="button" data-open="client360DetailsModal" data-compose-note><i class="fa-solid fa-note-sticky" aria-hidden="true"></i> <?=$say('Nota interna','Internal note')?></button>
         <div>
-            <?php if($hasNivo):?><button class="soft" type="button" data-compose-summary aria-label="<?=$say('Resumir conversación','Summarize conversation')?>"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span class="inbox-compose-label"><?=$say('Resumir conversación','Summarize conversation')?></span><b class="inbox-summary-short"><?=$say('Resumir','Summarize')?></b></button><?php endif?>
+            <?php if($hasNivo):?><button class="soft" type="button" data-compose-summary aria-label="<?=$say('Resumir conversación','Summarize conversation')?>" data-zynko-tooltip="<?=$say('Resumir conversación','Summarize conversation')?>"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i><span><?=$say('Resumir','Summarize')?></span></button><?php endif?>
             <button class="soft" type="button" data-compose-discard aria-label="<?=$say('Descartar borrador','Discard draft')?>" title="<?=$say('Descartar borrador','Discard draft')?>"><i class="fa-solid fa-trash-can" aria-hidden="true"></i></button>
             <button class="zynko-fold-button" type="button" data-fold-editor data-zynko-tooltip="<?=$say('Ocultar editor','Hide editor')?>" aria-label="<?=$say('Ocultar editor','Hide editor')?>" aria-controls="messageForm" aria-expanded="true"><i class="fa-solid fa-chevron-down" aria-hidden="true"></i><span class="inbox-compose-label"><?=$say('Ocultar','Hide')?></span></button>
         </div>
     </div>
 </form>
+<?php if($initialComposer):?></template>
+<script>
+{
+    const template = document.getElementById('initialInboxComposer');
+    const composer = template.content.querySelector('#messageForm');
+    template.replaceWith(composer);
+    window.ZynkoRichText?.mount(composer.querySelector('#messageInput'));
+    window.ZynkoRichText?.mountFormat(composer);
+    const toolbar = composer.querySelector('.zynko-rte-toolbar');
+    if (toolbar) composer.querySelector('[data-compose-format]').setAttribute('aria-expanded', String(getComputedStyle(toolbar).display !== 'none'));
+}
+</script>
+<?php endif?>

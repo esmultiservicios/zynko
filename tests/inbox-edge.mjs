@@ -201,6 +201,156 @@ try {
             await mkdir(evidence,{recursive:true});
             await writeFile(join(evidence,name+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
         };
+        if(premiumLayout==='admin-views'){
+            await metrics(1440);
+            for(const [module,target] of [['companies','companyGrid'],['billing','billingPlanDirectory']]){
+                await navigate('?page='+module);
+                const selector=`[data-directory="${module}"]`;
+                await waitFor(`document.readyState==='complete' && document.querySelector('${selector}') && document.querySelector('#${target} article')`,'administrative record list '+module);
+                await evaluate(`window.qaFirstRecord=document.querySelector('#${target} article')`);
+                for(const mode of ['mini','detail']){
+                    await evaluate(`document.querySelector('${selector} [data-view=${mode}]').click()`);
+                    await waitFor(`document.querySelector('#${target}.view-${mode} article')===qaFirstRecord && document.querySelector('${selector} [data-view=${mode}]').getAttribute('aria-pressed')==='true'`,'same administrative record '+module+' '+mode);
+                    if(!await evaluate(`[...document.querySelectorAll('${selector} button')].every(button=>!button.hasAttribute('title')&&button.dataset.zynkoTooltip)`))throw Error('Missing Premium tooltip '+module);
+                    await evaluate(`scrollBy(0,document.querySelector('${selector}').getBoundingClientRect().top-105)`);
+                    await capture(module+'-'+mode+'-1440');
+                    await delay(180);
+                }
+                await navigate('?page='+module);
+                await waitFor(`window.ZYNKO_UI_PREFS?.['directory.${module}']==='detail' && document.querySelector('#${target}.view-detail')`,'stored administrative preference '+module);
+            }
+            if(errors.length)throw Error(errors.join('\n'));
+            console.log('OK Companies and Plans share the selector, mounted records and persistent preferences');
+            throw Error('QA_PREMIUM_LAYOUT_COMPLETE');
+        }
+        if(premiumLayout==='finish'){
+            await command('Page.addScriptToEvaluateOnNewDocument',{source:`(()=>{
+              if(!location.search.includes('page=inbox'))return;
+              window.qaEditorFrames=[];
+              const sample=()=>{
+                if(window.qaEditorFrames.length>=180)return;
+                const form=document.querySelector('#messageForm');
+                if(form?.getClientRects().length){
+                  const editor=form.querySelector('.zynko-rte-editor');
+                  const shell=form.querySelector('.composer-line').getBoundingClientRect();
+                  const toolbar=form.querySelector('.zynko-rte-toolbar');
+                  window.qaEditorFrames.push({ready:!!editor, h:form.getBoundingClientRect().height,
+                    y:form.getBoundingClientRect().top, area:shell.height, format:!!toolbar?.getClientRects().length,
+                    writing:editor?.getBoundingClientRect().height, status:document.readyState,
+                    children:[...form.children].filter(el=>el.getClientRects().length).map(el=>[el.id||el.className,el.getBoundingClientRect().height]),
+                    footer:[...form.querySelector('.inbox-compose-footer')?.children||[]].map(el=>[el.className,el.offsetWidth,el.offsetHeight])});
+                }
+                requestAnimationFrame(sample);
+              };
+              requestAnimationFrame(sample);
+            })()`});
+            const inboxReady=()=>waitFor("document.readyState==='complete' && document.querySelector('#messageInput')?.zynkoRender && window.qaEditorFrames?.length>6",'editor measurements');
+            const assertFirstPaint=async width=>{
+                await inboxReady();
+                await delay(250);
+                const frames=await evaluate("qaEditorFrames");
+                const first=frames[0], last=frames.at(-1);
+                if(!first.ready||frames.some(frame=>!frame.ready||Math.abs(frame.area-last.area)>1||Math.abs(frame.h-last.h)>1||
+                    Math.abs(frame.y-last.y)>1||frame.format!==last.format)){
+                    throw Error('Editor changed its first painted geometry at '+width+' '+JSON.stringify([...new Map(frames.map(f=>[JSON.stringify(f),f])).values()]));
+                }
+                console.log('OK first frames',width,JSON.stringify({first,last,samples:frames.length}));
+            };
+            const buttonStyle=selector=>evaluate(`(()=>{
+              const area=document.querySelector(${JSON.stringify(selector)});
+              const buttons=[...area.querySelectorAll('button')].filter(b=>b.getClientRects().length);
+              const styles=buttons.map(b=>{const s=getComputedStyle(b);return {radius:s.borderRadius,height:b.offsetHeight,bg:s.backgroundColor}});
+              return {styles,gap:getComputedStyle(area).columnGap};
+            })()`);
+            const checkActions=async selector=>{
+                const {styles,gap}=await buttonStyle(selector);
+                if(styles.length!==2||gap!=='8px'||styles.some(s=>s.radius!=='8px'||s.height<42||['rgb(255, 255, 255)','rgba(0, 0, 0, 0)'].includes(s.bg))||styles[0].bg===styles[1].bg)throw Error('Shared actions '+selector+' '+JSON.stringify({styles,gap}));
+            };
+            for(const [width,height,theme] of [[1440,920,'light'],[820,820,'dark'],[390,844,'light']]){
+                await metrics(width,height);
+                await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:theme}]});
+                await command('Network.emulateNetworkConditions',{offline:false,latency:80,downloadThroughput:1600000,uploadThroughput:1600000});
+                await navigate('?page=inbox&conversation=2');await assertFirstPaint(width);
+                if(width===1440){const before=await evaluate('performance.timeOrigin');await command('Page.reload',{ignoreCache:true});await waitFor(`performance.timeOrigin!==${before}`,'full reload');await assertFirstPaint(width);}
+                await command('Network.emulateNetworkConditions',{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+                await evaluate("document.querySelector('#messageInput').value='Borrador de acabado';document.querySelector('#messageInput').zynkoRender();");
+                await evaluate("document.querySelector('#messageForm [data-fold-editor]').click();document.querySelector('#composerClosed button').click()");
+                await waitFor("document.activeElement.matches('.zynko-rte-editor') && document.querySelector('#messageInput').value==='Borrador de acabado'",'composer restored with draft');
+                await capture('editor-'+width+'-'+theme);
+                await navigate('?page=clients&view=agenda');
+                await waitFor("document.readyState==='complete'&&document.querySelectorAll('.client-kpi>article').length===4",'four agenda KPIs');
+                const kpi=await evaluate(`(()=>{
+                   const grid=document.querySelector('.client-kpi'), main=document.querySelector('.main>main');
+                   const cards=[...grid.children].map(item=>{const r=item.getBoundingClientRect();return {y:r.top,h:r.height,w:r.width,t:getComputedStyle(item.firstElementChild).color}});
+                   return {cards,gap:getComputedStyle(grid).gap, bottom:main.getBoundingClientRect().bottom,overflow:main.scrollWidth>main.clientWidth+1};
+                })()`);
+                if(kpi.overflow||kpi.bottom<height-1||new Set(kpi.cards.map(c=>c.t)).size!==4||parseInt(kpi.gap)<12||
+                    kpi.cards.some(c=>kpi.cards.some(other=>Math.abs(c.y-other.y)<1&&(Math.abs(c.w-other.w)>1||Math.abs(c.h-other.h)>1))))throw Error('KPI geometry or tones '+JSON.stringify(kpi));
+                await capture('seguimientos-'+width+'-'+theme);
+                await navigate('?page=clients&view=catalog');
+                await waitFor("document.readyState==='complete'&&document.querySelectorAll('.client-catalog-item').length>=14",'expanded catalog');
+                const catalog=await evaluate(`(()=>{
+                   const grid=document.querySelector('.client-catalog-grid');
+                   const rows=[...grid.children].map(item=>{const r=item.getBoundingClientRect();return {y:r.top,w:r.width,h:r.height}});
+                   return {rows,gap:parseInt(getComputedStyle(grid).gap),scroll:document.scrollingElement.scrollHeight,overflow:grid.scrollWidth>grid.clientWidth+1};
+                })()`);
+                if(catalog.overflow||catalog.scroll<=height||catalog.gap<12||
+                    catalog.rows.some(c=>catalog.rows.some(other=>Math.abs(c.y-other.y)<1&&(Math.abs(c.w-other.w)>1||Math.abs(c.h-other.h)>1))))throw Error('Catalog geometry '+JSON.stringify(catalog));
+                await capture('catalogo-'+width+'-'+theme);
+                await evaluate("document.querySelector('[data-open=clientProductModal]').click()");
+                await waitFor("document.querySelector('#clientProductModal.open')",'product modal open');
+                await checkActions('#clientProductModal .modal-actions');
+                await capture('modal-'+width+'-'+theme);
+                await evaluate("document.querySelector('#clientProductModal .modal-actions .modal-close').click();Swal.fire({title:'Confirmación QA',showCancelButton:true,confirmButtonText:'Guardar'})");
+                await waitFor("document.querySelector('.zynko-dialog-overlay.open')",'shared confirmation');
+                await checkActions('.zynko-dialog-actions');
+                await capture('confirmacion-'+width+'-'+theme);
+                await evaluate("document.querySelector('.zynko-dialog-cancel').click()");
+            }
+            for(const [module,route,target] of [['clients','?page=clients&q=QA','clientDirectoryList'],
+                ['products','?page=clients&view=catalog&q=QA&status=active','clientProductList'],
+                ['followups','?page=clients&view=agenda&bucket=today','clientFollowupList'],
+                ['channels','?page=channels','channel-directory'],['users','?page=users','usersDirectoryList']]){
+                await navigate(route);
+                const toggle=`document.querySelector('[data-directory=${module}]')`;
+                await waitFor(toggle,'shared view selector '+module);
+                await evaluate(`window.qaRecordView={list:document.getElementById('${target}'), url:location.href, time:performance.timeOrigin};qaRecordView.first=qaRecordView.list.querySelector('article');qaRecordView.actions=qaRecordView.list.querySelector('[aria-haspopup=menu],.company-action-toggle');`);
+                for(const mode of ['detail','mini']){
+                    await evaluate(`${toggle}.querySelector('[data-view=${mode}]').click()`);
+                    await waitFor(`${toggle}.querySelector('[data-view=${mode}]').getAttribute('aria-pressed')==='true' && qaRecordView.list.classList.contains('view-${mode}')`,'active '+module+' '+mode);
+                    if(!await evaluate("qaRecordView.url===location.href && qaRecordView.time===performance.timeOrigin && qaRecordView.list.querySelector('article')===qaRecordView.first && qaRecordView.actions?.isConnected!==false && !qaRecordView.list.textContent.includes('Producto privado QA')"))throw Error('Record, actions, filter or isolation changed in '+module);
+                    await evaluate(`scrollTo(0,scrollY+${toggle}.getBoundingClientRect().top-100)`);
+                    await capture(module+'-'+mode+'-390');
+                }
+                await delay(350);
+                await navigate(route);
+                await waitFor(`${toggle}?.querySelector('[data-view=mini]')?.getAttribute('aria-pressed')==='true' && window.ZYNKO_UI_PREFS?.['directory.${module}']==='mini'`,'server view preference '+module);
+            }
+            await metrics(1440);
+            await command('Emulation.setEmulatedMedia',{features:[{name:'prefers-color-scheme',value:'dark'}]});
+            for(const [module,route] of [['clients','?page=clients&q=QA'],['products','?page=clients&view=catalog&q=QA'],['channels','?page=channels']]){
+                await navigate(route);
+                const toggle=`document.querySelector('[data-directory=${module}]')`;
+                await waitFor(toggle,'desktop controls '+module);
+                for(const mode of ['detail','mini']){
+                    await evaluate(`${toggle}.querySelector('[data-view=${mode}]').click();scrollTo(0,scrollY+${toggle}.getBoundingClientRect().top-105)`);
+                    await capture(module+'-'+mode+'-1440-dark');
+                }
+                if(module==='products'){
+                    if(!await evaluate("[...document.querySelectorAll('#clientProductList article')].some(card=>card.textContent.includes('Solución QA')&&!card.querySelector('.user-action-toggle'))"))throw Error('Read-only solution exposed edit actions');
+                    await evaluate("document.querySelector('#clientProductList .user-action-toggle').click()");
+                    await waitFor("!!document.querySelector('.zynko-action-portal [data-client-product]')",'same authenticated product action after switching');
+                    await evaluate("document.querySelector('.zynko-action-portal [data-client-product]').click()");
+                    await waitFor("document.querySelector('#clientProductModal.open input[name=name]').value.startsWith('Producto QA')",'authorized product edit opens');
+                    await evaluate("document.querySelector('#clientProductModal .modal-actions .modal-close').click()");
+                }
+            }
+            await metrics(390,844);
+            await navigate('?page=inbox&conversation=2');await assertFirstPaint(390);
+            if(errors.length)throw Error(errors.join('\n'));
+            console.log('OK authenticated finish: first paint, reload, module navigation, flex height, grid tones, modal and confirmation controls');
+            throw Error('QA_PREMIUM_LAYOUT_COMPLETE');
+        }
         if(premiumLayoutBaseline){
             for(const width of [1440,390]){
                 await metrics(width);

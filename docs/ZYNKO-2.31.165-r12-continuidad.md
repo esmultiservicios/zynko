@@ -1196,3 +1196,11 @@ La cuadrícula incorpora únicamente los paneles visibles. Cliente 360° usa una
 La regla de cuadrícula del editor se aplica al formulario visible y respeta el atributo de ocultación. **Ocultar editor** conserva los nodos, el borrador y los adjuntos preparados. **Mostrar editor** devuelve el foco al área de escritura. El contador y el atajo comparten espacio con Enviar cuando caben. Voz, video y pantalla compartida muestran sus controles deshabilitados. Su implementación sigue en Fase 6E.
 
 El tooltip Premium procesa también etiquetas dinámicas, evita que reaparezca el título nativo y se cierra con Escape. La guía ES/EN compartida alimenta las ayudas y las fuentes aprobadas de NIVO. Las capturas y resultados dirigidos se conservan en `storage/qa-evidence/bandeja-correccion-final/`. [Publicación en WEB01](CPANEL_GIT_DEPLOYMENT.md#eliminación-controlada-y-recuperación-del-publicador-web01).
+
+## v2.31.198 · Acabados Premium y vistas de registros
+
+La Bandeja montaba el textarea de 202 px antes de crear el editor enriquecido al completar el documento. Ahora inicializa el mismo componente mientras se procesa el formulario y usa el tamaño final, incluidos el selector de formato y su visibilidad. Nota interna, Resumir, descartar y plegar siguen disponibles en el pie compacto.
+
+El contenedor administrativo usa la altura útil restante y crece con el contenido. Los KPI y las tarjetas se alinean por fila. Los controles convencionales de formulario y confirmación comparten radio, altura y espaciado.
+
+Detalle y Miniaturas cambian la presentación de los mismos registros en Directorio, Seguimientos, Productos y servicios, Canales, Usuarios, Empresas y Planes. El selector reutiliza las preferencias del usuario y el componente global de tooltip. Los filtros, permisos y acciones conservan su origen. Se mantienen los reportes, el historial técnico y la presentación especializada de Bandeja. Las guías ES/EN están en el catálogo de documentación vigente. [Publicación en WEB01](CPANEL_GIT_DEPLOYMENT.md).

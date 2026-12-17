@@ -51,6 +51,8 @@ def main():
     parser.add_argument("--premium-layout", action="store_true")
     parser.add_argument("--premium-consumers", action="store_true", help="Only shared menus, catalog, filters and channel diagnostics")
     parser.add_argument("--premium-panels", action="store_true", help="Only Inbox panel geometry, editor folding and shared tooltips")
+    parser.add_argument("--premium-finish", action="store_true", help="Only first paint, page height, commercial grid and shared actions")
+    parser.add_argument("--premium-admin-views", action="store_true", help="Only shared record views in Companies and Plans")
     parser.add_argument("--phase-one-docs-only", action="store_true")
     parser.add_argument("--email-api-visual-only", action="store_true")
     parser.add_argument("--list-only",action="store_true")
@@ -81,7 +83,7 @@ def main():
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
-    args.premium_layout |= args.premium_consumers or args.premium_panels
+    args.premium_layout |= args.premium_consumers or args.premium_panels or args.premium_finish or args.premium_admin_views
     if args.composer_close or args.composer_visual or args.composer_regression or args.inbox_views or args.premium_layout:
         args.inline_composer = True
     if args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
@@ -485,11 +487,17 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                             if args.premium_layout:
                                 if not args.edge:
                                     parser.error("--premium-layout requires --edge")
-                                if args.premium_panels:
+                                if args.premium_panels or args.premium_finish or args.premium_admin_views:
+                                    if args.premium_finish:
+                                        sql("INSERT INTO nivo_solutions(tenant_id,name,code,description,active) VALUES "+
+                                            ",".join(f"(1,'Producto QA {n}','crm-finish-{n}','{'Detalle comercial representativo. '* (n%4+1)}',1)" for n in range(1,15))+
+                                            ",(1,'Solución QA','finish-solution','Solo consulta',1),(2,'Producto privado QA','crm-finish-other','Otra empresa',1)")
+                                    mode="admin-views" if args.premium_admin_views else "finish" if args.premium_finish else "panels"
                                     subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
-                                        input=json.dumps({"password":password,"premiumLayout":"panels","inlineComposer":True}),
+                                        input=json.dumps({"password":password,"premiumLayout":mode,"inlineComposer":True}),
                                         text=True,check=True,timeout=180)
-                                    print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--inbox-views"),flush=True)
+                                    if not args.premium_admin_views:
+                                        print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--premium-finish" if args.premium_finish else "--inbox-views"),flush=True)
                                     return
                                 sql("""INSERT INTO channels(id,tenant_id,uuid,type,name,status,external_account_id,external_phone_id,settings_json)
                                     VALUES(4,1,UUID(),'whatsapp','Coexistence QA','disconnected','100000003','100000004',JSON_OBJECT('provider_mode','meta_coexistence'));

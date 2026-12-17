@@ -174,6 +174,10 @@ La corrección final de Bandeja de v2.31.198 usa el inventario HTTPS vigente. Si
 
 **English.** If **Last Deployed SHA** is `e6e1d1d802b8bcd8874371acbdbf08c64e2d0ac0` or `763c356267263128836fefe137437631343709f5`, this Inbox fix adds no SQL, file removals or dependencies. After approval, use **Update from Remote**, then **Deploy HEAD Commit**. Confirm the SHA and the candidate's Inbox styles, scripts and tooltip in an authenticated session. Refresh NIVO's approved sources using the command above.
 
+Los acabados Premium posteriores a `8cdf432` reutilizan `user_preferences.ui_preferences_json` para Detalle y Miniaturas. Si ese SHA está activo, se mantiene el mismo flujo de cPanel. El inventario HTTPS debe servir las huellas del CSS de Bandeja y del JS compartido antes de aceptar. Comprueba una recarga completa de Bandeja y que la vista elegida se recupere al volver a un listado. Sincroniza las fuentes aprobadas de NIVO con el comando indicado arriba.
+
+**English.** The Premium finish after `8cdf432` uses the existing `user_preferences.ui_preferences_json` field for Detail and Thumbnail preferences. If that SHA is active, follow the same cPanel flow. The HTTPS asset inventory must match the Inbox styles and shared JavaScript. Verify a full Inbox reload and that the chosen view is restored when returning to a list. Refresh approved NIVO sources as described above.
+
 **English.** Compare the Premium consolidation candidate with the latest verified active commit on WEB01. This consolidation adds no DDL or runtime file deletions. If the corrected publisher is already active, use the normal cPanel flow. If the old thumbnail code is still installed, the exceptional approval and existing saved-classifications block below still apply.
 
 La versión activa reportada es `21f7e3c6c5682e892667bc8d2313e5d7556baa0a`. El commit rechazado `15aff0a38e128fa3115ee2047949850c3319519a` usa la regla anterior. Publicar el sucesor revisado que incluye este publicador. La unidad existente ejecuta el código de Staging.
