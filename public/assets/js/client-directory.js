@@ -22,6 +22,13 @@
     form.querySelector('[data-reminder-status]').textContent = messages.join(' / ');
   }
 
+  document.addEventListener('toggle',event=>{
+    const panel=event.target;
+    if(panel.matches?.('details.client-opportunity[open]')){
+      window.ZynkoFocusFirst?.(panel,{onlyIfIdle:false,preventScroll:true});
+    }
+  },true);
+
   function initialize() {
     document.querySelectorAll('[data-client-followup]').forEach(updateReminders);
     if (window.jQuery) window.jQuery(document).on('change.zynkoClients', '[data-client-followup] [name=responsible]', function () {

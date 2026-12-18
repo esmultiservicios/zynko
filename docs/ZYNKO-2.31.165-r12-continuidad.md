@@ -1216,3 +1216,33 @@ Activo comunicado `8cdf432`. Candidato rechazado `b2d7c555`. Los ocho recursos p
 Corrección local aceptada. Se conservan los cambios Premium. El asistente de Staging `ops/web01-verify.php` reúne la comprobación del supervisor real y la consulta del recibo tras Deploy HEAD Commit. Solo se probó de nuevo la lectura y correlación añadida, con registros sintéticos. Evidencias locales en `storage/qa-evidence/web01-supervisor/`. Sin delta SQL, eliminaciones, dependencias nuevas ni modificación de unidades. La automatización de DDL sigue desactivada. Propuesta GitHub → WEB01 pendiente de aprobación en el Plan Maestro.
 
 Siguiente paso tras aprobar y subir el nuevo SHA, seguir el [procedimiento único](CPANEL_GIT_DEPLOYMENT.md). Mantener el incidente abierto hasta verificar en WEB01 el supervisor, el recibo de publicación, los SHA, HTTPS, WSS y la aceptación del propietario. No se ha intervenido producción.
+
+## Controles Premium · trabajo local sobre 2.31.198
+
+Se preservan r12 y el punto de recuperación. El contrato de ventanas queda en [componentes Premium](PREMIUM_IMPROVEMENTS.md). El recorrido autenticado usa `--premium-controls` y la comprobación de NIVO Web Chat usa `--webchat-universal`. Evidencia local en `storage/qa-evidence/controles-premium`. El catálogo bilingüe alimenta las guías y el motor NIVO. La actualización de fuentes en empresas reales requiere la operación editorial autorizada. Sin activación en WEB01.
+
+## 2026-12-17 · Chat 01 · WEB01 y próxima publicación consolidada
+
+**2.31.198.** El panel de ZYNKO registró el 17 de diciembre a las 12:51:46 p. m. el SHA `8acdcde4d8ccdd9ae4c0b2c5e0961a61bf9e1c69`, igual a HEAD de cPanel, GitHub main y Laragon. A las 19:49 UTC las ocho rutas canónicas modificadas desde 8cdf432 y los doce recursos versionados de Bandeja coincidieron con Git por HTTPS. El propietario observó las mejoras Premium. Evidencia saneada en `storage/qa-evidence/web01-supervisor/aceptacion-20261217.md`.
+
+**Cierre pendiente.** Antes de cambiar Staging, seguir el [cotejo del recibo existente](CPANEL_GIT_DEPLOYMENT.md#web01--estado-al-17-de-diciembre-de-2026). Confirmar lanzador, recibo deploy firmado, activo privado, ausencia de rescate, salud del supervisor, WSS y aceptación. Mantener 8acdcde como base provisional y recalcular si el activo difiere. No repetir el despliegue ni reabrir el diagnóstico histórico por falta del recibo.
+
+**2.31.199 propuesta.** Las 43 rutas del chat 02 están presentes en Laragon, incluidas cinco pruebas y las altas pendientes de seguimiento `public/assets/js/zynko-tooltip.js` y `tests/premium-controls.mjs`. Se cotejaron 48 restauraciones en las mediciones guardadas. Con esta guía de publicación y la ampliación de este registro quedan 44 rutas locales en total. Sin bajas, dependencias, SQL ni cambios operativos desde la base provisional. Manifiesto sin pasos y política aditiva deshabilitada. Revalidar el candidato definitivo tras decidir versión y alcance.
+
+La [propuesta de operación única](CPANEL_GIT_DEPLOYMENT.md#propuesta-de-operación-única-para-web01) desarrolla el Plan Maestro. Pendientes la aprobación del diseño, la prueba aislada de cPanel y una autorización separada para cualquier ampliación del motor aditivo. Continúa vigente la vía manual. Esta actividad solo registra documentación y evidencia. Conserva versión, r12, recuperación, datos, servicios y cambios locales. Sin commit, push, publicación ni ZIP.
+
+## 2026-12-17 · Chat 01 · Implementación local de 2.31.199
+
+Autorización recibida para desarrollar y probar en aislamiento. Se preparó la versión desde el historial comercial. Se conserva el contenido previo de las 43 rutas Premium y sus altas. El [procedimiento consolidado](CPANEL_GIT_DEPLOYMENT.md) cubre cierre anterior, firma, activación inicial, reversión, recibos, estados y DDL. La identidad de entrega y los SHA se generan por intento. No hay todavía SHA candidato de la entrega real.
+
+Git aislado con firma SSH, MariaDB 10.11.20 temporal, restauración, SQL oficial y recuperación por capas probados. La respuesta de cPanel y HTTPS se simularon en las pruebas nuevas. Se verificó el conocimiento público de NIVO en ES/EN con seguimiento y aislamiento. La sincronización de fuentes reales requiere aprobación editorial. Evidencia e inventario en `storage/qa-evidence/web01-automatizacion/RESULTADOS.md`.
+
+No se modificó WEB01. Antes de cambiar Staging, el propietario debe cotejar el último recibo, activo, supervisor y WSS mediante el bloque de lectura. La base provisional sigue siendo 8acdcde. Faltan el ensayo real de UAPI, el arranque excepcional autorizado, la activación separada de DDL y dos entregas legítimas ordinarias. Conservados r12, respaldos históricos y vías de recuperación. Sin cambios en ramas, índice o historial de Git del proyecto.
+
+## 2026-12-17 · Chat 01 · Rectificación permanente de WEB01
+
+Esta decisión sustituye las instrucciones de automatización externa anteriores. Codex trabaja y valida únicamente en Laragon. **Commit → Push origin → Update from Remote → Deploy HEAD Commit** quedan exclusivamente en manos del propietario. La [guía de publicación ES/EN](CPANEL_GIT_DEPLOYMENT.md) reúne el procedimiento vigente. Se retira la coordinación externa y se conserva el inventario de lectura. No se necesitan UAPI, nuevas tareas programadas, tokens de estados ni confirmaciones recurrentes en consola.
+
+Deploy HEAD Commit inicia la solicitud del lanzador existente. El buzón vincula ID, SHA, base, manifiesto y política. El ejecutor verifica el supervisor dentro de la publicación, conserva el preflight, los respaldos, la recepción del resultado en cPanel y el rescate. Las migraciones aditivas requieren el ámbito privado `cpanel_additive` y la aprobación del SHA por el propietario. La versión local 2.31.199 mantiene cero pasos. Sin DDL productivo, cambios de servicios ni nuevos permisos efectivos.
+
+El registro anterior de MariaDB 10.11.20 sigue en `storage/qa-evidence/web01-automatizacion/RESULTADOS.md`. La evidencia e inventario de la rectificación se guardan en `storage/qa-evidence/web01-automatizacion/RECTIFICACION.md`. No se repitieron las pruebas satisfactorias de UI, MariaDB o recursos productivos. La prueba local del contrato de cPanel no equivale a aceptación en WEB01. Antes de cambiar Staging, el propietario conserva el cotejo de 8acdcde pendiente. La validación productiva posterior requiere dos entregas ordinarias legítimas consecutivas.

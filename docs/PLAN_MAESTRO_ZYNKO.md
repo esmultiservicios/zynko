@@ -1,5 +1,11 @@
 # Plan Maestro de ZYNKO
 
+## Entrega consolidada 2.31.199 · WEB01
+
+Directriz permanente. Codex trabaja y valida exclusivamente en Laragon. El propietario realiza manualmente **Commit → Push origin → Update from Remote → Deploy HEAD Commit**. El [procedimiento vigente de WEB01](CPANEL_GIT_DEPLOYMENT.md) conserva la publicación dentro de cPanel. La automatización comienza con el último botón. La solicitud firmada vincula el SHA y la base activa con el manifiesto y la política privada. Se mantienen el preflight, el supervisor, los respaldos, las migraciones acotadas, HTTPS, WSS, la verificación del activo, los recibos y el rescate.
+
+Para 2.31.199 el manifiesto de formato 2 no declara pasos de migración. El DDL aditivo permanece desactivado salvo autorización expresa y límites privados. Antes del cambio de Staging, cerrar por única vez la evidencia pendiente de 8acdcde. La aceptación productiva requiere dos entregas legítimas ordinarias consecutivas. Se mantiene independiente la aprobación editorial de NIVO.
+
 ## Cliente 360°, resumen de transferencia y publicación
 
 Cliente 360° reutiliza los indicadores compartidos, secciones plegables y Select2 del sistema. El resumen mantiene su texto y su estado al plegarlo o volver al hilo durante la sesión de Bandeja. La publicación comprueba por HTTPS el contenido de los recursos estáticos modificados, incluidos los de otros módulos. La aceptación del candidato en WEB01 depende de un recibo exitoso y de verificar los recursos servidos. [Continuidad](ZYNKO-2.31.165-r12-continuidad.md) · [Publicación](CPANEL_GIT_DEPLOYMENT.md).
@@ -107,13 +113,10 @@ Conservar el alcance y las condiciones ya registrados para NIVO IA, NIVO Web Cha
 - Directorio, Seguimientos, Productos y servicios y Canales reutilizan controles Premium y estados comprobables. La validación de Coexistencia distingue el resultado de Graph, el estado local y la actividad de mensajería.
 - Pendientes externos de esta entrega. Contrastar la próxima validación del 6844 con la traza de Meta y la recepción registrada. Completar el preflight y la sonda HTTPS del SHA que se autorice en WEB01. Las capacidades de llamadas, videollamadas y compartir pantalla mantienen su planificación previa.
 
-### GitHub → WEB01 · Propuesta pendiente de aprobación
+### GitHub → WEB01 · Antecedente sustituido
 
-Conservar el flujo actual de [validación y publicación en cPanel](CPANEL_GIT_DEPLOYMENT.md). La propuesta futura tiene cuatro etapas.
+La propuesta de coordinar Git y cPanel desde una consola se ensayó en local y se retiró por decisión del propietario. Solo se conserva el inventario local opcional y la automatización interna que sigue a Deploy HEAD Commit. Se mantiene el [historial de la decisión](ZYNKO-2.31.165-r12-continuidad.md).
 
-1. **Preparar.** GitHub valida en la rama protegida el SHA completo, las dependencias bloqueadas, el delta desde el activo, el manifiesto y las pruebas dirigidas. Registrar evidencias por SHA. Un push solo genera un candidato.
-2. **Autorizar.** El propietario aprueba el SHA exacto y la ventana. WEB01 consulta el candidato autorizado por una conexión saliente con permisos mínimos. Comparar la revisión, su ascendencia y el checkout limpio. Caducar la autorización si cambia el activo o HEAD. Mantener secretos de producción en WEB01.
-3. **Ejecutar.** Validar primero en staging la interfaz de cPanel disponible para actualizar el repositorio y solicitar Deploy HEAD Commit. Si no se acredita esa interfaz, mantener ambos botones manuales. Reutilizar el único buzón firmado, temporizador, bloqueo, respaldo y rescate actuales. Tratar un mismo intento una sola vez. Requerir aprobación separada para eliminaciones, DDL y cambios de infraestructura.
-4. **Conciliar.** Asociar SHA, ID, recibo, estado real de cPanel, activo y pruebas HTTPS/WSS. Bloquear nuevas publicaciones ante resultados inciertos. Emitir una alerta por transición, consultar el intento previo antes de reintentar y registrar la recuperación. Devolver a GitHub solo el estado y referencias saneadas.
+### Controles de ventana compartidos · 2.31.198
 
-Para aprobar la automatización, demostrar primero en un entorno aislado la publicación normal, el rechazo, la interrupción y el rescate. La primera validación real en WEB01 se realiza con intervención del propietario. Esta propuesta no instala workflows ni modifica servicios, credenciales o políticas.
+Aplicar el [contrato Premium](PREMIUM_IMPROVEMENTS.md) en cada ventana, visor, editor y panel nuevo. Incluir la prueba de restauración y la revisión de ambos temas en la aceptación local. La publicación y el cambio de versión comercial siguen pendientes de autorización.

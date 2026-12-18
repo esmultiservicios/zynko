@@ -181,34 +181,8 @@ body.lightbox-open{overflow:hidden}
   text-decoration:none;box-shadow:0 10px 24px rgba(15,23,42,.04)
 }
 .footer-socials a:hover{background:#e8f7f3;transform:translateY(-2px)}
-.showcase-lightbox{
-  position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:22px;
-}
-.showcase-lightbox[hidden]{display:none}
-.showcase-lightbox-backdrop{position:absolute;inset:0;background:rgba(3,18,28,.72);backdrop-filter:blur(8px)}
-.showcase-lightbox-dialog{
-  position:relative;
-  z-index:1;
-  width:min(1080px,100%);
-  max-height:calc(100vh - 44px);
-  overflow:auto;
-  display:grid;
-  gap:14px;
-  padding:18px;
-  border-radius:26px;
-  border:1px solid rgba(255,255,255,.16);
-  background:#fff;
-  box-shadow:0 36px 90px rgba(3,18,28,.28);
-}
-.showcase-lightbox-close{
-  position:absolute;right:16px;top:16px;width:44px;height:44px;border-radius:14px;border:0;
-  background:#08263b;color:#fff;display:grid;place-items:center;cursor:pointer
-}
-.showcase-lightbox-media{border-radius:20px;overflow:hidden;background:#eef4f7}
-.showcase-lightbox-media img{display:block;width:100%;height:auto}
-.showcase-lightbox-copy{padding:0 6px 4px}
-.showcase-lightbox-copy h3{margin:0 0 7px;font-size:1.35rem;color:#08263b}
-.showcase-lightbox-copy p{margin:0;color:#5c748b;line-height:1.68}
+#showcaseLightbox{width:min(1080px,calc(100vw - 24px))}
+.showcase-lightbox-media img{display:block;width:100%;height:auto;align-self:start}
 @media(max-width:1100px){
   .showcase-grid,.faq-grid,.capability-grid{grid-template-columns:1fr}
 }
@@ -222,9 +196,6 @@ body.lightbox-open{overflow:hidden}
   .capability-card,.meta-clarity-card{grid-template-columns:1fr}
   .showcase-card{padding:14px}
   .showcase-zoom{right:10px;bottom:10px;padding:9px 12px}
-  .showcase-lightbox{padding:10px}
-  .showcase-lightbox-dialog{padding:12px;border-radius:20px}
-  .showcase-lightbox-close{right:12px;top:12px}
 }
 
 /* V2.29.2 · Orden visual, navegación en una línea, FAQ numerada y NIVO visible */
@@ -700,7 +671,6 @@ body.lightbox-open{overflow:hidden}
   .brand-strip .wrap{display:grid!important;grid-template-columns:1fr!important}
   .contact-nivo{grid-template-columns:62px minmax(0,1fr)!important}
   .contact-nivo img{width:62px!important;height:62px!important}
-  .showcase-lightbox-dialog{max-height:calc(100dvh - 20px)!important}
 }
 @media(prefers-reduced-motion:reduce){.whatsapp-pulse{animation:none!important}}
 

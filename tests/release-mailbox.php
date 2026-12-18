@@ -81,6 +81,8 @@ try {
             checkResult(in_array($test,['verify','mismatch'],true),'verification or stale active cannot confirm deployment');
         }
         if($test==='success'){
+            try{$queue->submit($sha,static fn()=>null,'deploy',$id);throw new LogicException('Repeated order accepted');}
+            catch(DomainException $e){checkResult(str_contains($e->getMessage(),'procesada'),'duplicate order refused before enqueue');}
             releaseWrite($d.'/pending.json','{}');
             try{$deployment->confirmedActive($sha);throw new LogicException('Pending accepted');}
             catch(DomainException $e){checkResult(str_contains($e->getMessage(),'rescate'),'outstanding rescue blocks success');}

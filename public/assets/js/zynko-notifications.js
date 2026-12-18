@@ -2,10 +2,10 @@
   'use strict';
   const text=(es,en)=>document.documentElement.lang.toLowerCase().startsWith('en')?en:es;
   const types={
-    success:['circle-check','Operación completada','Operation completed',8000],
-    error:['circle-xmark','No se pudo completar la operación','Unable to complete the operation'],
-    warning:['triangle-exclamation','Se requiere atención','Attention required',15000],
-    info:['circle-info','Información del sistema','System information',10000],
+    success:['circle-check','Operación completada','Operation completed',5000],
+    error:['circle-xmark','No se pudo completar la operación','Unable to complete the operation',8000],
+    warning:['triangle-exclamation','Se requiere atención','Attention required',5000],
+    info:['circle-info','Información del sistema','System information',5000],
     loading:['spinner','Procesando','Processing'],
     progress:['rotate','Progreso','Progress'],
     security:['shield-halved','Aviso de seguridad','Security notice'],
@@ -31,6 +31,13 @@
       host.setAttribute('aria-label',text('Notificaciones','Notifications'));
       document.body.appendChild(host);
     }
+    // Merge repeated informational outcomes only. Actionable notices keep their own handlers.
+    if(types[type]?.[3]&&!options?.critical){
+      const duplicate=[...host.children].find(item=>!item.inert&&item.dataset.kind===type&&
+        item.querySelector('b')?.textContent===(title||text(types[type][1],types[type][2]))&&
+        item.querySelector('p')?.textContent===(message||'')&&!item.querySelector('.zynko-notify-copy button,.zynko-notify-copy a'));
+      if(duplicate)return duplicate;
+    }
     const notice=document.createElement('article');
     notice.className='zynko-notify';
     notice.innerHTML='<span class="zynko-notify-icon" aria-hidden="true"><i></i></span><div class="zynko-notify-copy"><b></b><p></p></div><button type="button"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button><div class="zynko-notify-track"><span></span></div>';
@@ -45,6 +52,8 @@
     let closed=false,timer=0,start=0,left=0,total=0;
     button.setAttribute('aria-label',text('Cerrar notificación','Dismiss notification'));
 
+    button.dataset.zynkoWindow='close';
+    button.dataset.zynkoTooltip=button.getAttribute('aria-label');
     const suspend=()=>{
       if(!timer)return;
       clearTimeout(timer);
@@ -93,7 +102,8 @@
       const progress=kind==='progress'&&Number.isFinite(nextOptions?.progress)?unit(nextOptions.progress):null;
       const indeterminate=kind==='loading'||kind==='offline'||(kind==='progress'&&progress===null);
       suspend();
-      total=left=duration;
+      total=left=nextOptions?.critical?0:duration;
+      track.hidden=!total&&!indeterminate&&kind!=='progress';
       notice.dataset.kind=kind;
       icon.className='fa-solid fa-'+glyph+(kind==='loading'?' fa-spin':'');
       copy.setAttribute('role',kind==='security'||kind==='error'?'alert':'status');

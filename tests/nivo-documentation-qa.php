@@ -62,6 +62,8 @@ if(in_array('--premium-layout',$argv,true)){
 }
 if(in_array('--inbox-views',$argv,true)){
     foreach([
+        ['¿Cómo expandir, restaurar y cerrar ventanas?',false,'Expandir, restaurar y cerrar ventanas','¿Cómo funciona?'],
+        ['How do I expand, restore and close windows?',true,'Expand, restore and close windows','Tell me more'],
         ['¿Cómo creo bandejas personalizadas y configuro sus clasificaciones?',false,'Clasificaciones y bandejas personalizadas','¿Cómo funciona?'],
         ['How do I create custom views and configure Inbox classifications?',true,'Inbox classifications and custom views','Tell me more'],
     ] as [$question,$english,$title,$followQuestion]){

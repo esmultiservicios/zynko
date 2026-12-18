@@ -29,7 +29,13 @@
 .client-workspace .zynko-editor-input>a{display:grid;place-items:center;align-self:stretch;min-width:36px;color:var(--text);border-inline-start:1px solid var(--line)}
 .client-workspace :is(.client-list-row,.client-profile-actions) [data-zynko-tone]{min-width:0;max-width:100%}
 .client-profile .settings-grid,.client-opportunity form{margin-block:12px}
-.client-opportunity{border-top:1px solid var(--line);padding-block:10px}
+.client-opportunity{border-top:1px solid var(--line);padding-block:10px;min-width:0}
+.client-opportunity form.settings-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px!important;margin-block:12px;padding-inline:12px}
+.client-opportunity .field{min-width:0}
+.client-opportunity .required-mark{color:var(--zynko-tone-danger,#b42318)}
+.client-opportunity .full{grid-column:1/-1}
+.client-opportunity .zynko-rte-toolbar{flex-wrap:wrap}
+.client-opportunity+.premium-empty{margin-top:12px}
 .client-reminder-controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .client-reminder-controls small{flex-basis:100%;color:var(--muted)}
 .client-workspace .user-action-menu a,.client-profile .user-action-menu a{color:var(--text);text-decoration:none}

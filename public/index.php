@@ -16,7 +16,7 @@ require_once __DIR__.'/../app/Support/ZynkoRealtimeTicket.php';
 require_once __DIR__.'/../app/Support/ZynkoCredentialMigration.php';
 require_once __DIR__ . '/../app/Support/Environment.php';
 $root=dirname(__DIR__);
-$releaseVersion='2.31.198';
+$releaseVersion='2.31.199';
 require_once $root.'/app/Support/Language.php';
 require_once $root.'/app/Support/SecuritySessions.php';
 require_once $root.'/app/Support/LegalDocuments.php';

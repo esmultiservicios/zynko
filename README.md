@@ -1,4 +1,6 @@
-# ZYNKO v2.31.198 · Bandeja omnicanal
+# ZYNKO · Bandeja omnicanal
+
+[Versión comercial e historial](docs/CHANGELOG.json) · [Publicaciones y recuperación](docs/CPANEL_GIT_DEPLOYMENT.md)
 
 **Clasificaciones de Bandeja.** Organiza las conversaciones por cuenta, equipo, etapa y seguimiento. Guarda vistas personales, de equipo o de empresa según permisos. [Guía ES/EN](docs/CLASIFICACIONES_BANDEJA.md).
 

@@ -89,11 +89,18 @@
   const lightboxTitle=document.getElementById('showcaseLightboxTitle');
   const lightboxCaption=document.getElementById('showcaseLightboxCaption');
   const openerButtons=[...document.querySelectorAll('[data-lightbox-src]')];
-  const closeLightbox=()=>{if(!lightbox)return;lightbox.setAttribute('hidden','hidden');document.body.classList.remove('lightbox-open');if(lightboxImage)lightboxImage.src=''};
-  const openLightbox=button=>{if(!lightbox||!lightboxImage)return;lightboxImage.src=button.dataset.lightboxSrc||'';if(lightboxTitle)lightboxTitle.textContent=button.dataset.lightboxTitle||'';if(lightboxCaption)lightboxCaption.textContent=button.dataset.lightboxCaption||'';lightbox.removeAttribute('hidden');document.body.classList.add('lightbox-open')};
-  openerButtons.forEach(button=>button.addEventListener('click',()=>openLightbox(button)));
-  lightbox?.querySelectorAll('[data-lightbox-close]').forEach(el=>el.addEventListener('click',closeLightbox));
-  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&lightbox&&!lightbox.hasAttribute('hidden'))closeLightbox()});
+  openerButtons.forEach(button=>button.addEventListener('click',()=>{
+    if(!lightbox||lightbox.open)return;
+    lightboxImage.src=button.dataset.lightboxSrc;
+    lightboxTitle.textContent=button.dataset.lightboxTitle||'';
+    lightboxCaption.textContent=button.dataset.lightboxCaption||'';
+    lightbox.showModal();
+    document.body.classList.add('lightbox-open');
+  }));
+  lightbox?.addEventListener('close',()=>{
+    document.body.classList.remove('lightbox-open');
+    lightboxImage.removeAttribute('src');
+  });
 
   const contactForm=document.getElementById('publicContactForm');
   if(contactForm){

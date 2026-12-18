@@ -495,10 +495,23 @@
       ? '<span class="ia-state"><span></span>NIVO IA activo</span>'
       : '';
 
+    const windowIcon=path=>`<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="${path}"/></svg>`;
+    const closeIcon=windowIcon('M3 3l10 10M13 3L3 13');
+    const windowButtons=(label,closeLabel)=>`<div class="head-window-actions">
+      <button class="expand" type="button" data-zynko-window="size" aria-label="${label}"></button>
+      <button class="close" type="button" data-zynko-window="close" aria-label="${closeLabel}" data-zynko-tooltip="${closeLabel}">${closeIcon}</button>
+    </div>`;
+    const windowAsset=path=>{
+      const url=new URL('assets/'+path,script.src);
+      const version=new URL(script.src).searchParams.get('v');
+      if(version)url.searchParams.set('v',version);
+      return url.href;
+    };
     shadow.innerHTML = `
+      <link rel="stylesheet" href="${esc(windowAsset('css/zynko-modal-size.css'))}">
       <style>
         ${privateEndpoint ? `
-          .launch-label,.profile,.profile-summary,.expand{display:none!important}
+          .launch-label,.profile,.profile-summary,.head .expand{display:none!important}
           .wrap{bottom:max(4px,env(safe-area-inset-bottom))!important;right:max(12px,env(safe-area-inset-right))!important}
           .launch{width:44px;height:44px}.launch-logo{width:36px;height:36px}.launch-logo img{width:34px;height:34px}
           .box{max-height:calc(100dvh - 70px - env(safe-area-inset-bottom))}
@@ -539,10 +552,10 @@
         .launch-logo img{width:43px;height:43px;object-fit:contain;object-position:center center;display:block;margin:auto}
         .badge{display:none;position:absolute;right:-3px;top:-4px;min-width:20px;height:20px;padding:0 5px;border-radius:999px;background:#dc2626;color:#fff;border:2px solid #fff;font-size:11px;font-weight:800;place-items:center}
         .badge.on{display:grid}
-        .box.expanded{position:fixed!important;inset:12px!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;margin:0!important;border-radius:18px!important;z-index:2147483646!important}
         .box{width:min(405px,calc(100vw - 28px));height:min(675px,calc(100dvh - 78px));background:#fff;border:1px solid #dce5eb;border-radius:21px;box-shadow:0 22px 60px #0f172a35;overflow:hidden;display:none;flex-direction:column;margin-${vertical === 'bottom' ? 'bottom' : 'top'}:12px}
         .box.open{display:flex}
-        .head-window-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}.head-window-actions button{width:36px;height:36px;min-width:36px;border-radius:10px;border:1px solid #ffffff24;background:#ffffff10;color:#fff;cursor:pointer;font-size:17px;display:grid;place-items:center}.head-window-actions button:hover{background:#ffffff22}.head-window-actions .expand{font-size:15px}
+        .box.expanded{position:fixed!important;inset:0!important;width:100dvw!important;height:100dvh!important;max-width:none!important;max-height:none!important;margin:0!important;border-radius:0!important;z-index:2147483646!important}
+        .head-window-actions{display:flex;align-items:center;gap:8px;flex:none}
         .head{padding:14px 15px;background:#0f172a;color:#fff;display:grid;grid-template-columns:48px minmax(0,1fr) auto;align-items:center;gap:11px}
         .bot{width:48px;height:48px;border-radius:14px;display:grid;place-items:center;background:#fff;overflow:hidden;box-shadow:0 8px 18px #00000020}
         .bot img{width:47px;height:47px;display:block;object-fit:contain;object-position:center center;margin:auto}
@@ -555,8 +568,6 @@
         .presence-text{color:#d8e4ec;font-size:9px;font-weight:700}
         .ia-state{display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:999px;background:#ffffff17;border:1px solid #ffffff20;color:#dffaf4;font-size:9px;font-weight:800}
         .ia-state span{width:5px;height:5px;border-radius:50%;background:#64e2c9}
-        .close{width:34px;height:34px;border-radius:10px;background:#ffffff12;color:#fff;border:1px solid #ffffff16;font-size:19px;cursor:pointer;display:grid;place-items:center}
-        .close:hover{background:#ffffff22}
         .msgs{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;padding:15px;background:#f8fafc;display:flex;flex-direction:column;gap:9px;overscroll-behavior:contain}
         .m{max-width:84%;padding:10px 12px;border-radius:14px;white-space:pre-wrap;font-size:14px;line-height:1.4}
         .in{align-self:flex-start;background:#fff;border:1px solid #dce5eb;border-bottom-left-radius:4px}
@@ -576,7 +587,8 @@
         .attachment-chip span{min-width:0;font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#42576a}
         .attachment-chip button{border:0;background:transparent;color:#7a8a99;cursor:pointer;font-size:15px;padding:0}
         .message-media{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}.message-media a,.message-media button{border:0;background:transparent;padding:0;cursor:pointer;text-decoration:none}.message-media img{width:92px;height:72px;object-fit:cover;border-radius:10px;border:1px solid #d8e3e7}.message-file{display:inline-flex!important;align-items:center;gap:6px;padding:7px 9px!important;border:1px solid #d8e3e7!important;border-radius:10px!important;background:#f8fbfc!important;color:#244156!important;font-size:9px!important;font-weight:800}
-        .media-lightbox{position:fixed;inset:0;z-index:2147483647;background:#0f172acc;display:grid;place-items:center;padding:20px}.media-lightbox[hidden]{display:none!important}.media-lightbox img{max-width:min(92vw,980px);max-height:86vh;border-radius:14px;box-shadow:0 30px 80px #0008}.media-lightbox button{position:absolute;right:20px;top:20px;width:42px;height:42px;border:0;border-radius:12px;background:#0b2b40;color:#fff;font-size:22px;cursor:pointer}
+        .media-lightbox{position:fixed;inset:0;z-index:2147483647;background:#0f172acc;display:grid;place-items:center;padding:20px}.media-lightbox[hidden]{display:none!important}.media-lightbox img{max-width:min(92vw,980px);max-height:86vh;border-radius:14px;box-shadow:0 30px 80px #0008}.media-lightbox .head-window-actions{position:absolute;top:12px;right:12px}
+        .media-lightbox.expanded{padding:0}.media-lightbox.expanded img{width:100dvw;height:100dvh;max-width:none;max-height:none;object-fit:contain;border-radius:0}
         .profile input:focus,.composer input:focus{border-color:${accent};box-shadow:0 0 0 3px #0f766e16}
         .profile-actions{display:flex;justify-content:flex-end;gap:8px}
         .profile-save,.profile-cancel{border:0;border-radius:10px;padding:8px 10px;font-size:11px;font-weight:800;cursor:pointer}
@@ -657,13 +669,11 @@
         .nivo-pulse{animation:nivoLauncherPulse 3.8s ease-in-out infinite}
         @media(max-width:480px){
           .wrap{left:12px!important;right:12px!important;${vertical}:12px!important}
-          .box.expanded{position:fixed!important;inset:6px!important;width:auto!important;height:auto!important;max-width:none!important;max-height:none!important;margin:0!important;border-radius:15px!important}
         .box{width:100%;height:min(640px,calc(100dvh - 72px));border-radius:18px}
           .launch-label{width:190px;max-width:calc(100vw - 92px);font-size:12px;padding:9px 11px;white-space:normal;line-height:1.25}
           .launch{width:56px;height:56px}
           .launch-logo{width:42px;height:42px}
           .launch-logo img{width:39px;height:39px}
-          .head-window-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}.head-window-actions button{width:36px;height:36px;min-width:36px;border-radius:10px;border:1px solid #ffffff24;background:#ffffff10;color:#fff;cursor:pointer;font-size:17px;display:grid;place-items:center}.head-window-actions button:hover{background:#ffffff22}.head-window-actions .expand{font-size:15px}
         .head{grid-template-columns:44px minmax(0,1fr) auto}
           .history-nav{padding:6px 8px}
           .history-nav-label{display:none}
@@ -701,7 +711,7 @@
                 <span class="presence-text">${presenceText(state.conversation_id ? 'Esperando tu respuesta' : 'Listo para ayudarte')}</span>
               </div>
             </div>
-            <div class="head-window-actions"><button class="expand" type="button" aria-label="${tr('Expandir chat','Expand chat')}" title="${tr('Expandir chat','Expand chat')}">⛶</button><button class="close" aria-label="${tr('Minimizar','Minimize')}" title="${tr('Minimizar','Minimize')}">×</button></div>
+            ${windowButtons(tr('Expandir chat','Expand chat'),tr('Minimizar','Minimize'))}
           </div>
           <div class="msgs-wrap">
             <div class="history-nav" aria-label="${tr('Navegar historial','Browse history')}"><span class="history-nav-label">↕ ${tr('Historial','History')}</span><button type="button" class="history-start"><span aria-hidden="true">↑</span><span>${tr('Inicio','First')}</span></button><button type="button" class="history-end"><span aria-hidden="true">↓</span><span>${tr('Último','Latest')}</span></button></div>
@@ -738,7 +748,7 @@
             ${privateEndpoint ? '<p class="composer-hint" id="nivo-composer-hint">Enter envía · Shift + Enter agrega una línea</p>' : ''}
             ${privateEndpoint ? '<p class="send-error" role="status"></p>' : ''}
           </form>
-          <div class="media-lightbox" hidden><button type="button" aria-label="Cerrar">×</button><img src="" alt="Vista ampliada"></div>
+          <div class="media-lightbox" hidden>${windowButtons(tr('Expandir imagen','Expand image'),tr('Cerrar','Close'))}<img src="" alt="${tr('Vista ampliada','Enlarged view')}"></div>
           ${experience.show_branding === false
             ? ''
             : `<div class="brand"><img src="${esc(mascotUrl)}" alt=""><span>${esc(widget.brand_footer || 'NIVO Web Chat · Tecnología ZYNKO by ES MULTISERVICIOS')}</span></div>`}
@@ -752,6 +762,12 @@
         </div>
       </div>`;
 
+    const tips=document.createElement('script');
+    tips.src=windowAsset('js/zynko-tooltip.js');
+    // document.currentScript is null for scripts inserted inside a shadow tree.
+    tips.zynkoTooltipRoot=shadow;
+    tips.onload=tips.onerror=()=>tips.remove();
+    document.head.append(tips);
     const box = shadow.querySelector('.box');
     const launch = shadow.querySelector('.launch');
     const badge = shadow.querySelector('.badge');
@@ -798,12 +814,35 @@
     composer?.addEventListener('dragover',e=>{e.preventDefault();composer.classList.add('dragging')});
     composer?.addEventListener('dragleave',()=>composer.classList.remove('dragging'));
     composer?.addEventListener('drop',e=>{e.preventDefault();composer.classList.remove('dragging');addFiles(e.dataTransfer?.files||[]);});
-    mediaLightbox?.querySelector('button')?.addEventListener('click',()=>mediaLightbox.hidden=true);
-
+    function windowSize(panel,control,expanded,label){
+      panel.classList.toggle('expanded',expanded);
+      control.setAttribute('aria-pressed',String(expanded));
+      control.dataset.zynkoTooltip=expanded?tr('Restaurar','Restore'):label;
+      control.setAttribute('aria-label',control.dataset.zynkoTooltip);
+      control.innerHTML=windowIcon(expanded
+        ?'M2 5h3V2M11 2v3h3M2 11h3v3M11 14v-3h3'
+        :'M2 5V2h3M11 2h3v3M2 11v3h3M11 14h3v-3');
+    }
+    const imageSize=expanded=>windowSize(mediaLightbox,mediaLightbox.querySelector('.expand'),expanded,tr('Expandir imagen','Expand image'));
+    const imageClose=()=>{mediaLightbox.hidden=true;imageSize(false);};
+    imageSize(false);
+    mediaLightbox.querySelector('.close').addEventListener('click',imageClose);
+    mediaLightbox.querySelector('.expand').addEventListener('click',()=>imageSize(!mediaLightbox.classList.contains('expanded')));
     shadow.addEventListener('click',e=>{const preview=e.target.closest('[data-media-preview]');if(preview&&mediaLightbox){mediaLightbox.querySelector('img').src=preview.dataset.mediaPreview;mediaLightbox.hidden=false;}});
-    try{state.expanded=localStorage.getItem(`${storagePrefix}.expanded`)==='1'}catch(_){}
-    box.classList.toggle('expanded',state.expanded);
-    const expandButton=shadow.querySelector('.expand');if(expandButton){expandButton.textContent=state.expanded?'↙':'⛶';expandButton.title=state.expanded?'Restaurar tamaño':'Expandir a pantalla completa';expandButton.setAttribute('aria-label',expandButton.title)}
+    const expandButton=shadow.querySelector('.head .expand');
+    const messages=shadow.querySelector('.msgs');
+    let historyOffset;
+    function sizeChat(expanded){
+      const top=messages.scrollTop;
+      state.expanded=expanded;
+      windowSize(box,expandButton,expanded,tr('Expandir chat','Expand chat'));
+      messages.scrollTop=!expanded&&historyOffset?.after===top?historyOffset.before:top;
+      historyOffset=expanded?{before:top,after:messages.scrollTop}:null;
+      try{localStorage.setItem(`${storagePrefix}.expanded`,expanded?'1':'0')}catch(_){}
+    }
+    try{state.expanded=!privateEndpoint&&localStorage.getItem(`${storagePrefix}.expanded`)==='1'}catch(_){}
+    expandButton.hidden=!!privateEndpoint;
+    windowSize(box,expandButton,state.expanded,tr('Expandir chat','Expand chat'));
 
     const persistOpen = () => {
       shadow.querySelector('.launch')?.setAttribute('aria-expanded',String(state.opened));
@@ -850,14 +889,8 @@
       state.opened = false;
       persistOpen();
     };
-    shadow.querySelector('.expand')?.addEventListener('click', () => {
-      state.expanded = !state.expanded;
-      box.classList.toggle('expanded', state.expanded);
-      try{localStorage.setItem(`${storagePrefix}.expanded`,state.expanded?'1':'0')}catch(_){}
-      const button = shadow.querySelector('.expand');
-      if (button) { button.textContent = state.expanded ? '↙' : '⛶'; button.title = state.expanded ? 'Restaurar tamaño' : 'Expandir chat'; button.setAttribute('aria-label', button.title); }
-      requestAnimationFrame(() => smartScrollToLatest(shadow.querySelector('.msgs'), state.messageCache || [], true));
-    });
+    expandButton.addEventListener('mousedown',event=>event.preventDefault());
+    expandButton.addEventListener('click',()=>sizeChat(!state.expanded));
 
     const jumpHistory = position => {
       const messages = shadow.querySelector('.msgs');
@@ -881,7 +914,8 @@
     if (experience.close_on_escape) {
       document.addEventListener('keydown', event => {
         if (event.key === 'Escape' && state.opened) {
-          if(state.expanded){state.expanded=false;box.classList.remove('expanded');try{localStorage.setItem(`${storagePrefix}.expanded`,'0')}catch(_){};const b=shadow.querySelector('.expand');if(b){b.textContent='⛶';b.title='Expandir a pantalla completa';b.setAttribute('aria-label',b.title)};return;}
+          if(!mediaLightbox.hidden){imageClose();return;}
+          if(state.expanded){sizeChat(false);return;}
           box.classList.remove('open');
           state.opened = false;
           persistOpen();

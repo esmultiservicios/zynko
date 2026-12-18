@@ -1,3 +1,94 @@
+# ZYNKO 2.31.199 · Publicación manual en cPanel
+
+## Procedimiento vigente del propietario
+
+Codex desarrolla y valida exclusivamente en Laragon. El propietario conserva las cuatro acciones. Antes de la primera actualización de Staging, consultar una sola vez el [cierre pendiente de 8acdcde](#cierre-de-8acdcde-por-el-propietario). Los procedimientos de versiones anteriores se mantienen como referencia histórica.
+
+1. **Commit.** El propietario revisa el inventario acumulado y confirma la entrega local, incluidas las altas previstas. Una versión comercial admite varios commits. Verificar que estén incluidos `public/assets/js/zynko-tooltip.js`, `tests/premium-controls.mjs` y las nuevas dependencias PHP del publicador. Excluir evidencias y archivos privados.
+2. **Push origin.** El propietario sube los commits aprobados de main y conserva el SHA completo de la punta enviada. El push por sí solo no activa WEB01.
+3. **Update from Remote.** En cPanel → Git Version Control → ZYNKO → Pull or Deploy, el propietario actualiza el checkout separado del sitio. Confirmar en la pantalla que HEAD es el SHA aprobado. Si difiere, detenerse.
+4. **Deploy HEAD Commit.** Pulsar una vez y esperar el resultado de cPanel. Verificar que Last Deployed SHA coincida con el SHA aprobado. Si la tarea falla o continúa en curso, conservar la salida y el ID. No volver a pulsar para averiguar qué ocurrió.
+
+No se requiere una autorización por consola, un token de estados, una firma SSH de entrega, un coordinador de GitHub ni tareas nuevas de Cron. El inventario opcional de `ops/release.py` solo lee el árbol local. No forma parte del procedimiento. La autorización del propietario se ejerce en cPanel con acceso restringido a su cuenta. La firma del buzón acredita la solicitud del lanzador y su resultado dentro de esa cuenta. No certifica por separado la identidad humana del operador.
+
+## Automatización interna tras Deploy HEAD Commit
+
+- El archivo `.cpanel.yml` llama al lanzador con `--submit`. El lanzador espera al ejecutor de systemd. El buzón genera un ID aleatorio y firma operación, SHA, ID, hora y una huella de la revisión activa, el manifiesto y la política. Conserva la ventana de admisión de 60 segundos y el bloqueo de solicitudes concurrentes. El ejecutor vuelve a comprobar el contexto. Los recibos anteriores siguen disponibles para consulta.
+- Se comprueban el repositorio de ZYNKO, main sincronizada con la referencia local origin/main, limpieza, ascendencia, versión, eliminaciones, handlers, Composer, entorno, esquema, cifrado, contrato de escritores y servicios. La verificación de supervisor se realiza en el propio servicio de publicación. El propietario no tiene que presentar previamente un recibo verify. Un supervisor inválido o un WebSocket detenido impiden abrir la ventana ordinaria.
+- El ejecutor prepara el candidato, bloquea escritores, comprueba el mantenimiento, identifica y detiene el proceso supervisado, drena y verifica los respaldos privados. Si hay pasos permitidos, revalida el plan antes del DDL. Comprueba el contexto antes de activar, verifica los archivos, el preflight, el nuevo proceso, el protocolo interno y WSS. Tras reabrir verifica HTTPS, el inventario de Bandeja y los bytes canónicos y versionados del delta.
+- La confirmación requiere que el activo corresponda al SHA solicitado y que no haya rescate pendiente. El lanzador compara el ID de la solicitud con el del recibo, registra el resultado y propaga la salida a cPanel. La versión comercial procede de `docs/CHANGELOG.json`. El SHA candidato, el SHA anterior, el ID, los eventos, la fecha UTC y el activo final se conservan en el registro privado. La repetición del SHA activo comprueba el contenido sin volver a publicarlo.
+- **Salida 0** indica confirmación del lanzador. **Salida 1** indica rechazo o fallo. **Salida 75** indica que el resultado no está confirmado, por ejemplo por una interrupción. Si falta la confirmación, el panel contradice el resultado o la recuperación sigue pendiente, conciliar el último intento con el diagnóstico de lectura. Un recibo verify no acredita un despliegue. Dejar actuar al rescate existente. Proteger los datos posteriores al respaldo, los persistentes y la configuración externa.
+
+## Configuración inicial y excepciones
+
+Para actualizar desde 8acdcde, se conserva la instalación actual del publicador, el checkout de cPanel, el sitio separado, la cuenta, el PHP de EasyApache, el temporizador, el Cron de rescate y la clave del buzón. No se necesita instalar un agente ni cambiar las unidades. La prueba de integración de cPanel real queda en manos del propietario. El manifiesto de esta versión no tiene pendientes y el esquema solo actualiza la versión inicial. Conservar `drain_seconds=130` y `allow_additive=false`.
+
+**Única preparación excepcional, cuando corresponda.** Antes de actualizar el checkout, conciliar el último intento con el bloque de lectura inferior. Verificar que el origen configurado corresponda al repositorio esmultiservicios/zynko en GitHub por HTTPS o SSH. Si se instaló por otra vía la propuesta anterior, suspender la admisión externa, conciliar cualquier solicitud o rescate y conservar los registros antes de retirar su programación y su permiso de estados. Una orden privada pendiente o el modo anterior activado bloquean la nueva admisión. La implementación local anterior nunca se activó en WEB01 desde este chat.
+
+Para futuras migraciones aditivas automáticas, el propietario puede autorizar una sola vez un ámbito reducido. Conservar una copia privada verificada de `$HOME/credentials/zynko/deploy.json` y su propietario y permisos 0600. Incorporar `cpanel_additive` booleano verdadero, `additive_tables` con la lista cerrada de tablas revisadas y `additive_max_bytes` entero positivo por tabla según el ensayo de carga. Sin estas condiciones el publicador rechaza los pendientes antes del mantenimiento. Los permisos anteriores de la propuesta externa no habilitan DDL. Para deshabilitarlo, fuera de una ventana en curso, restaurar la política anterior o poner `cpanel_additive` en falso. La entrega actual no necesita esta habilitación.
+
+El manifiesto aprobado en el SHA concreto y los límites privados se aplican conjuntamente. Únicamente se admiten columnas anulables tipadas e índices no únicos sobre InnoDB en MariaDB 10.11 desde 10.11.20 dentro de esa serie. El tamaño estimado no garantiza la duración. La activación de cada entrega autorizada ejecuta solo los pendientes. Los cambios destructivos, las incompatibilidades, la alteración de bloques manuales, las bajas de código y los cambios operativos de riesgo requieren revisión y autorización específica. Conservar el plan privado por ambos SHA para eliminaciones. No desactivar controles para resolver un rechazo.
+
+### Contrato de migraciones
+
+El formato 2 mantiene todos los bloques anteriores de `database/upgrade-omnichannel.sql`. Registrar cada nueva definición en `database/deployment-migrations.json` con `id`, `version`, `operation`, `table`, `name`, `column_type` o `columns`, `depends` cuando corresponda y `digest` calculado por `ZynkoDeploymentMigrations::definition()`. Añadir al SQL consolidado exactamente el campo generado `sql` y al esquema completo el campo `ddl` seguido de punto y coma y LF. Actualizar las huellas normalizadas. El orden de dependencias y los pasos existentes son inmutables. No editar el historial para introducir una operación manual.
+
+Sin pendientes se omite el ejecutor SQL de migraciones. Continúan la lectura de salud, la verificación de estructura y el registro de versión. Antes de DDL se vuelve a verificar el respaldo y se repite la planificación. El bloqueo de MariaDB serializa los pasos, el registro `deploy.migration.<id>` fija su huella y los eventos privados vinculan versión, SHA, fase y hora. Un paso aplicado sin asiento solo se concilia si coincide su definición completa. Un asiento divergente, una dependencia inválida, DDL destructivo, tablas fuera del ámbito o límites excedidos detienen la ejecución. La revisión excepcional no permite inyectar SQL libre.
+
+MariaDB puede [confirmar implícitamente el DDL](https://mariadb.com/docs/server/reference/sql-statements/transactions/sql-statements-that-cause-an-implicit-commit). Ante un fallo se conserva lo aditivo compatible y se verifica el código anterior. Una restauración de datos requiere preservar y conciliar primero toda escritura posterior. La ventana debe ensayarse en la misma serie de MariaDB, con el tamaño realista y la reversión del código confirmada.
+
+## English · Owner procedure
+
+Codex works and validates locally only. The owner performs **Commit → Push origin → Update from Remote → Deploy HEAD Commit** manually. Review all intended new files before committing. Compare the full pushed SHA with cPanel HEAD before pressing Deploy once. A push alone does not publish. No recurring command, external release coordinator, new Cron job, GitHub status token or manual migration SQL is required for ordinary releases.
+
+Deploy starts the existing launcher, signed mailbox and systemd worker. They bind the candidate to the active SHA, manifest and private policy, check the supervisor, run preflight, drain writers, verify backups, process approved pending migrations, activate and verify services, WSS, HTTPS and the active revision. The launcher reports the signed result to cPanel. Compare Last Deployed SHA with the approved revision. Exit 0 means confirmed, 1 means rejection or failure and 75 means unconfirmed. Preserve the original ID and let recovery finish. Never resubmit to establish the outcome.
+
+**One-time setup.** Before replacing Staging, use the read-only block below to close the previous attempt. Keep the existing checkout, services, mailbox key, 130-second drain and `allow_additive=false`. Retire any externally installed coordinator only after reconciling outstanding work. This release declares zero steps. For future automatic additive migrations, separately approve and back up the private policy, enable `cpanel_additive`, set `additive_tables` to the reviewed list and set a tested positive `additive_max_bytes` per table. Restore the prior policy outside a deployment window to revoke this permission. Only authorized nullable columns and non-unique indexes are eligible. MariaDB DDL may commit implicitly. Preserve compatible additions and reconcile later writes before any data restoration. Destructive operations, file removals and risky infrastructure changes require specific approval.
+
+Production acceptance still requires two consecutive legitimate releases by the owner. Local tests, an unchanged SHA and a supervisor-only receipt do not count.
+
+## Cierre de 8acdcde por el propietario
+
+En Terminal de cPanel, cuenta de la aplicación, antes de actualizar el checkout. Este bloque consulta el intento más reciente, el activo, la unidad y los dos extremos WebSocket. Usa el SHA ya leído en cPanel. Si el panel o Staging cambió, detenerse y conciliar el intento anterior sin desplegar. Se exige que ya existan los archivos de bloqueo y supervisión. El resultado esperado termina en `OK cierre técnico`. Solo compartir las líneas saneadas, sin archivos privados.
+
+```bash
+(
+set -eu
+cd "$HOME/repositories/zynko"
+sha=8acdcde4d8ccdd9ae4c0b2c5e0961a61bf9e1c69
+php=/opt/cpanel/ea-php85/root/usr/bin/php
+live="$HOME/public_html/zynkocloud.app"
+test "$(git rev-parse HEAD)" = "$sha"
+printf '%s\n' "$sha" | "$php" ops/web01-verify.php --receipt
+test -f "$live/storage/websocket.systemd"
+test -f "$live/storage/websocket.supervised"
+test -f "$live/storage/websocket.control.lock"
+systemctl is-active --quiet zynko-websocket.service
+if ! bash "$live/bin/manage-websocket.sh" status >/dev/null 2>&1; then echo 'Supervisor sin confirmar'; exit 1; fi
+echo 'OK supervisor e identidad local'
+"$php" "$live/bin/websocket-probe.php"
+"$php" -d display_errors=0 -r '
+require "app/Support/Environment.php";
+require "app/Support/WebSocketProbe.php";
+$env=parse_ini_file(zynkoEnvFile(getcwd()),false,INI_SCANNER_RAW);
+if(!is_array($env)||empty($env["APP_KEY"]))exit(2);
+$r=ZynkoWebSocketProbe::check("wss://zynkocloud.app/ws",$env["APP_KEY"]);
+if(($r["state"]??"")!=="authenticated"){echo "WSS sin confirmar\n";exit(1);}
+echo "OK WSS autenticado\n";'
+echo 'OK cierre técnico'
+)
+```
+
+Este bloque no solicita verify ni deploy. El éxito de deploy acredita las verificaciones realizadas por el ejecutor de aquella ventana. La identidad y WSS consultadas ahora corresponden al instante del diagnóstico. Un fallo de visibilidad desde la terminal obliga a conservar el resultado pendiente. La aceptación funcional del propietario se registra aparte.
+
+## WEB01 · Estado al 17 de diciembre de 2026
+
+**Publicación registrada por cPanel, recursos Premium comprobados y cierre técnico pendiente.** GitHub main, HEAD local, origin/main y los campos HEAD y Last Deployed SHA de cPanel coinciden en [8acdcde4d8ccdd9ae4c0b2c5e0961a61bf9e1c69](https://github.com/esmultiservicios/zynko/commit/8acdcde4d8ccdd9ae4c0b2c5e0961a61bf9e1c69). El panel mostró el 17 de diciembre a las 12:51:46 p. m., sin zona indicada. Las ocho rutas estáticas modificadas y los doce recursos versionados de Bandeja coincidieron por HTTPS con Git. La discrepancia anterior ya no se observa en esa muestra. Esos mismos bytes existen en b2d7c55. La comprobación privada sigue siendo necesaria.
+
+## Referencias históricas y recuperación
+
+Las instrucciones siguientes documentan revisiones y operaciones excepcionales. Para la publicación ordinaria se aplica exclusivamente el [procedimiento vigente](#procedimiento-vigente-del-propietario). / The following sections cover historical releases and exceptional recovery. Use the owner procedure above for routine releases.
+
 ## WEB01 · Recuperación desde 8cdf432 · Incidencia abierta
 
 El propietario informó activo `8cdf4327972cf854457cbdd9b0e466a6f87936e9` y rechazado `b2d7c5559df89f5b5929355e26b1d4134822103a`. La lectura HTTPS del 17 de diciembre de 2026 confirmó que los ocho CSS y JS del delta coincidían con el primero. El SHA del sitio se acredita con el registro privado y el recibo firmado. Sigue pendiente obtener el resultado del supervisor real.
@@ -276,3 +367,7 @@ La versión activa reportada es `21f7e3c6c5682e892667bc8d2313e5d7556baa0a`. El c
 **English.** In cPanel Git Version Control, select **Update from Remote** and verify the authorized HEAD against `origin/main`, the private active state and the last release receipt. Run the candidate check above. If it passes, use **Deploy HEAD Commit** and verify the signed result, active SHA and bytes served over HTTPS. Verify Inbox and Products and services while signed in. If cPanel rejects the deployment, capture the request ID and the sanitized launcher diagnostic before retrying.
 
 Después de la aceptación del SHA, usa el publicador de conocimiento indicado en esta guía para sincronizar las dos guías nuevas de NIVO en las empresas autorizadas. **English.** After accepting the released SHA, use the knowledge publisher documented above to synchronize the two new NIVO guides for authorized companies.
+
+## Propuesta de operación única para WEB01
+
+**Antecedente sustituido.** La propuesta de controlar Git y cPanel desde una consola se probó en aislamiento. El propietario la retiró y reservó para sí las cuatro operaciones. Se conservan el inventario de lectura, el versionado, la protección de migraciones y la correlación de resultados dentro del publicador. / The previous console-driven workflow was retired. The owner performs all four operations manually.

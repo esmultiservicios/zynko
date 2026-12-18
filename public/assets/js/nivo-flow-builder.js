@@ -942,7 +942,7 @@
   const editorPanel=q('[data-flow-panel=editor]');
   const areaButtons=[...editorPanel.querySelectorAll('[data-flow-area-toggle]')];
   const editorHome=document.createComment('NIVO flow builder');
-  let previousPanels=null;
+  let previousPanels=null,canvasView=null;
   const resetWorkspacePanels=()=>{
     for(const key of panelControls.keys())setPanelVisible(key,!narrowWorkspace.matches);
   };
@@ -955,6 +955,7 @@
     editorPanel.classList.toggle('is-expanded',expanded);
     if(area==='canvas'){
       if(expanded){
+        canvasView={workingView,zoom:workingView?workZoom:zoom,left:viewport.scrollLeft,top:viewport.scrollTop,x:scrollX,y:scrollY};
         previousPanels=[...panelControls.keys()].map(key=>[key,!designer.classList.contains('hide-'+key)]);
         resetWorkspacePanels();
       }else{
@@ -982,13 +983,21 @@
     control.lastElementChild.textContent=expanded?t('Restaurar','Restore'):t('Expandir','Expand');
     for(const action of editorPanel.querySelectorAll('[data-flow-expanded-action]'))action.hidden=!expanded;
     window.ZynkoActionMenu?.close(root);
-    if(area==='canvas')fitFlow();
+    if(area==='canvas'){
+      if(expanded||canvasView?.workingView!==workingView)fitFlow();
+      else{
+        scale(canvasView.zoom,0,0,false);
+        viewport.scrollTo({left:canvasView.left,top:canvasView.top,behavior:'instant'});
+        window.scrollTo({left:canvasView.x,top:canvasView.y,behavior:'instant'});
+      }
+      if(!expanded)canvasView=null;
+    }
     else if(!expanded&&parkedCanvas){
       if(viewport.clientWidth){updateLayout();viewport.scrollTo(parkedCanvas.left,parkedCanvas.top);draw();}
       parkedCanvas=null;
     }
     control.focus({preventScroll:true});
-    if(!expanded)control.scrollIntoView({block:'nearest',inline:'nearest'});
+    if(!expanded&&area!=='canvas')control.scrollIntoView({block:'nearest',inline:'nearest'});
   };
   for(const control of areaButtons)control.addEventListener('click',()=>toggleArea(control));
   editorPanel.addEventListener('keydown',event=>{

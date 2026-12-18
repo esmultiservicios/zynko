@@ -3,6 +3,13 @@ declare(strict_types=1);
 
 // Shared customer guidance. Keep system administration and private runbooks out of this catalog.
 return [
+ 'versiones-servicio'=>['code-branch','Versión y disponibilidad del servicio','Service version and availability',
+    'La versión comercial agrupa mejoras. Una ventana de mantenimiento puede interrumpir temporalmente el acceso.',
+    'A product version groups improvements. Maintenance can temporarily interrupt access.','dashboard',[
+    ['Consulte el historial de versiones en Documentación. Una entrada del historial no acredita que haya terminado el mantenimiento.','Check the version history in Documentation. A history entry does not establish that maintenance has finished.'],
+    ['Si aparece el aviso de mantenimiento, espere a que vuelva el servicio. Compruebe el historial de la conversación antes de repetir un envío.','If you see a maintenance notice, wait for service to return. Check conversation history before retrying a message.'],
+    ['Si el problema persiste, comunique la hora y la sección a soporte. Evite compartir mensajes privados o credenciales.','If the issue persists, tell support the time and affected section. Keep private messages and credentials confidential.'],
+ ]],
  'navegacion-premium'=>['compass','Navegación Premium','Premium navigation',
     'La barra lateral agrupa las funciones por responsabilidad. El plan y el rol determinan qué accesos aparecen.',
     'The sidebar groups features by responsibility. Your plan and role determine which links are available.','dashboard',[
@@ -12,6 +19,13 @@ return [
     ['Use el buscador global para llegar a una sección autorizada. Abra Mi cuenta para Perfil, Seguridad, Preferencias y Notificaciones.','Use global search to find an authorized section. Open My account for Profile, Security, Preferences and Notifications.'],
     ['En escritorio, usa el botón junto al logotipo para contraer o expandir el menú. Al contraerlo, consulta el nombre de cada icono y sus accesos con el puntero o el teclado.','On desktop, use the button beside the logo to collapse or expand the sidebar. In compact mode, use the pointer or keyboard to identify icons and open links.'],
     ['En Bandeja, Sin asignar muestra hilos sin responsable. Los controles de cada panel permiten ocultarlo y los de la barra superior permiten recuperarlo. Abre Acciones con la flecha hacia abajo y usa Escape para volver al botón.','In Inbox, Unassigned shows threads without an owner. Each panel can be hidden and restored from the top toolbar. Open Actions with the Down Arrow and press Escape to return to the button.'],
+ ]],
+ 'ventanas-premium'=>['expand','Expandir, restaurar y cerrar ventanas','Expand, restore and close windows',
+    'Abra un formulario o visor de un módulo permitido por su plan y su rol. Puede cambiar el tamaño sin guardar ni perder la selección.',
+    'Open a form or viewer in a module available to your role and plan. Resizing keeps your selection without saving changes.','dashboard',[
+    ['En Bandeja → Clasificaciones, pulse el botón dorado Expandir para ocupar todo el espacio disponible. Desplace el contenido entre el encabezado y las acciones. Pulse Restaurar para volver al tamaño anterior con los campos y la posición conservados.','In Inbox → Classifications, select the gold Expand button to fill the available space. Scroll between the header and the actions. Select Restore to recover the previous size, fields and position.'],
+    ['Use la X gris, Cerrar o Escape para salir cuando esté permitido. El clic fuera del formulario lo mantiene abierto. Durante una operación crítica espere el resultado. Las confirmaciones compactas conservan sus propias acciones.','Use the slate X, Close or Escape to leave when available. Clicking outside keeps the form open. Wait for a critical operation to finish. Compact confirmations keep their own actions.'],
+    ['Para cerrar un menú, pulse fuera o use Escape. Abrir otro menú independiente cierra el anterior. Los avisos ordinarios duran cinco segundos y los errores informativos ocho. Pase el puntero sobre el aviso o enfoque su botón para pausar el tiempo. Los avisos críticos pueden continuar visibles.','Click outside a menu or press Escape to dismiss it. Opening another independent menu closes the previous one. Ordinary notices last five seconds and informational errors last eight. Hover or focus the dismiss button to pause the timer. Critical notices may stay visible.'],
  ]],
  'resumen-transferencia'=>['wand-magic-sparkles','Resumen rápido para transferencia','Quick handoff summary',
     'Consulta el contexto reciente del hilo sin perder espacio para leer los mensajes.',
@@ -147,6 +161,7 @@ return [
     'The directory and Client 360° bring together contacts, opportunities and private activities for each company.','clients',[
     ['Abra Clientes → Directorio → Nuevo cliente. Guarde sus datos y abra Cliente 360° desde Acciones o desde Bandeja.','Open Clients → Directory → New client. Save the details and open Client 360° from Actions or Inbox.'],
     ['En Clientes → Productos y servicios, un administrador configura el catálogo de interés. En Cliente 360°, seleccione los intereses y registre la oportunidad con responsable, estado, fecha tentativa y observaciones.','In Clients → Products and services, an administrator configures the interest catalog. In Client 360°, select interests and create an opportunity with its owner, status, target date and notes.'],
+    ['En Intereses, escriba para buscar en el catálogo de su empresa. Quite una etiqueta con su cruz y pulse Guardar intereses. Si la búsqueda no devuelve opciones, quite el filtro y compruebe con el administrador que hay productos activos.','In Interests, type to search your company catalog. Remove a tag with its cross and select Save interests. If no matches appear, clear the filter and ask your administrator to check for active products.'],
     ['En Cliente 360°, indique responsable, fecha, hora y medios disponibles. En Clientes → Seguimientos consulte Hoy, Próximos, Vencidos y Completados. Use Acciones para reprogramar, completar o consultar el historial.','In Client 360°, set the owner, date, time and available channels. In Clients → Follow-ups, review Today, Upcoming, Overdue and Completed. Use Actions to reschedule, complete or review the history.'],
     ['El aviso interno se dirige al responsable. Configure correo en Comunicaciones → Correo electrónico y verifique al responsable. Para WhatsApp, habilite el canal y autorice el número personal del responsable. Los recordatorios son privados.','Internal alerts go to the owner. Configure email in Communications → Email and verify the owner. For WhatsApp, enable the channel and authorize the owner’s personal number. Reminders are private.'],
  ]],

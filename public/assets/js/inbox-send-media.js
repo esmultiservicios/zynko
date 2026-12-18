@@ -350,6 +350,8 @@
     modal.classList.remove('is-capturing');
     const dismiss=button('fa-xmark','',close,'modal-close');
     dismiss.setAttribute('aria-label',t('Cerrar','Close'));
+    dismiss.dataset.zynkoWindow='close';
+    dismiss.dataset.zynkoTooltip=dismiss.getAttribute('aria-label');
     if(!active.inline)get('.modal-head').append(dismiss);
     body.replaceChildren(); footer.replaceChildren();
   }

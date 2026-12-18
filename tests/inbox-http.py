@@ -49,6 +49,7 @@ def main():
     parser.add_argument("--composer-regression", action="store_true")
     parser.add_argument("--inbox-views", action="store_true")
     parser.add_argument("--premium-layout", action="store_true")
+    parser.add_argument("--premium-controls", action="store_true", help="Shared window controls, focus and viewport")
     parser.add_argument("--premium-consumers", action="store_true", help="Only shared menus, catalog, filters and channel diagnostics")
     parser.add_argument("--premium-panels", action="store_true", help="Only Inbox panel geometry, editor folding and shared tooltips")
     parser.add_argument("--premium-finish", action="store_true", help="Only first paint, page height, commercial grid and shared actions")
@@ -84,7 +85,7 @@ def main():
     parser.add_argument("--edge", help="Edge executable for full browser checks")
     parser.add_argument("--evidence", type=Path)
     args = parser.parse_args()
-    args.premium_layout |= args.premium_consumers or args.premium_panels or args.premium_finish or args.premium_admin_views or args.handoff_summary
+    args.premium_layout |= args.premium_controls or args.premium_consumers or args.premium_panels or args.premium_finish or args.premium_admin_views or args.handoff_summary
     if args.composer_close or args.composer_visual or args.composer_regression or args.inbox_views or args.premium_layout:
         args.inline_composer = True
     if args.webchat_delta_only or args.clients_commercial or args.whatsapp_2fa or args.inline_composer:
@@ -488,6 +489,15 @@ if (parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH)==='/__qa_session') {
                             if args.premium_layout:
                                 if not args.edge:
                                     parser.error("--premium-layout requires --edge")
+                                if args.premium_controls:
+                                    sql("INSERT INTO nivo_solutions(tenant_id,name,code,active) VALUES "+
+                                        "(1,'Producto QA','premium-product',1),(2,'Privado QA','premium-private',1)")
+                                    subprocess.run(["node",str(ROOT/"tests/inbox-edge.mjs"),args.edge,origin,str(args.evidence or "")],
+                                        input=json.dumps({"password":password,"premiumLayout":"controls","premiumLayoutBaseline":bool(args.revision)}),
+                                        text=True,check=True,timeout=360)
+                                    if not args.revision:
+                                        print(run_qa(str(ROOT/"tests/nivo-documentation-qa.php"),"--inbox-views"),flush=True)
+                                    return
                                 if args.handoff_summary:
                                     sql("INSERT INTO messages(tenant_id,conversation_id,uuid,direction,sender_type,body,status,sent_at) VALUES "+
                                         ",".join(f"(1,1,UUID(),'in','contact','QA mensaje {n} para comprobar desplazamiento','received',NOW()+INTERVAL {n} SECOND)" for n in range(1,38)))

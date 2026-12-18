@@ -10,6 +10,7 @@ require_once __DIR__.'/../app/Support/MaintenanceMode.php';
 require_once __DIR__.'/cpanel-writer-contract.php';
 
 require_once __DIR__.'/ReleaseMailbox.php';
+require_once __DIR__.'/ReleaseOrder.php';
 
 class ZynkoCpanelDeployment
 {
@@ -23,6 +24,22 @@ class ZynkoCpanelDeployment
     private string $tarBinary;
     private ?string $currentJob=null;
     private string $origin='';
+    private ?array $order=null;
+
+    public function acceptRequest(string $sha,string $id,?string $binding): void
+    {
+        $order=ReleaseOrder::capture($this->private,$this->source,$this->policy,$sha);
+        ReleaseOrder::match($order,$binding);
+        $this->order=$order+['id'=>$id];
+    }
+
+    private function recheckRequest(string $sha): void
+    {
+        if(!$this->order)return;
+        $file=releaseTarget($this->home,'credentials/zynko/deploy.json');
+        $policy=json_decode(releaseRead($file),true,32,JSON_THROW_ON_ERROR);
+        ReleaseOrder::match(ReleaseOrder::capture($this->private,$this->source,$policy,$sha),$this->order['binding']);
+    }
 
     private function deletionPlans(): string
     {
@@ -103,6 +120,7 @@ class ZynkoCpanelDeployment
             }
             if($onlyRecovery)return;
             [$sha,$from,$to,$origin,$active]=$this->identify();
+            if($this->order&&$this->order['base']!==$origin)throw new DomainException('Cambió la revisión activa.');
             if($approved!==null&&!hash_equals($approved,$sha))throw new DomainException('El HEAD de Staging cambió desde la solicitud.');
             $this->origin=$origin;
             $diagnose=($this->policy['diagnose_only']??false);
@@ -117,12 +135,15 @@ class ZynkoCpanelDeployment
                     $target=releaseTarget($this->live,$path);
                     if(releaseFileHash($target)!==$entry['new'])throw new DomainException('El archivo activo difiere del plan verificado: '.$path);
                 }
-                $this->ready($to,$active['entry'],$active['ws']);
+                if($this->order)$this->wsRequired('status');
+                $this->ready($to,$active['entry'],$this->order!==null||$active['ws']);
                 $this->verifyStaticDelta($manifest['entries']);
                 if(!$same){
                     if($this->candidateCommit()!==$sha)throw new DomainException('El candidato cambió durante la verificación.');
                     $this->log($this->jobPath($active),'private_docs_verified',['commit'=>$sha,'previous'=>$origin,'profile'=>$profile]);
                     $active['sha']=$sha;
+                    $active['order']=$this->order['id']??null;
+                    $active['published_at']=gmdate('c');
                     $this->saveState('active',$active);
                 }
                 echo "OK $to $sha verificado sin publicar archivos.\n";
@@ -133,7 +154,7 @@ class ZynkoCpanelDeployment
             $job=$this->private.'/'.gmdate('Ymd-His').'-'.substr($sha,0,12).'-'.bin2hex(random_bytes(3));
             if(!mkdir($job,0700))throw new RuntimeException('Directorio de ventana');
             $this->currentJob=$job;
-            $this->log($job,'identified',['from'=>$from,'to'=>$to,'commit'=>$sha,'previous'=>$origin,'profile'=>$profile]);
+            $this->log($job,'identified',['from'=>$from,'to'=>$to,'commit'=>$sha,'previous'=>$origin,'profile'=>$profile,'order'=>$this->order['id']??null]);
             $this->contract->verify($this->policy['drain_seconds']);
             $locks=ZynkoCpanelWriterContract::locks();
             if(ZynkoMaintenanceMode::active($this->live))throw new DomainException('La instalación ya está en mantenimiento.');
@@ -167,9 +188,10 @@ class ZynkoCpanelDeployment
                 return;
             }
             if($this->candidateCommit()!==$sha)throw new DomainException('El candidato cambió antes de mantenimiento.');
+            $this->recheckRequest($sha);
             $pending=['sha'=>$sha,'job'=>basename($job),'from'=>$from,'to'=>$to,'entry'=>hash_file('sha256',$this->source.'/public/index.php'),
                 'previous_entry'=>$active['entry']??null,'previous_db_version'=>ZynkoDeploymentMigrations::setting($db,'app_version'),
-                'ws'=>$running,'restart'=>$restart,'locks'=>$locks,'phase'=>'freezing','started'=>$started];
+                'ws'=>$running,'restart'=>$restart,'locks'=>$locks,'phase'=>'freezing','started'=>$started,'order'=>$this->order['id']??null];
             $this->saveState('pending',$pending);
             $windowStarted=true;
             $this->publish('freeze',$job,$sha);
@@ -190,10 +212,23 @@ class ZynkoCpanelDeployment
             if(hash_file('sha256',$this->config)!==$this->configHash)throw new RuntimeException('La configuración privada cambió durante la ventana.');
             $this->maintenanceProgress('backup');
             $this->backup($job);
+            $this->verifyBackup($job);
             $this->log($job,'backup_verified');
-            ZynkoDeploymentMigrations::apply($db,$steps);
+            if($steps){
+                $this->log($job,'migrating',['count'=>count($steps)]);
+                $this->recheckRequest($sha);
+                $checked=$this->reviewCandidate($db,$sha,$from,$origin);
+                if($checked!==$steps)throw new DomainException('El plan cambió tras el respaldo.');
+                ZynkoDeploymentMigrations::apply($db,$steps,function(array $step,string $phase)use($job,$sha){
+                    $this->log($job,'migration',['commit'=>$sha,'id'=>$step['id'],'version'=>$step['version'],
+                        'digest'=>$step['digest'],'phase'=>$phase]);
+                });
+                if(ZynkoDeploymentMigrations::plan($db,$this->source,$this->live,$from,false)!==[])
+                    throw new DomainException('Quedan migraciones pendientes.');
+            }
             $this->log($job,'schema_verified',['applied'=>array_column($steps,'id')]);
             if($this->candidateCommit()!==$sha)throw new RuntimeException('Staging cambió durante la ventana.');
+            $this->recheckRequest($sha);
             $this->maintenanceProgress('publishing');
             $this->publish('publish',$job,$sha);
             $this->maintenanceProgress('verifying');
@@ -242,6 +277,7 @@ class ZynkoCpanelDeployment
 
     private function maintenanceProgress(string $stage,int $seconds=0): void
     {
+        if($this->currentJob)$this->log($this->currentJob,'progress',['stage'=>$stage]);
         releaseWrite(releaseTarget($this->live,'public/.zynko-release-status.json'),
             json_encode(['stage'=>$stage,'started'=>time(),'seconds'=>$seconds],JSON_THROW_ON_ERROR),0644);
     }
@@ -275,7 +311,10 @@ class ZynkoCpanelDeployment
             $errors[]=$this->reason($error);
         }
         try {
-            $steps=ZynkoDeploymentMigrations::plan($db,$this->source,$this->live,$from,$this->policy['allow_additive']);
+            $steps=ZynkoDeploymentMigrations::plan($db,$this->source,$this->live,$from,
+                $this->order!==null&&($this->policy['cpanel_additive']??false)===true);
+            if($steps)ZynkoDeploymentMigrations::checkAppendOnly($this->source,$this->live);
+            ReleaseOrder::approveSteps($db,$steps,$this->policy,$this->order);
         } catch (RuntimeException|DomainException $error) {
             $errors[]=$this->reason($error);
         }
@@ -493,6 +532,19 @@ class ZynkoCpanelDeployment
         releaseWrite($job.'/backup.sha256',implode("\n",$sums)."\n");
     }
 
+    protected function verifyBackup(string $job): void
+    {
+        $expected=[];
+        foreach(['database-before.sql','persistent-before.tar','env-before','release-before.json'] as $name){
+            $path=releaseTarget($job,$name);
+            if(!is_file($path)||!filesize($path)||!($digest=hash_file('sha256',$path)))
+                throw new DomainException('Respaldo incompleto.');
+            $expected[]=$digest.'  '.$name;
+        }
+        if(!hash_equals(implode("\n",$expected)."\n",releaseRead(releaseTarget($job,'backup.sha256'))))
+            throw new DomainException('La huella del respaldo cambió.');
+    }
+
     private function recover(array $state): void
     {
         $job=$this->jobPath($state);
@@ -555,7 +607,8 @@ class ZynkoCpanelDeployment
             $q->execute([$state['to'],$state['previous_db_version']]);
         }
         $this->log($job,'published',['duration'=>time()-$state['started']]);
-        $this->saveState('active',['sha'=>$state['sha'],'to'=>$state['to'],'entry'=>$state['entry'],'job'=>$state['job'],'ws'=>$state['ws']]);
+        $this->saveState('active',['sha'=>$state['sha'],'to'=>$state['to'],'entry'=>$state['entry'],'job'=>$state['job'],'ws'=>$state['ws'],
+            'order'=>$state['order']??null,'published_at'=>gmdate('c')]);
         releaseRemove($this->private.'/pending.json');
     }
 
@@ -723,7 +776,7 @@ class ZynkoCpanelDeployment
             'daemon'=>function()use(&$running){
                 [$code,$detail]=$this->ws('status');
                 $running=$code===0;
-                if(!$running&&($code!==3||!is_file($this->live.'/storage/websocket.manual-stop'))){
+                if(!$running&&($this->order!==null||$code!==3||!is_file($this->live.'/storage/websocket.manual-stop'))){
                     throw new DomainException("WebSocket status ($code) ".$detail);
                 }
             },
@@ -869,7 +922,7 @@ class ZynkoCpanelDeployment
 if(realpath($_SERVER['SCRIPT_FILENAME']??'')!==__FILE__)return;
 
 try{
-    $operation=$argv[1]??'--deploy';
+    $operation=$argv[1]??'';
     if(!in_array($operation,['--deploy','--recover','--enroll-writers','--consume','--check-executor','--check-candidate','--check-supervisor','--status'],true))throw new DomainException('Operación de despliegue no válida.');
     if(PHP_OS_FAMILY!=='Linux'||!function_exists('posix_geteuid')||posix_geteuid()===0)throw new DomainException('Ejecuta desde la cuenta cPanel de ZYNKO, sin root.');
     if(PHP_VERSION_ID<80513||PHP_VERSION_ID>=80600||realpath(PHP_BINARY)!==realpath('/opt/cpanel/ea-php85/root/usr/bin/php'))throw new DomainException('WEB01 requiere el PHP 8.5 autorizado de EasyApache.');
@@ -910,10 +963,11 @@ try{
         if(in_array($operation,['--deploy','--check-supervisor'],true)){
             if(releaseGit($source,'status','--porcelain','--untracked-files=normal')!=='')throw new DomainException('Staging contiene cambios locales.');
             $head=$authorizedHead();
+            $order=ReleaseOrder::capture($dir,$source,$policy,$head);
             exit($queue->submit($head,static function(string $sha)use($deployment,$authorizedHead){
                 $deployment->confirmedActive($sha);
                 if($authorizedHead()!==$sha)throw new DomainException('HEAD cambió durante la publicación. Verifica el recibo.');
-            },$operation==='--deploy'?'deploy':'verify'));
+            },$operation==='--deploy'?'deploy':'verify',binding:$order['binding']));
         }
         if($operation==='--check-candidate'){
             $deployment->checkCandidate($authorizedHead());
@@ -934,13 +988,15 @@ try{
             releaseRemove($check);
             exit(0);
         }
-        exit($queue->consume(function(string $sha)use($deployment,$live,$policy,$authorizedHead){
+        exit($queue->consume(function(string $sha,string $id,?string $binding)use($deployment,$live,$policy,$authorizedHead){
+            $deployment->acceptRequest($sha,$id,$binding);
             if(!hash_equals($sha,$authorizedHead()))throw new DomainException('El SHA solicitado ya no es el candidato autorizado.');
             if(!is_file($live.'/storage/websocket.systemd'))throw new DomainException('Supervisor de ZYNKO no habilitado.');
             $deployment->execute(false,$sha);
             if($policy['diagnose_only']??false)throw new DomainException('Solo diagnóstico. No se publicó.');
             $deployment->confirmedActive($sha);
-        },fn()=>$deployment->execute(true,null,false),function(string $sha)use($deployment,$authorizedHead,$live,$policy){
+        },fn()=>$deployment->execute(true,null,false),function(string $sha,string $id,?string $binding)use($deployment,$authorizedHead,$live,$policy){
+            $deployment->acceptRequest($sha,$id,$binding);
             if($authorizedHead()!==$sha||!is_file($live.'/storage/websocket.systemd'))throw new DomainException('Candidato o supervisor inválido.');
             if($policy['drain_seconds']!==130||$policy['allow_additive']!==false||($policy['diagnose_only']??false))throw new DomainException('Revisa la política privada de WEB01.');
             $deployment->checkCandidate($sha);

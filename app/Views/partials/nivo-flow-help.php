@@ -6,7 +6,7 @@ $flowGuide = zynkoLanguage() === 'en' ? [
     'Select Simulate to test the current draft, including unsaved edits. Simulation does not send messages to your channels.',
     'In a Menu block, choose Selection required, Selection or free text, or Selection by matching text. Connect the free-text destination when using that mode. The General support template starts with a required menu. Existing published versions keep their settings until you publish a new version.',
     'In Settings and channels, select the eligible channels. Publish saves pending changes and activates a version on those channels. Later draft edits take effect when you publish again.',
-    'Work view shows the main path and the open branch. Full view shows all blocks and connections. Use Expand and Restore to resize the workspace while keeping your draft.',
+    'Work view shows the main path and the open branch. Full view shows all blocks and connections. Use Expand and Restore to resize the workspace while keeping your draft. Restore returns to the previous zoom and canvas position in the same view.',
     'In NIVO AI, review your company’s knowledge sources and approve only verified content for the relevant product. In the simulator, ask a direct question, then a follow-up, and review the source in Tracking. If no eligible source answers the question, add or approve a verified source before publishing.',
     'In NIVO Web Chat → Authorized sites → Edit, review the satisfaction survey settings for that site. To check the questions, open a new test conversation and choose End chat. Minimizing keeps the conversation open. Simulation does not save a real evaluation.',
 ] : [
@@ -16,7 +16,7 @@ $flowGuide = zynkoLanguage() === 'en' ? [
     'Pulsa Simular para probar el borrador actual, incluidas las ediciones sin guardar. La simulación no envía mensajes a tus canales.',
     'En un bloque Menú, elige Selección obligatoria, Selección o pregunta libre, o Selección mediante texto equivalente. Conecta el destino de texto libre cuando uses esa modalidad. Atención general comienza con selección obligatoria. Las versiones publicadas conservan su configuración hasta que publiques una nueva versión.',
     'En Configuración y canales, selecciona los canales habilitados. Publicar guarda los cambios pendientes y activa una versión en esos canales. Las ediciones posteriores del borrador se aplican al volver a publicar.',
-    'Vista de trabajo muestra el recorrido principal y la rama abierta. Vista completa muestra todos los bloques y conexiones. Expandir y Restaurar cambian el tamaño del área de trabajo y conservan tu borrador.',
+    'Vista de trabajo muestra el recorrido principal y la rama abierta. Vista completa muestra todos los bloques y conexiones. Expandir y Restaurar cambian el tamaño del área de trabajo y conservan tu borrador. Al restaurar en la misma vista recuperas el zoom y la posición anterior del lienzo.',
     'En NIVO · IA, revisa las fuentes de tu empresa y aprueba solo contenido verificado del producto correspondiente. En el simulador, haz una pregunta directa y otra de seguimiento y revisa la fuente en Seguimiento. Si ninguna fuente elegible responde, incorpora o aprueba una fuente verificada antes de publicar.',
     'En NIVO Web Chat → Sitios autorizados → Editar, revisa la configuración de la encuesta de ese sitio. Para comprobar las preguntas, abre una conversación nueva de prueba y pulsa Finalizar chat. Minimizar mantiene abierta la conversación. La simulación no guarda una evaluación real.',
 ];

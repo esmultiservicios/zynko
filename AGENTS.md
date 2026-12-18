@@ -1,5 +1,12 @@
 # ZYNKO
 
+## Entregas consolidadas de WEB01
+
+- Usar la primera versión de `docs/CHANGELOG.json` como fuente comercial. Sincronizar las referencias generadas con `php bin/release-version.php --sync` solo tras aprobar el cambio de versión. Verificar con `php bin/release-version.php`. No sustituir versiones históricas.
+- Directriz permanente del propietario. Codex desarrolla, implementa y valida exclusivamente en local. El propietario realiza manualmente Commit, Push origin, Update from Remote en cPanel y Deploy HEAD Commit. Codex no ejecuta ni automatiza estas cuatro acciones, no se conecta a la administración productiva y no publica en WEB01. Entregar inventario, pruebas, título y descripción propuestos para el commit.
+- Seguir `docs/CPANEL_GIT_DEPLOYMENT.md`. Solo Deploy HEAD Commit inicia la publicación ordinaria. Automatizar dentro del publicador de cPanel la identificación del SHA, los controles, el respaldo, el DDL aditivo autorizado, la activación, la comprobación de salud y recursos, el recibo firmado y el rescate. Un push a main no publica. Sin órdenes externas, comandos recurrentes ni SQL manual ordinario. Ante incertidumbre, consultar el intento original y preservar el rescate.
+- Conservar los pasos aditivos al final del SQL oficial y sus definiciones ordenadas en el manifiesto. Mantener deshabilitada la ejecución productiva sin permiso específico, límites de tabla y respaldo verificado. Registrar la aceptación con dos entregas ordinarias reales consecutivas. Excluir pruebas, repetición de SHA y arranque excepcional del conteo.
+
 ## Credenciales
 
 - Mantener el archivo .env y sus respaldos fuera del proyecto y del DocumentRoot. Resolverlos mediante app/Support/Environment.php en HTTP, CLI, cron, WebSocket, instalador, administración, integraciones y respaldos.
@@ -15,9 +22,14 @@
 - Validar en bases aisladas la instalación nueva, la actualización de una base anterior, la reejecución del SQL oficial y la preservación de datos existentes. Documentar cualquier eliminación de archivos.
 - Identificar los registros sintéticos mediante evidencia de origen. Respaldarlos de forma privada y verificar el respaldo y las dependencias antes de eliminarlos definitivamente. Preservar ES MULTISERVICIOS, su propietario, los datos reales y los registros de origen ambiguo.
 - Ejecutar escrituras de prueba en una base aislada. Si Laragon real es indispensable, reutilizar una sola empresa y una sola cuenta de prueba. Registrar sus identificadores y la ruta de limpieza antes de comenzar para retirar las filas temporales y sus dependencias incluso después de errores o interrupciones.
-- Verificar al finalizar que Empresas y Usuarios estén libres de registros sintéticos confirmados. Aplicar estas reglas en el proyecto local de ZYNKO. La entrega local no incluye push ni despliegue. El commit requiere aprobación y el ZIP requiere solicitud expresa.
+- Verificar al finalizar que Empresas y Usuarios estén libres de registros sintéticos confirmados. Aplicar estas reglas en el proyecto local de ZYNKO. El propietario realiza el commit, el push y las acciones de cPanel. El ZIP requiere solicitud expresa.
 
 ## Diseño
+
+### Controles de ventana Premium obligatorios
+
+- En toda interfaz actual o futura reutilizar `modal-size-assets.php`, `zynko-modal-size.js`, `zynko-modal-size.css` y `zynko-tooltip.js`. Expandir y Restaurar usan fondo sólido `#B77C20` y la X usa `#475569`. Controles de 36 × 36 px, radio de 8 px, separación de 8 px e iconos blancos centrados de 16 px. Compartir animación y tooltip con nombre accesible actualizado. Sin variantes por pantalla, degradados, fondo blanco ni cambios de color u opacidad al pasar el puntero.
+- En modales ordinarios mantener encabezado alineado, ambos botones, cuerpo con scroll interno y pie persistente cuando corresponda. Aplicar también a visores, editores y paneles equivalentes. Expandir ocupa el 100 % útil. Restaurar conserva dimensiones, valores, foco, selección y desplazamiento. Respetar los bloqueos de operaciones críticas y las confirmaciones compactas. Verificar cada consumidor nuevo con `tests/inbox-http.py --premium-controls` en claro y oscuro a 320, 390, 820 y 1440 px.
 
 - Usar Detalle y Miniaturas en listados compatibles. Montar una sola colección de registros, compartir filtros, selección, paginación, permisos y Acciones y guardar la vista por usuario y módulo en las preferencias existentes. Conservar las vistas especializadas de Bandeja, editores, registros técnicos y reportes. Miniaturas representa registros y usa recursos existentes o iconos semánticos. El editor mantiene las fichas de adjuntos y el visor a petición.
 - Usar una separación de 12–16 px entre componentes y 8 px entre acciones. Los botones convencionales de formularios, modales y confirmaciones comparten radio de 8 px, altura y colores semánticos. Mantener la altura natural de los contenidos, la igualdad por fila en cuadrículas y el desplazamiento normal de las páginas administrativas.
@@ -120,7 +132,7 @@
 - Guardar documentación, entregables y evidencias únicamente dentro de Laragon. Usar subcarpetas excluidas de publicación cuando corresponda.
 - Mantener las entregas fuera de Documents/Codex/ZYNKO.
 - Generar ZIP únicamente por solicitud expresa. Evitar paquetes incrementales, acumulativos y copias redundantes.
-- Usar Git para control de versiones y realizar commit después de la aprobación.
+- Usar Git para revisar el inventario y el diff locales. Reservar al propietario la preparación del índice, el commit, el push y las dos operaciones de cPanel.
 - Limpiar temporales de QA al terminar.
 
 ## Documentación y conocimiento de NIVO

@@ -1,5 +1,14 @@
 [
 {
+  "version": "2.31.199",
+  "date": "2026-12-17",
+  "public": true,
+  "title": "Controles Premium y trazabilidad de entregas",
+  "title_en": "Premium controls and release tracking",
+  "changes": ["Expandir y Restaurar conservan el contexto de trabajo en las ventanas compatibles.", "La versión comercial agrupa las mejoras. La aceptación de cada publicación se comprueba por separado."],
+  "changes_en": ["Expand and Restore preserve the current context in supported windows.", "The product version groups improvements. Each deployment is verified separately."]
+},
+{
   "version": "2.31.198",
   "date": "2026-12-14",
   "title": "Bandeja Premium y validación de canales",

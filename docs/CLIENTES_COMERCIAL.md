@@ -40,3 +40,9 @@ If rolling back to earlier code, pause the follow-up worker and retain the table
 En Bandeja, abre **Cliente 360° → Más opciones**. La cabecera ofrece **Expandir**, **Restaurar** y **Cerrar**. Desplázate por el expediente y abre **Clasificaciones**, **Seguimiento** o **Notas internas** según lo que vayas a registrar. Busca productos y servicios de interés en el selector y usa la X de una etiqueta para quitarla. Las acciones del pie permiten guardar categorías, programar el seguimiento o agregar una nota. Los accesos a conversaciones recientes respetan la visibilidad del usuario.
 
 In Inbox, open **Client 360° → More options**. Use **Expand**, **Restore** or **Close** in the header. Scroll through the record and open **Classifications**, **Follow-up** or **Internal notes** as needed. Search for products and services in the selector and use a chip’s X to remove it. Use the footer actions to save categories, schedule a follow-up or add a note. Recent conversation links follow the user's access permissions.
+
+## Selección de intereses · Selecting interests
+
+En Cliente 360° busque en Intereses, seleccione los productos activos de su empresa y pulse Guardar intereses. Si no hay coincidencias, borre la búsqueda y revise el catálogo autorizado. En Nueva oportunidad se conserva la selección al expandir y restaurar.
+
+In Client 360°, search Interests, choose active products from your company and select Save interests. If there are no matches, clear the search and check the authorized catalog. New opportunity keeps your selection when expanding and restoring.

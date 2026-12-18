@@ -99,6 +99,25 @@ try {
         const fit=await evaluate(`(()=>{const s=${shadow},box=s.querySelector('.box');const r=box.getBoundingClientRect();
             return r.left>=0 && r.right<=innerWidth+1 && s.querySelector('.wrap').dataset.theme==='dark';})()`);
         if(!fit)throw Error('Public widget mobile width or dark theme failed');
+        await waitFor(`!!${shadow}.querySelector('#zynkoPremiumTooltip') && getComputedStyle(${shadow}.querySelector('.head .expand')).backgroundColor==='rgb(183, 124, 32)'`,'shared Web Chat assets').catch(async error=>{
+            const diagnostic=await evaluate(`(()=>{const s=${shadow};return [!!s.querySelector('#zynkoPremiumTooltip'),!!s.querySelector('link')?.sheet,getComputedStyle(s.querySelector('.head .expand')).backgroundColor]})()`);
+            throw Error(error.message+' '+JSON.stringify(diagnostic)+' '+errors.join(' '));
+        });
+        for(const width of [320,390,820,1440]){
+            await command('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width<761});
+            const result=await evaluate(`(()=>{
+                const root=${shadow},box=root.querySelector('.box'),expand=root.querySelector('.head .expand'),close=root.querySelector('.head .close');
+                const first=expand.getBoundingClientRect(),second=close.getBoundingClientRect();
+                const size=()=>[box.offsetWidth,box.offsetHeight].join('x');
+                const initial=size();
+                expand.click();
+                const ok=box.offsetWidth===innerWidth&&box.offsetHeight===innerHeight&&expand.dataset.zynkoTooltip==='Restore';
+                expand.click();
+                return ok && initial===size() && first.width===36&&first.height===36&&second.x-first.x===44&&getComputedStyle(close).backgroundColor==='rgb(71, 85, 105)';
+            })()`);
+            if(!result)throw Error('Web Chat window controls '+width);
+        }
+        await command('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
         await evaluate(`${shadow}.querySelector('.close').click()`);
         await waitFor(`!${shadow}.querySelector('.box').classList.contains('open')`,'minimize');
         await evaluate(`${shadow}.querySelector('.launch').click()`);
@@ -202,6 +221,12 @@ try {
             await mkdir(evidence,{recursive:true});
             await writeFile(join(evidence,name+'.png'),Buffer.from((await command('Page.captureScreenshot',{format:'png'})).data,'base64'));
         };
+        if(premiumLayout==='controls'){
+            const { check }=await import('./premium-controls.mjs');
+            await check({command,metrics,navigate,evaluate,waitFor,capture,delay,evidence,baseline:premiumLayoutBaseline});
+            if(errors.length)throw Error(errors.join('\n'));
+            throw Error('QA_PREMIUM_LAYOUT_COMPLETE');
+        }
         if(premiumLayout==='handoff'){
             const sample=`(()=>{
                 window.qaHandoffFrames=[];

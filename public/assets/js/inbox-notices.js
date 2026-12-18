@@ -400,7 +400,7 @@
       if(!document.hidden)for(const item of data.followups??[]){
         await claim('followup:'+item.followup_id,async()=>{
           const notice={conversation:String(item.conversation_id || 0),message:'0',scope};
-          const toast=showNotify('warning',t('Seguimiento pendiente','Follow-up due'),t('Recordatorio privado','Private reminder'));
+          const toast=showNotify('warning',t('Seguimiento pendiente','Follow-up due'),t('Recordatorio privado','Private reminder'),{critical:true});
           const link=item.conversation_id ? actionButton(t('Abrir chat','Open chat'),'comments','soft') : actionButton(t('Abrir ficha','Open record'),'address-card','soft');
           toast.querySelector('.zynko-notify-copy')?.append(link);
           link.onclick=async()=>{

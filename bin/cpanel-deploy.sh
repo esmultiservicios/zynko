@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export PATH=/usr/bin:/bin:/usr/local/cpanel/3rdparty/bin:/usr/local/bin
-operation="${1:---deploy}"
-if [[ "$operation" == --submit ]]; then operation=--deploy; fi
+operation="${1:-}"
+if [[ "$operation" == --submit && "$#" == 1 ]]; then
+    operation=--deploy
+elif [[ -z "$operation" || "$operation" == --deploy || "$operation" == --submit ]]; then
+    echo 'Use Deploy HEAD Commit en cPanel.' >&2
+    exit 2
+fi
 if [[ "$operation" == --deploy ]]; then
     request_sha=''
     request_id=''

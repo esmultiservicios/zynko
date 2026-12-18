@@ -32,10 +32,10 @@ $hidden=static function(string $operation,bool $revision=false)use($ce,$profileC
 $opportunityForm=static function(array $item)use($ct,$ce,$hidden,$states,$clientProducts,$clientAgents,$clientActor):void{?>
  <form class="settings-grid" data-client-form>
    <?php $hidden('client_opportunity');?><input type="hidden" name="opportunity_id" value="<?=(int)($item['id']??0)?>"><input type="hidden" name="revision" value="<?=(int)($item['revision']??0)?>">
-   <label class="field full"><span><?=$ct('Oportunidad','Opportunity')?> *</span><input name="title" required maxlength="160" value="<?=$ce($item['title']??'')?>"></label>
-   <label class="field"><span><?=$ct('Producto o servicio','Product or service')?> *</span><select class="select2" name="solution_id" required><option value=""><?=$ct('Seleccione','Select')?></option>
+   <label class="field full"><span><?=$ct('Oportunidad','Opportunity')?> <span class="required-mark" aria-hidden="true">*</span></span><input name="title" required maxlength="160" value="<?=$ce($item['title']??'')?>"></label>
+   <label class="field"><span><?=$ct('Producto o servicio','Product or service')?> <span class="required-mark" aria-hidden="true">*</span></span><select class="select2" name="solution_id" required><option value=""><?=$ct('Seleccione','Select')?></option>
     <?php foreach($clientProducts as $product):$chosen=(int)$product['id']===(int)($item['solution_id']??0);if(!$product['active']&&!$chosen)continue;?><option value="<?=(int)$product['id']?>" <?=$chosen?'selected':''?>><?=$ce($product['name'])?></option><?php endforeach;?></select></label>
-   <label class="field"><span><?=$ct('Responsable','Owner')?> *</span><select class="select2" name="responsible" required>
+   <label class="field"><span><?=$ct('Responsable','Owner')?> <span class="required-mark" aria-hidden="true">*</span></span><select class="select2" name="responsible" required>
     <?php foreach($clientAgents as $agent):?><option value="<?=(int)$agent['id']?>" <?=(int)$agent['id']===(int)($item['responsible_id']??$clientActor)?'selected':''?>><?=$ce($agent['name'])?></option><?php endforeach;?></select></label>
    <label class="field"><span><?=$ct('Estado','Status')?></span><select name="state" class="select2"><?php foreach($states as $code=>$label):?><option value="<?=$code?>" <?=$code===($item['state']??'open')?'selected':''?>><?=$ct(...$label)?></option><?php endforeach;?></select></label>
    <label class="field"><span><?=$ct('Fecha tentativa','Tentative date')?></span><input type="date" name="tentative_date" value="<?=$ce($item['tentative_date']??'')?>"></label>
@@ -69,14 +69,21 @@ $opportunityForm=static function(array $item)use($ct,$ce,$hidden,$states,$client
  <section class="<?=$profileSectionClass?>"><h3><i class="fa-solid fa-tags" aria-hidden="true"></i> <?=$ct('Productos y servicios de interés','Products and services of interest')?></h3>
   <?php if($clientWrite&&!$archived):?>
   <form data-client-form class="settings-grid"><?php $hidden('client_interests',true);?>
-   <label class="field full"><span><?=$ct('Intereses','Interests')?></span><select class="select2" name="products[]" data-placeholder="<?=$ct('Buscar productos y servicios','Find products and services')?>" multiple>
+   <div class="field full"><label for="clientInterests"><?=$ct('Intereses','Interests')?></label><select id="clientInterests" class="select2" name="products[]" data-placeholder="<?=$ct('Buscar en el catálogo','Search catalog')?>" multiple>
      <?php foreach($clientProducts as $product):$chosen=in_array((int)$product['id'],array_map('intval',$clientProfile['interests']),true);if(!$product['active']&&!$chosen)continue;?><option value="<?=(int)$product['id']?>" <?=$chosen?'selected':''?> <?=$product['active']?'':'disabled'?>><?=$ce($product['name'])?></option><?php endforeach;?>
-   </select></label><div class="full"><button type="submit" class="primary" data-zynko-tone="primary"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> <?=$ct('Guardar intereses','Save interests')?></button></div>
+   </select></div><div class="full"><button type="submit" class="primary" data-zynko-tone="primary"><i class="fa-solid fa-floppy-disk" aria-hidden="true"></i> <?=$ct('Guardar intereses','Save interests')?></button></div>
   </form>
   <?php else:foreach($clientProducts as $product):if(!in_array((int)$product['id'],array_map('intval',$clientProfile['interests']),true))continue;?><span class="ui-badge muted"><?=$ce($product['name'])?></span><?php endforeach;endif;?>
  </section>
- <section class="<?=$profileSectionClass?>" id="client-opportunities"><h3><i class="fa-solid fa-briefcase" aria-hidden="true"></i> <?=$ct('Oportunidades comerciales','Sales opportunities')?></h3>
-  <?php if($clientWrite&&!$archived):?><details><summary><i class="fa-solid fa-plus" aria-hidden="true"></i> <?=$ct('Nueva oportunidad','New opportunity')?></summary><?php $opportunityForm([]);?></details><?php endif;?>
+ <section class="<?=$profileSectionClass?>" id="client-opportunities">
+  <h3><i class="fa-solid fa-briefcase" aria-hidden="true"></i> <?=$ct('Oportunidades comerciales','Sales opportunities')?></h3>
+  <p class="muted"><?=$ct('Consulta el producto, el responsable y el estado de cada oportunidad.','Review the product, owner and status of each opportunity.')?></p>
+  <?php if($clientWrite&&!$archived):?><details class="client-opportunity premium-disclosure"><summary data-tone="teal"><i class="fa-solid fa-plus" aria-hidden="true"></i> <?=$ct('Nueva oportunidad','New opportunity')?></summary><?php $opportunityForm([]);?></details><?php endif;?>
+  <?php if(!$clientProfile['opportunities']):
+    $emptyTitle=zynkoLanguage()==='en'?'No opportunities yet':'Sin oportunidades registradas';
+    $emptyDescription='';$emptyIcon='fa-briefcase';unset($emptyAction);
+    require __DIR__.'/premium-empty.php';
+  endif;?>
   <?php foreach($clientProfile['opportunities'] as $item):?>
   <details class="client-opportunity"><summary><b><?=$ce($item['title'])?></b> <span class="ui-badge <?=$item['state']==='won'?'success':($item['state']==='lost'?'danger':'muted')?>"><?=$ct(...$states[$item['state']])?></span><small><?=$ce(implode(' · ',array_filter([$item['product_name'],$item['agent_name'],$item['tentative_date']])))?></small></summary>
   <?php if($clientWrite&&!$archived):$opportunityForm($item);elseif($item['note']):?><p><?=$ce($item['note'])?></p><?php endif;?></details>

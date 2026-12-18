@@ -1339,7 +1339,8 @@ $$('.user-actions').forEach(b=>b.addEventListener('click',()=>{const u=JSON.pars
    const on=active??!!fullscreenElement();
    i.className=on?'fa-solid fa-compress':'fa-solid fa-expand';
    btn.setAttribute('aria-pressed',on?'true':'false');
-   btn.title=on?'Salir de pantalla completa':'Pantalla completa · oculta la barra de tareas';
+   btn.title=on?zynkoUiLang('Salir de pantalla completa','Exit full screen'):zynkoUiLang('Pantalla completa','Full screen');
+   btn.setAttribute('aria-label',btn.title);
  };
  if(isFullscreenFrame){
    syncFsIcon(true);
@@ -1392,7 +1393,7 @@ $$('.user-actions').forEach(b=>b.addEventListener('click',()=>{const u=JSON.pars
    document.addEventListener('fullscreenchange',handleFsChange);
    document.addEventListener('webkitfullscreenchange',handleFsChange);
    window.addEventListener('message',e=>{if(e.origin!==location.origin||e.source!==fsFrame?.contentWindow||e.data?.type!=='zynko:fullscreen-exit')return;exitFullscreen()});
-   syncFsIcon(false);try{if(sessionStorage.getItem('zynko.fullscreen.requested')==='1'&&!fullscreenElement()){const b=$('#fullscreenBtn');if(b){b.setAttribute('title','Restaurar pantalla completa');b.setAttribute('aria-label','Restaurar pantalla completa');b.classList.add('fullscreen-restore-ready');}}}catch(_){}
+   syncFsIcon(false);try{if(sessionStorage.getItem('zynko.fullscreen.requested')==='1'&&!fullscreenElement()){const b=$('#fullscreenBtn');if(b){b.title=zynkoUiLang('Restaurar pantalla completa','Restore full screen');b.setAttribute('aria-label',b.title);b.classList.add('fullscreen-restore-ready');}}}catch(_){}
  }
  function syncPlanChannelRequirements(form){
    if(!form)return;
@@ -1923,6 +1924,15 @@ const askDeleteAuthorization=async()=>Swal.fire({title:zynkoUiLang("Eliminar con
  function render(){
    mount.replaceChildren();
    renderShortcuts();
+   const selected=queryFilters();
+   const meaningful=filters=>Object.entries(filters).filter(([key,value])=>value&&value!=='0'&&value!==defaults[key]);
+   const applied=meaningful(selected);
+   const matches=row=>{
+     if(selected.board)return String(row.view?.id)===selected.board;
+     if(row.view)return false;
+     if(!applied.length)return row.key==='all';
+     return meaningful(row.filters||{}).length===applied.length&&applied.every(([key,value])=>String(row.filters?.[key])===value);
+   };
    for(const [group,label] of Object.entries(labels)){
      const section=document.createElement('details');
      section.open=preferences().open?.[group]??group==='main';
@@ -1938,7 +1948,7 @@ const askDeleteAuthorization=async()=>Swal.fire({title:zynkoUiLang("Eliminar con
          ZynkoModal.close(modal);
        });
        choice.className='inbox-view-choice';choice.dataset.viewKey=row.key;
-       if(queryFilters().board&&String(row.view?.id)===queryFilters().board)choice.setAttribute('aria-current','true');
+       if(matches(row))choice.setAttribute('aria-current','true');
        const count=document.createElement('small');count.textContent=String(row.count);choice.append(count);line.append(choice);
        if(editor&&row.view?.editable){
          const actions=document.createElement('details');actions.className='inbox-view-menu';
@@ -2011,20 +2021,10 @@ const askDeleteAuthorization=async()=>Swal.fire({title:zynkoUiLang("Eliminar con
    event.preventDefault();if(form.dataset.saving)return;form.dataset.saving='1';event.submitter.disabled=true;
    try{await change(operation,new FormData(form));}finally{delete form.dataset.saving;event.submitter.disabled=false;}
  });
- if(window.jQuery?.fn.select2)jQuery(modal).find('select').each(function(){
-   const control=jQuery(this);
-   if(control.hasClass('select2-hidden-accessible'))control.select2('destroy');
-   control.select2({dropdownParent:jQuery(modal),width:'100%',minimumResultsForSearch:0});
- });
+
 })();
 
-if(window.jQuery&&jQuery.fn.select2){
-  jQuery('.inbox-filter').each(function(){
-    const $el=jQuery(this);
-    if($el.hasClass('select2-hidden-accessible')) $el.select2('destroy');
-    $el.select2({width:'100%',minimumResultsForSearch:0,dropdownAutoWidth:false});
-  });
-}
+
 
 // V2.7 — Channel catalog: functional admin modal + clear feedback for connectors in development.
 (()=>{
@@ -2109,7 +2109,7 @@ initLegalRichEditor();
 document.querySelector('#legalTermsForm')?.addEventListener('submit',async e=>{e.preventDefault();const form=e.currentTarget,btn=form.querySelector('button[type=submit]'),old=btn?.innerHTML;if(btn){btn.disabled=true;btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Publicando…'}try{const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:new FormData(form)}),j=await r.json();if(!j.ok)throw new Error(j.message||'No se pudo publicar el documento.');showNotify('success','Documento publicado',j.message);setTimeout(()=>location.reload(),500)}catch(err){showNotify('error','No se pudo publicar',err.message)}finally{if(btn){btn.disabled=false;btn.innerHTML=old||'<i class="fa-solid fa-cloud-arrow-up"></i> Publicar nueva versión'}}});})();
 
 // V2.22.0 · modal icons + platform version
-document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.modal-head>div:first-child').forEach(h=>{if(h.querySelector('.modal-title-icon'))return;h.classList.add('modal-title-with-icon');const icon=document.createElement('span');icon.className='modal-title-icon';icon.innerHTML='<i class="fa-solid fa-layer-group"></i>';h.prepend(icon)});document.getElementById('systemVersionForm')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,b=f.querySelector('button[type=submit]'),old=b.innerHTML;b.disabled=true;b.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Guardando…';try{const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:new FormData(f)}),j=await r.json();showNotify(j.ok?'success':'error',j.ok?'Versión actualizada':'Error',j.message);if(j.ok)setTimeout(()=>location.reload(),450)}catch(x){showNotify('error','Error',x.message)}finally{b.disabled=false;b.innerHTML=old}})});
+document.addEventListener('DOMContentLoaded',()=>{document.getElementById('systemVersionForm')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.currentTarget,b=f.querySelector('button[type=submit]'),old=b.innerHTML;b.disabled=true;b.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> Guardando…';try{const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:new FormData(f)}),j=await r.json();showNotify(j.ok?'success':'error',j.ok?'Versión actualizada':'Error',j.message);if(j.ok)setTimeout(()=>location.reload(),450)}catch(x){showNotify('error','Error',x.message)}finally{b.disabled=false;b.innerHTML=old}})});
 
 
 // ZYNKO V2.30.1 · Editor visual de características del plan
@@ -2232,6 +2232,26 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
    if(focus&&toggle.isConnected)toggle.focus({preventScroll:true});
    return true;
  };
+ // Native menu disclosures and portalled actions share capture, even when a trigger stops propagation.
+ const disclosures='details:is(.inbox-more-menu,.inbox-compose-channel,.quick-reply-actions,.inbox-view-menu,[data-zynko-menu])';
+ const closeDisclosures=(keep=null,focus=false)=>{
+   let closed=false;
+   for(const menu of document.querySelectorAll(disclosures+'[open]')){
+     if(menu.contains(keep))continue;
+     menu.open=false;
+     if(focus)menu.querySelector(':scope > summary')?.focus({preventScroll:true});
+     closed=true;
+   }
+   return closed;
+ };
+ document.addEventListener('toggle',event=>{
+   const menu=event.target;
+   if(!menu.matches?.(disclosures)||!menu.open)return;
+   closeDisclosures(menu);
+   if(!active?.menu.contains(menu))restore();
+ },true);
+ document.addEventListener('zynko:modalopen',()=>closeDisclosures());
+ document.addEventListener('pointerdown',event=>closeDisclosures(event.target),true);
  window.ZynkoActionMenu={
    triggerFor(item){return active?.menu.contains(item)?active.toggle:null},
    close(scope,focus=false){return active&&(!scope||scope.contains(active.toggle))?restore(focus):false}
@@ -2254,6 +2274,9 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
    if(shell)items(menu)[0]?.focus({preventScroll:true});
  };
  document.addEventListener('click',e=>{
+   const owner=e.target.closest(disclosures);
+   closeDisclosures(e.target);
+   if(owner&&e.target.closest('a[href],button:not([data-menu-keep-open])')&&!e.target.closest('summary,.inbox-more-search'))owner.open=false;
    const toggle=e.target.closest(triggers);
    if(toggle){
      e.preventDefault();e.stopImmediatePropagation();
@@ -2270,6 +2293,9 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
  window.addEventListener('scroll',e=>{if(active&&!active.menu.contains(e.target))restore();},true);
  window.addEventListener('blur',()=>restore());
  document.addEventListener('keydown',e=>{
+   if(e.key==='Escape'&&!e.target.closest('.select2-container--open')&&closeDisclosures(null,true)){
+     e.preventDefault();e.stopImmediatePropagation();return;
+   }
    if(e.key==='Escape'&&active){e.preventDefault();e.stopImmediatePropagation();restore(true);return;}
    const toggle=e.target.closest(triggers);
    if(toggle&&['ArrowDown','ArrowUp'].includes(e.key)){
@@ -2443,10 +2469,12 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
 
    const openBtn=e.target.closest('[data-open]');
    if(openBtn?.dataset.open){
-     e.preventDefault();const m=q('#'+openBtn.dataset.open);if(m){m.classList.add('open');m.setAttribute('aria-hidden','false');document.body.classList.add('modal-open')}return;
+     e.preventDefault();
+     const modal=document.getElementById(openBtn.dataset.open);
+     if(modal&&!modal.classList.contains('open'))ZynkoModal.open(modal,openBtn);
+     return;
    }
-   const close=e.target.closest('.modal-shell .modal-close');
-   if(close){const m=close.closest('.modal-shell');m?.classList.remove('open');m?.setAttribute('aria-hidden','true');if(!q('.modal-shell.open'))document.body.classList.remove('modal-open');return;}
+   if(e.target.closest('.modal-shell .modal-close'))return; // ZynkoModal owns dismissal and focus restoration.
 
    const auto=e.target.closest('#autoAssignBtn');if(auto){(async()=>{const fd=new FormData();fd.append('action','conversation_auto_assign');fd.append('conversation_id',auto.dataset.conversation);const j=await post(fd);showNotify(j.ok?'success':'error',j.ok?'Transferencia':'Error',j.message);if(j.ok)navigate(location.href,false)})();return;}
    const state=e.target.closest('.conversation-state-action');if(state){(async()=>{const action=state.dataset.action,cid=state.dataset.conversation,labels={unread:['Marcar como no leída','La conversación volverá a destacarse en la bandeja.'],resolve:['Finalizar chat','La atención se cerrará, el historial se conservará y Web Chat podrá solicitar una calificación.'],reopen:['Reabrir conversación','La conversación volverá a la vista activa.'],archive:['Archivar conversación','Se ocultará de la vista activa y podrás restaurarla desde Archivadas.'],restore:['Restaurar conversación','Volverá a estar disponible en la bandeja.']},meta=labels[action]||['Actualizar conversación','¿Deseas continuar?'];const ask=await Swal.fire({title:meta[0],text:meta[1],icon:'question',showCancelButton:true,confirmButtonText:zynkoUiLang("Sí, continuar","Yes, continue"),cancelButtonText:zynkoUiLang("Cancelar","Cancel"),allowOutsideClick:false});if(!ask.isConfirmed)return;const fd=new FormData();fd.append('action','conversation_mark_state');fd.append('conversation_id',cid);fd.append('conversation_action',action);const j=await post(fd);showNotify(j.ok?'success':'error',j.ok?'Conversación actualizada':'Error',j.message);if(j.ok)navigate('?page=inbox',true)})();return;}
@@ -2642,12 +2670,12 @@ document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('.mo
       }
     }
 
-    const directActions=[...card.children].find(el=>el.classList?.contains('modal-actions'));
+    const directActions=card.querySelector(':scope > .modal-actions');
     if(directActions){
       const head=card.querySelector(':scope > .modal-head');
       const body=document.createElement('div');
       body.className='zynko-modal-scroll-body';
-      [...card.children].filter(el=>el!==head&&el!==directActions).forEach(el=>body.appendChild(el));
+      [...card.children].filter(el=>el!==head&&!el.classList.contains('modal-actions')).forEach(el=>body.appendChild(el));
       card.insertBefore(body,directActions);
     }
     card.dataset.zynkoModalNormalized='1';
@@ -3161,7 +3189,10 @@ document.addEventListener('click',async e=>{const trigger=e.target.closest?.('.s
      if(!form.isConnected)return;
      const choices=Object.fromEntries(result.data.templates.map(t=>[t.id,t.name+' · '+t.language]));
      if(result.data.after&&!seen.has(result.data.after))choices.next=zynkoUiLang('Siguiente página','Next page');
-     if(!Object.keys(choices).length)throw new Error(zynkoUiLang('No hay plantillas aprobadas.','No approved templates were found.'));
+     if(!Object.keys(choices).length){
+       showNotify('info',zynkoUiLang('Plantillas de WhatsApp','WhatsApp templates'),zynkoUiLang('No hay plantillas aprobadas disponibles.','No approved templates are available.'));
+       return;
+     }
      const pick=await Swal.fire({title:zynkoUiLang('Plantillas aprobadas','Approved templates'),input:'select',inputOptions:choices,showCancelButton:true});
      if(!pick.isConfirmed)return;
      if(pick.value!=='next'){templateId=pick.value;break;}
@@ -3180,7 +3211,7 @@ document.addEventListener('click',async e=>{const trigger=e.target.closest?.('.s
 })();
 
 // Editor de configuración: editar una variable por operación, sin leer secretos del DOM.
-(()=>{const key=document.getElementById('envFullKey'),field=document.getElementById('envNewKeyField'),name=document.getElementById('envNewKey'),value=document.getElementById('envNewValue'),reveal=document.getElementById('envRevealValue');if(!key||!field||!name||!value)return;const sync=()=>{const adding=key.value==='__new__';field.hidden=!adding;name.disabled=!adding;name.required=adding;};const changed=()=>{sync();value.value='';};key.addEventListener('change',changed);if(window.jQuery&&jQuery.fn.select2){const el=jQuery(key);if(el.hasClass('select2-hidden-accessible'))el.select2('destroy');el.select2({width:'100%',minimumResultsForSearch:0});el.on('change.zynkoEnv',changed);}reveal?.addEventListener('change',()=>{value.type=reveal.checked?'text':'password'});sync();})();
+(()=>{const key=document.getElementById('envFullKey'),field=document.getElementById('envNewKeyField'),name=document.getElementById('envNewKey'),value=document.getElementById('envNewValue'),reveal=document.getElementById('envRevealValue');if(!key||!field||!name||!value)return;const sync=()=>{const adding=key.value==='__new__';field.hidden=!adding;name.disabled=!adding;name.required=adding;};const changed=()=>{sync();value.value='';};key.addEventListener('change',changed);if(window.jQuery&&jQuery.fn.select2){const el=jQuery(key);el.on('change.zynkoEnv',changed);}reveal?.addEventListener('change',()=>{value.type=reveal.checked?'text':'password'});sync();})();
 
 // Close only the language disclosure, not other menus or dialogs.
 document.addEventListener('click',event=>{document.querySelectorAll('.lang-menu[open]').forEach(menu=>{if(!menu.contains(event.target))menu.open=false;});});
@@ -3500,10 +3531,8 @@ document.addEventListener('keydown',event=>{if(event.key==='Escape'){document.qu
 /* Inbox action menu and contact-name modal. Uses existing authenticated contact_update route. */
 (()=>{
  const form=document.getElementById('inboxContactNameForm');if(!form)return;
- const menuClose=()=>document.querySelectorAll('.inbox-more-menu[open]').forEach(d=>d.open=false);
  window.ZynkoInboxContactName=(ctx,mode)=>{if(!ctx?.id||!ctx.contact)return;form.elements.contact_id.value=ctx.contact;form.elements.conversation_id.value=ctx.id;form.elements.profile_mode.value=mode;form.elements.name.value=ctx.name||'';document.getElementById('inboxContactNameTitle').textContent=mode==='save'?'Guardar contacto':'Renombrar contacto';window.ZynkoModal.open('#inboxContactNameModal')};
- document.addEventListener('click',e=>{const b=e.target.closest('[data-inbox-contact-action]');if(b){const c=document.querySelector('.chat[data-current-conversation]');if(c)window.ZynkoInboxContactName({id:c.dataset.currentConversation,contact:c.dataset.contactId,name:c.dataset.contactName},b.dataset.inboxContactAction)}if(!e.target.closest('.inbox-more-menu')||e.target.closest('.inbox-more-menu .inbox-menu-option'))menuClose()});
- document.addEventListener('keydown',e=>{if(e.key==='Escape'){const open=document.querySelector('.inbox-more-menu[open]');if(open){menuClose();open.querySelector('summary')?.focus();}}});
+ document.addEventListener('click',e=>{const b=e.target.closest('[data-inbox-contact-action]');if(b){const c=document.querySelector('.chat[data-current-conversation]');if(c)window.ZynkoInboxContactName({id:c.dataset.currentConversation,contact:c.dataset.contactId,name:c.dataset.contactName},b.dataset.inboxContactAction)}});
  form.addEventListener('submit',async e=>{e.preventDefault();const b=document.querySelector('[form="inboxContactNameForm"]');if(b.disabled)return;b.disabled=true;try{const r=await zynkoAuthenticatedFetch(location.href,{method:'POST',headers:{'X-ZYNKO-AJAX':'1'},body:new FormData(form)});const j=await r.json();showNotify(j.ok?'success':'error',j.ok?'Contacto':'Error',j.message);if(j.ok){window.ZynkoModal.close('#inboxContactNameModal');location.reload()}}catch(_){showNotify('error','Contacto','No se pudo guardar el contacto.')}finally{b.disabled=false}});
 })();
 
@@ -3740,11 +3769,11 @@ document.addEventListener('click',event=>{
   });
 });
 
-/* Menú Más del chat en móvil: ubicarlo respecto a la ventana para evitar el recorte del panel. */
+/* Posición de menús nativos dentro del viewport visible, incluido el teclado móvil. */
 (()=>{
-  const isPhone=()=>document.body.classList.contains('zynko-phone')&&matchMedia('(max-width:760px)').matches;
+  const menuSelector='.inbox-more-menu,.inbox-compose-channel';
   const position=details=>{
-    if(!details?.open||!isPhone())return;
+    if(!details?.open)return;
     const trigger=details.querySelector(':scope > summary');
     if(!trigger)return;
     const rect=trigger.getBoundingClientRect();
@@ -3752,29 +3781,25 @@ document.addEventListener('click',event=>{
     const visibleBottom=viewport?viewport.offsetTop+viewport.height:window.innerHeight;
     const visibleTop=viewport?viewport.offsetTop:0;
     const width=Math.min(278,window.innerWidth-24);
-    const left=Math.max(12,Math.min(window.innerWidth-width-12,rect.right-width));
+    const left=Math.max(12,Math.min(window.innerWidth-width-12,details.matches('.inbox-compose-channel')?rect.left:rect.right-width));
     const below=Math.max(0,visibleBottom-rect.bottom-12);
     const above=Math.max(0,rect.top-visibleTop-12);
     const openAbove=below<220&&above>below;
-    const height=Math.min(350,Math.max(120,openAbove?above-8:below-8));
-    const top=openAbove?Math.max(visibleTop+8,rect.top-height-6):Math.min(visibleBottom-8,rect.bottom+6);
+    const height=Math.min(350,Math.max(0,openAbove?above-8:below-8));
+    const panel=details.querySelector(':scope > .inbox-compose-accounts,:scope > .inbox-more-options');
+    const top=openAbove?Math.max(visibleTop+8,rect.top-Math.min(height,panel?.scrollHeight||height)-8):Math.min(visibleBottom-8,rect.bottom+6);
     details.style.setProperty('--zynko-more-left',left+'px');
     details.style.setProperty('--zynko-more-top',top+'px');
     details.style.setProperty('--zynko-more-width',width+'px');
     details.style.setProperty('--zynko-more-height',height+'px');
   };
+  const reposition=()=>document.querySelectorAll(menuSelector).forEach(position);
   document.addEventListener('zynko:phone-menu-open',e=>position(e.target),true);
-  window.visualViewport?.addEventListener('resize',()=>document.querySelectorAll('.inbox-more-menu[open]').forEach(position),{passive:true});
-  document.addEventListener('toggle',e=>{
-    const details=e.target;
-    if(!details.matches?.('.inbox-more-menu'))return;
-    if(details.open)position(details);
-  },true);
-  window.addEventListener('resize',()=>document.querySelectorAll('.inbox-more-menu[open]').forEach(position),{passive:true});
+  window.visualViewport?.addEventListener('resize',reposition,{passive:true});
+  document.addEventListener('toggle',e=>{if(e.target.matches?.(menuSelector))position(e.target);},true);
+  window.addEventListener('resize',reposition,{passive:true});
   document.addEventListener('scroll',e=>{
-    if(!isPhone())return;
-    if(e.target.closest?.('.inbox-more-options'))return;
-    document.querySelectorAll('.inbox-more-menu[open]').forEach(position);
+    if(!e.target.closest?.('.inbox-more-options,.inbox-compose-accounts'))reposition();
   },true);
 })();
 

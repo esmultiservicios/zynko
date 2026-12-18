@@ -2,6 +2,7 @@
     "baseline_sha256": "3e5d99300da19eab5e21c3d2971a0760ca6b0fb16cf5277a629fa346d1827e5a",
     "upgrade_sha256": "0a4b87251d3ba90565e17e20fa5ea10c475b418febab36e843117252c6fa1308",
     "schema_sha256": "77672df1091f9eef50da62b6dc4460782fe121a0e180032ad2921d99f87e29f6",
+    "format": 2,
     "steps": [],
     "manual_coexistence_sha256": "285911ced32e51c7dbc46ca0da2059b64871c7835c7c6ca957e44359c7e0be34",
     "manual_inbox_trace_sha256": "ecfb0ac1d7e4283348ec08c778a15bef5f121b87af86279c983ece236381a1e0",

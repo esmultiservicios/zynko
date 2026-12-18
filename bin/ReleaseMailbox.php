@@ -64,7 +64,7 @@ final class ReleaseMailbox
         if (!is_file($file)) throw new DomainException('Resultado no confirmado. Falta el recibo firmado.');
         $result=$this->read($file);
         $request=$result[1]??null;
-        if (($result[0]??null)!=='result' || !is_array($request) || count($request)!==4
+        if (($result[0]??null)!=='result' || !is_array($request) || !self::validEnvelope($request)
             || !in_array($request[0]??null,['deploy','verify'],true)
             || !is_string($request[1]??null) || !preg_match('/^[a-f0-9]{40}$/D',$request[1])
             || ($request[2]??null)!==$id || !is_int($request[3]??null)
@@ -72,7 +72,14 @@ final class ReleaseMailbox
         return $result;
     }
 
-    public function submit(string $sha, Closure $confirmActive, string $operation='deploy'): int
+    private static function validEnvelope(array $request): bool
+    {
+        // Four fields remain valid for historical receipts. New WEB01 admissions require the digest.
+        return array_is_list($request)&&(count($request)===4||
+            (count($request)===5&&is_string($request[4])&&preg_match('/^[a-f0-9]{64}$/D',$request[4])));
+    }
+
+    public function submit(string $sha, Closure $confirmActive, string $operation='deploy',?string $orderId=null,?string $binding=null): int
     {
         if (!in_array($operation,['deploy','verify'],true)) throw new DomainException('Operación inválida.');
         if (!preg_match('/^[a-f0-9]{40}$/D', $sha)) throw new DomainException('SHA inválido.');
@@ -80,8 +87,12 @@ final class ReleaseMailbox
         foreach (['request','claimed','pending'] as $name) {
             if (file_exists(releaseTarget($this->dir, $name.'.json'))) throw new DomainException('Hay una publicación o recuperación pendiente.');
         }
-        $id = bin2hex(random_bytes(16));
+        $id = $orderId??bin2hex(random_bytes(16));
+        if(!preg_match('/^[a-f0-9]{32}$/D',$id)||file_exists(releaseTarget($this->dir,"receipt-$id.json")))
+            throw new DomainException('Orden de publicación ya procesada o inválida.');
         $request = [$operation, $sha, $id, time()];
+        if($binding!==null)$request[]=$binding;
+        if(!self::validEnvelope($request))throw new DomainException('Huella de publicación inválida.');
         $receipt = releaseTarget($this->dir, "receipt-$id.json");
         $this->write(releaseTarget($this->dir, 'request.json'), $request);
         echo "ZYNKO SHA=$sha id=$id operación=$operation esperando al ejecutor".PHP_EOL;
@@ -128,7 +139,7 @@ final class ReleaseMailbox
         try {
             $request = $this->read($claim);
             [$kind,$sha,$id,$at] = $request;
-            if (count($request)!==4 || !in_array($kind,['deploy','verify'],true) || !preg_match('/^[a-f0-9]{40}$/D',$sha)
+            if (!self::validEnvelope($request) || !in_array($kind,['deploy','verify'],true) || !preg_match('/^[a-f0-9]{40}$/D',$sha)
                 || !preg_match('/^[a-f0-9]{32}$/D',$id) || !is_int($at)) throw new DomainException('Solicitud inválida.');
         } catch (Throwable $error) {
             if (!rename($claim, $this->dir.'/rejected-'.bin2hex(random_bytes(12)))) throw new DomainException('No se pudo aislar la solicitud.');
@@ -145,9 +156,9 @@ final class ReleaseMailbox
             try {
                 echo "ZYNKO SHA=$sha id=$id".PHP_EOL;
                 if ($kind==='verify') {
-                    $detail=self::safeMessage($verify($sha));
+                    $detail=self::safeMessage($verify($sha,$id,$request[4]??null));
                 } else {
-                    $publish($sha);
+                    $publish($sha,$id,$request[4]??null);
                     $detail=null;
                 }
                 $code = 0;

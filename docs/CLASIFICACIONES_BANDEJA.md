@@ -23,3 +23,9 @@
 Aplicar el bloque **Inbox saved classifications** del SQL oficial acumulado, validar el manifiesto y ejecutar el preflight del candidato. Los permisos de Bandeja y el plan siguen gobernando el acceso. Validar que la cuenta con la que se prueba tiene la pertenencia y el rol esperados.
 
 Apply **Inbox saved classifications** from the official cumulative SQL, validate its manifest and run candidate preflight. Inbox permissions and the plan govern access. Verify the test account has the expected team membership and role.
+
+## Ventana de Clasificaciones · Classifications window
+
+En Bandeja → Clasificaciones, use Expandir para ver el formulario completo y Restaurar para volver sin perder la selección. El contenido se desplaza entre el encabezado y los botones. Use Cerrar, la X o Escape cuando esté disponible. Cerrar descarta cambios sin guardar. Haga clic fuera de un menú para ocultarlo.
+
+In Inbox → Classifications, select Expand for more space and Restore to return without losing the selection. Content scrolls between the header and the buttons. Use Close, X or Escape when available. Closing discards unsaved changes. Click outside a menu to hide it.

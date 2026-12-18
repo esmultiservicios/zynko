@@ -37,7 +37,7 @@ $flowRow=static function(array $row=[])use($flowText,$flowPublished):void {
     </tr>
 <?php };
 $flowAreaButton=static function(string $area,string $es,string $en)use($flowText):void { ?>
-    <button type="button" class="secondary-action nivo-flow-area-toggle" data-tone="blue" data-flow-area-toggle="<?=$area?>"
+    <button type="button" class="secondary-action nivo-flow-area-toggle" data-tone="blue" data-zynko-window="size" data-flow-area-toggle="<?=$area?>"
         aria-controls="nivo-flow-side-<?=$area?>" aria-pressed="false"
         aria-label="<?=$flowText('Expandir '.$es,'Expand '.$en)?>" title="<?=$flowText('Expandir '.$es,'Expand '.$en)?>"
         data-expand-label="<?=$flowText('Expandir '.$es,'Expand '.$en)?>" data-restore-label="<?=$flowText('Restaurar '.$es,'Restore '.$en)?>">

@@ -9,7 +9,7 @@ $viewText=static fn($es,$en)=>$escapeView($tr($es,$en));
    <small><?=$viewText('Elige una clasificación o guarda una combinación de filtros.','Choose a classification or save a combination of filters.')?></small></div></div>
    <button type="button" class="modal-close" aria-label="<?=$viewText('Cerrar','Close')?>"><i class="fa-solid fa-xmark"></i></button>
   </header>
-  <div class="inbox-views-scroll">
+  <div class="zynko-modal-scroll-body inbox-views-scroll">
    <div data-inbox-view-groups aria-live="polite"></div>
    <?php if(!zynkoIsImpersonating()):?>
    <form id="inboxViewEditor" data-inbox-view-form hidden>
@@ -53,8 +53,10 @@ $viewText=static fn($es,$en)=>$escapeView($tr($es,$en));
    <?php endif?>
   </div>
   <footer class="modal-actions" data-inbox-view-footer>
-   <?php if(!zynkoIsImpersonating()):?><button type="button" class="primary" data-inbox-view-new><i class="fa-solid fa-plus"></i> <?=$viewText('Nueva bandeja','New view')?></button>
-   <?php if($viewStore?->admin):?><button type="button" class="soft" data-inbox-stage-edit><i class="fa-solid fa-gear"></i> <?=$viewText('Configurar etapas','Configure stages')?></button><?php endif?>
+   <button type="button" class="soft modal-close" data-zynko-tone="secondary"><i class="fa-solid fa-xmark"></i> <?=$viewText('Cerrar','Close')?></button>
+   <?php if(!zynkoIsImpersonating()):?>
+   <?php if($viewStore?->admin):?><button type="button" class="soft" data-zynko-tone="info" data-inbox-stage-edit><i class="fa-solid fa-gear"></i> <?=$viewText('Configurar etapas','Configure stages')?></button><?php endif?>
+   <button type="button" class="primary" data-zynko-tone="primary" data-inbox-view-new><i class="fa-solid fa-plus"></i> <?=$viewText('Nueva bandeja','New view')?></button>
    <?php endif?>
   </footer>
   <?php if(!zynkoIsImpersonating()):?>

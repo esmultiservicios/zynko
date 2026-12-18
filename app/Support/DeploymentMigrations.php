@@ -22,6 +22,30 @@ final class ZynkoDeploymentMigrations
         return hash('sha256',$contents);
     }
 
+    /** Signed ordinary releases cannot reclassify a manual block as an approved migration. */
+    public static function checkAppendOnly(string $source,string $live): void
+    {
+        $read=static fn(string $root):array=>json_decode(releaseRead($root.'/database/deployment-migrations.json'),true,32,JSON_THROW_ON_ERROR);
+        $before=$read($live);
+        $after=$read($source);
+        $keys=['schema_sha256'=>true,'upgrade_sha256'=>true,'steps'=>true];
+        if(($before['format']??null)!==2||array_diff_key($before,$keys)!==array_diff_key($after,$keys)||
+            array_slice($after['steps'],0,count($before['steps']))!==$before['steps'])
+            throw new DomainException('Cambió un bloque manual o el historial de la entrega.');
+        $sql=self::normalized(releaseRead($live.'/database/upgrade-omnichannel.sql'));
+        $added=array_slice($after['steps'],count($before['steps']));
+        $schema=self::normalized(releaseRead($live.'/database/schema.sql'));
+        foreach($added as $entry){
+            $step=self::definition($entry);
+            $sql.=$step['sql'];
+            $schema.=$step['ddl'].";\n";
+        }
+        if($sql!==self::normalized(releaseRead($source.'/database/upgrade-omnichannel.sql'))||
+            self::schemaHash($schema)!==$after['schema_sha256']||
+            self::schemaHash(releaseRead($source.'/database/schema.sql'))!==$after['schema_sha256'])
+            throw new DomainException('Se requiere correspondencia entre pasos nuevos y esquema.');
+    }
+
     public static function plan(PDO $db,string $source,string $live,string $activeVersion,bool $authorized): array
     {
         $manifest=json_decode(releaseRead($source.'/database/deployment-migrations.json'),true,512,JSON_THROW_ON_ERROR);
@@ -33,10 +57,35 @@ final class ZynkoDeploymentMigrations
             ||($manifest['schema_sha256']??null)!==$newSchema||($manifest['upgrade_sha256']??null)!==hash('sha256',$newSql)){
             throw new DomainException('SQL fuera del manifiesto validado o base anterior a 2.31.169. Requiere revisión antes de abrir mantenimiento.');
         }
+        // Format 2 keeps every previously shipped byte ahead of the generated suffix.
+        $suffix=($manifest['format']??1)===2;
+        if(!is_array($manifest['steps'])||!array_is_list($manifest['steps'])||!in_array($manifest['format']??1,[1,2],true))
+            throw new DomainException('Formato de migraciones no admitido.');
+        $oldPath=$live.'/database/deployment-migrations.json';
+        $old=is_file($oldPath)?json_decode(releaseRead($oldPath),true,512,JSON_THROW_ON_ERROR):[];
+        $prior=$old['steps']??[];
+        if(($old['format']??1)===2&&!$suffix || array_slice($manifest['steps'],0,count($prior))!==$prior)
+            throw new DomainException('Cambió el historial de migraciones.');
+        if(!$suffix&&count($manifest['steps'])>count($prior))throw new DomainException('Las altas requieren manifiesto de formato 2.');
         $pending=[];$seen=[];$expectedTail='';$historicalTail='';$newSteps=0;
+        $columns=[];$targets=[];$last=self::BASELINE;
+        $candidate=$suffix&&$manifest['steps']?ZynkoDeploymentHealth::version($source):null;
         foreach($manifest['steps'] as $entry){
             $step=self::definition($entry);
             if(isset($seen[$step['id']]))throw new DomainException('Migración duplicada en el manifiesto.');
+            $target=$step['table'].'.'.$step['operation'].'.'.$step['name'];
+            if(isset($targets[$target]))throw new DomainException('Dos pasos gestionan la misma estructura.');
+            $targets[$target]=true;
+            if($suffix){
+                $version=$entry['version']??'';
+                if(!preg_match('/^\d+\.\d+\.\d+$/D',$version)||version_compare($version,$last,'<')||
+                    version_compare($version,$candidate,'>')||($entry['digest']??null)!==$step['digest'])
+                    throw new DomainException('Versión u huella del paso incorrecta.');
+                $last=$version;
+                $dependencies=$entry['depends']??[];
+                if(!is_array($dependencies)||!array_is_list($dependencies)||array_diff($dependencies,array_keys($seen)))
+                    throw new DomainException('Dependencias fuera de orden.');
+            }
             $seen[$step['id']]=true;
             $expectedTail.=$step['sql'];
             $applied=self::setting($db,self::KEY.$step['id']);
@@ -45,9 +94,17 @@ final class ZynkoDeploymentMigrations
                 throw new DomainException('El registro o la estructura de una migración aplicada cambió.');
             }
             if($applied===null){
-                self::satisfied($db,$step); // Reject conflicting definitions before maintenance.
+                $step['reconcile']=self::satisfied($db,$step,$columns[$step['table']]??[]);
                 $pending[]=$step;
             }
+            if($step['operation']==='nullable_column')$columns[$step['table']][$step['name']]=$step['id'];
+        }
+        if($suffix){
+            if(!str_ends_with($newSql,$expectedTail)||!str_ends_with($oldSql,$historicalTail))
+                throw new DomainException('Los pasos automáticos deben cerrar el SQL oficial en orden.');
+            $newSql=substr($newSql,0,strlen($newSql)-strlen($expectedTail));
+            $oldSql=substr($oldSql,0,strlen($oldSql)-strlen($historicalTail));
+            $expectedTail=$historicalTail='';
         }
         if(isset($manifest['manual_coexistence_sha256'])){
             $start=strpos($newSql,self::COEXISTENCE_SECTION);
@@ -410,7 +467,7 @@ final class ZynkoDeploymentMigrations
         return array_merge($entry,['sql'=>$sql,'ddl'=>$ddl,'digest'=>hash('sha256',$sql)]);
     }
 
-    private static function satisfied(PDO $db,array $step): bool
+    private static function satisfied(PDO $db,array $step,array $planned=[]): bool
     {
         $q=$db->prepare('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
         $q->execute([$step['table']]);
@@ -429,7 +486,10 @@ final class ZynkoDeploymentMigrations
             if(!$rows){
                 $q=$db->prepare('SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?');
                 $q->execute([$step['table']]);
-                if(array_diff($step['columns'],$q->fetchAll(PDO::FETCH_COLUMN)))throw new DomainException('El índice depende de columnas que todavía no existen.');
+                foreach(array_diff($step['columns'],$q->fetchAll(PDO::FETCH_COLUMN)) as $column){
+                    if(!isset($planned[$column])||!in_array($planned[$column],$step['depends']??[],true))
+                        throw new DomainException('El índice depende de columnas que todavía no existen.');
+                }
                 return false;
             }
             if(array_column($rows,0)===$step['columns']&&!array_filter($rows,static fn(array $row):bool=>(int)$row[1]!==1||$row[2]!==null))return true;
@@ -437,16 +497,36 @@ final class ZynkoDeploymentMigrations
         throw new DomainException('Una columna o índice existente tiene una definición incompatible.');
     }
 
-    public static function apply(PDO $db,array $steps): void
+    public static function apply(PDO $db,array $steps,?callable $audit=null): void
     {
         if(!$steps)return;
+        if($db->inTransaction())throw new DomainException('DDL dentro de una transacción.');
+        $lock='zynko.migrate.'.substr(hash('sha256',(string)$db->query('SELECT DATABASE()')->fetchColumn()),0,40);
+        if((int)$db->query("SELECT GET_LOCK('$lock',0)")->fetchColumn()!==1)throw new DomainException('Migración ocupada.');
+        try{
+            self::executeLocked($db,$steps,$audit);
+        }finally{$db->query("SELECT RELEASE_LOCK('$lock')");}
+    }
+
+    private static function executeLocked(PDO $db,array $steps,?callable $audit): void
+    {
         $db->exec('SET SESSION lock_wait_timeout=10');
         foreach($steps as $step){
-            if(!self::satisfied($db,$step))$db->exec($step['ddl']);
+            $canonical=self::definition($step);
+            if($canonical['digest']!==$step['digest']||$canonical['ddl']!==$step['ddl'])throw new DomainException('Plan de migración alterado.');
+            $registered=self::setting($db,self::KEY.$step['id']);
+            $exists=self::satisfied($db,$step);
+            if($registered!==null){
+                if(!$exists||$registered!==$step['digest'])throw new DomainException('El estado del paso cambió.');
+                continue;
+            }
+            if($audit)$audit($step,$exists?'reconcile':'executing');
+            if(!$exists)$db->exec($canonical['ddl']);
             if(!self::satisfied($db,$step))throw new RuntimeException('No se confirmó la estructura de la migración.');
             $stmt=$db->prepare('INSERT IGNORE INTO system_settings(setting_key,setting_value) VALUES(?,?)');
             $stmt->execute([self::KEY.$step['id'],$step['digest']]);
             if(self::setting($db,self::KEY.$step['id'])!==$step['digest'])throw new RuntimeException('No se confirmó el registro de migración.');
+            if($audit)$audit($step,'verified');
         }
     }
 

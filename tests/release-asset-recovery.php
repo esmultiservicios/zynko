@@ -88,7 +88,7 @@ try {
     releaseWrite($site.'/'.$commercial,'previous commercial');
     $deployment->probeDelta($delta,'old');
     releaseWrite($site.'/'.$relative,releaseGit($root,'show','763c356:'.$relative));
-    $deployment->paths=array_values(array_filter($deployment->paths,static fn($asset)=>!preg_match('/client-directory|zynko-fold-panels|zynko-modal-size/',$asset)));
+    $deployment->paths=array_values(array_filter($deployment->paths,static fn($asset)=>!preg_match('/client-directory|zynko-fold-panels|zynko-modal-size|zynko-tooltip/',$asset)));
     foreach($deployment->paths as $asset)releaseWrite($site.'/public/'.$asset,'fixture restored '.$asset);
     $deployment->probe();
     echo "OK Inbox bundle, canonical and versioned static delta, stale commercial resource rejection and rollback (simulated HTTPS)\n";

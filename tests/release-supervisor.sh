@@ -61,6 +61,7 @@ expect() {
     fi
     echo "OK $scenario $3 exit $status ($2)"
 }
+if [[ "${1:-}" != --launcher-only ]]; then
 scenario=normal
 probe=authenticated
 expect 0 '' is_supervised 23
@@ -99,11 +100,13 @@ expect 0 runtime=refresh is_supervised 23
 ACTION=start
 expect 5 refresh-unverified start_owned
 [[ -e "$MANUAL_STOP" && ! -e "$work/signal" ]]
+fi
 
 cp bin/cpanel-deploy.sh "$repo/bin/"
 cat > "$repo/bin/zynko-php.sh" <<'FIXTURE'
 zynko_php_cli() { echo fixture_php; }
 fixture_php() {
+    [[ "$2" == --deploy && "$#" == 2 ]] || return 2
     local sha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     echo "ZYNKO SHA=$sha id=$id operación=deploy esperando al ejecutor"
     case "$scenario" in
@@ -116,6 +119,11 @@ fixture_php() {
 }
 FIXTURE
 export scenario
+scenario=manual-only
+expect 2 '' bash "$repo/bin/cpanel-deploy.sh"
+expect 2 '' bash "$repo/bin/cpanel-deploy.sh" --deploy
+expect 2 '' bash "$repo/bin/cpanel-deploy.sh" --submit unexpected
+[[ ! -e "$dir/launcher.jsonl" ]]
 task='/bin/bash "$HOME/repositories/zynko/bin/cpanel-deploy.sh" --submit </dev/null || exit $?'
 grep -Fxq "    - $task" .cpanel.yml
 for scenario in accepted missing wrong rejected interrupted; do
